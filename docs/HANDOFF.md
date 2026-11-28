@@ -17,20 +17,20 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-11-28T19:14:21Z
-- Active agent: none (OpenCode session; A1-11 pre-flight fixes complete and verified, NOT committed)
-- Last commit: 118853c (A1-8..A1-10 corrective orchestration complete) — **pushed**: local `main` == `origin/main` at `118853c`
-- Git status: NOT clean — A1-11 uncommitted changes: `src/Modules/Inventory/.../StockMovementPoster.cs` + `src/Modules/PlatformCore/.../PlatformSharedServices.cs` (CRIT-01 idempotency fix), `.github/workflows/ci.yml` (7 test projects run sequentially + `SF_SA_PASSWORD` wired), `ThrowawayDatabase.cs` rewrites in the PlatformCore/Inventory/MasterData integration test projects + 11 per-test setup classes switched to clone, `tests/Inventory.IntegrationTests/StockMovementPostingTests.cs` (rename + new CRIT-01 test), docs. Root `HANDOFF.md` carries a pre-existing diff from an earlier session — left in place, not deleted, not touched by A1-11
-- Uncommitted scope: A1-11 pre-flight fixes (Phases 1-5) — awaits owner review and explicit commit approval
-- CI: `.github/workflows/ci.yml` now runs `Inventory.UnitTests`, `PlatformCore.UnitTests`, `MasterData.UnitTests`, `ArchitectureTests`, `Inventory.IntegrationTests`, `PlatformCore.IntegrationTests`, `MasterData.IntegrationTests` one step at a time (never in parallel) with `SF_SA_PASSWORD` wired into the container and every test step — **not yet executed on GitHub** (no run since this change; do not read this as green)
-- Build: 0 errors / 0 warnings — verified 2026-11-28 (A1-11); full sweep re-verified in A1-11 Phase 6
-- Tests (A1-11 evidence in `/tmp/a1-11/`): PlatformCore IntegrationTests **104/104** (`phase1.txt`, throwaway-clone setup, 0 leaked DBs); Inventory IntegrationTests **114/114** (`phase2-after.txt`); deadlock loop `INV_030_Transfer_ConcurrentOppositeTransfers_NoDeadlock` **20/20** (`phase3.txt`); full seven-project sweep re-verified in A1-11 Phase 6
-- Format: clean — verified (`dotnet format --verify-no-changes` exit 0); re-verified in A1-11 Phase 6
-- Migrations: **no migration applied by this session** - A1-11 Phase 4 was a smoke test on throwaway DB `SupplyForge_a11mig_<guid>` only (all four contexts `dotnet ef database update ... --connection <throwaway>` = `Done.`, applied counts 4/4/6/1 reconcile with the migration files on disk, throwaway dropped, leak count 0)
+- Last refreshed: 2026-11-28T21:38:07Z
+- Active agent: Kilo (repository-cleanup Batch 1 documentation edits)
+- Last commit: `b245ade` (A1-11 fix-up pass: throwaway DB clone, CRIT-01 idempotency, migration smoke test, docs) — **pushed**: local `main` == `origin/main` at `b245ade`
+- Git status: **clean** — `git status --short` empty; no uncommitted changes
+- Uncommitted scope: none
+- CI: `.github/workflows/ci.yml` runs `Inventory.UnitTests`, `PlatformCore.UnitTests`, `MasterData.UnitTests`, `ArchitectureTests`, `Inventory.IntegrationTests`, `PlatformCore.IntegrationTests`, `MasterData.IntegrationTests` one step at a time (never in parallel) with `SF_SA_PASSWORD` wired into the container and every test step — **not yet executed on GitHub** (no run since this change; do not read this as green)
+- Build: 0 errors / 6 warnings (CS0105 duplicate `using` in 6 `Inventory.IntegrationTests` files) — verified locally in Batch 4 (2026-11-28); not GitHub CI
+- Tests: 440 passed / 0 failed / 0 skipped across 7 projects (Architecture 21, Inventory.Unit 45, PlatformCore.Unit 75, MasterData.Unit 24, Inventory.Integration 114, PlatformCore.Integration 105, MasterData.Integration 56) — verified locally in Batch 4 (2026-11-28); not GitHub CI. A1-11 deadlock loop `INV_030_Transfer_ConcurrentOppositeTransfers_NoDeadlock` 18/20 (2 flakes, root cause open); `NFR_050_AllMigrations_ApplyFromScratch` 1/1
+- Format: clean (`dotnet format --verify-no-changes` exit 0) — verified locally in Batch 4 (2026-11-28); not GitHub CI
+- Migrations: **no migration applied to the shared dev DB by A1-11** — Phase 4 was a smoke test on throwaway DB `SupplyForge_a11mig_<guid>` only (all four contexts `dotnet ef database update ... --connection <throwaway>` = `Done.`, applied counts 4/4/6/1 reconcile with the migration files on disk, throwaway dropped, leak count 0)
 - Migration files: `20261119232720_A1InitialMasterData`, `20261120110027_A1ProductCatalogue`, `20261124011532_A1PartnersSharedMaster`, `20261124181017_A1WarehousesLocations`, `20261125171326_A1InventoryLedger`, `20261126004151_A1TransferOrchestration`, `20261126213917_A1_UnitCostPrecision`, `20261126235623_A1_ReplenishmentAvailability`, `20261127171551_A1_StockMovementAuditing`, `20261127182116_A1_IdempotencyKeyUpdatedAt`, `20261127192836_A1_ReplenishmentIndexes`, `20261127232810_A1_UserIsCompanyWide`
 - **DISCREPANCY (reported, not resolved):** the previous handoff said `20261127232810_A1_UserIsCompanyWide` was NOT applied to the shared dev DB and caused 42 PlatformCore failures. Observed 2026-11-28T19:14Z: dev DB `SupplyForge` (create_date 2026-11-28 14:01:35, ONLINE) **has** that row in `platform.__EFMigrationsHistory` **and** has the `IsCompanyWide` column on table `platform.User`. Who/what applied it is unknown — owner to confirm. A1-11 never ran `dotnet ef database update` without `--connection` (raw output: `/tmp/a1-11/phase4.txt`)
 - **Reported, not changed:** PlatformCore migrations live in **two folders / two namespaces** in one assembly — `SupplyForge.PlatformCore.Infrastructure/Migrations` (namespace `SupplyForge.PlatformCore.Infrastructure.Migrations`, the two A1 migrations) and `SupplyForge.PlatformCore.Infrastructure/Data/Migrations` (namespace `SupplyForge.PlatformCore.Infrastructure.Data.Migrations`, initial + notification state). Both carry `[DbContext(typeof(PlatformCoreDbContext))]`, both applied cleanly in Phase 4; moving them needs an owner decision
-- Next step: owner review, then explicit approval to commit/push A1-11; then A2 or the pre-A1-11 backlog
+- Next step: repository-cleanup Batch 1 documentation edits (this session; plan `.kilo/plans/1795899000000-repository-cleanup-audit.md`), then owner review; then A2 or the pre-A1-11 backlog
 
 | Item | State |
 |---|---|

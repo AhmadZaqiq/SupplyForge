@@ -1,7 +1,7 @@
 # Remediation Plan — SupplyForge Audit Response
 
-Created: 2026-11-26. Companion to `REMEDIATION-REGISTER.md` (finding IDs) and
-`FINAL-REMEDIATION-REPORT.md` (outcomes). This plan defines execution order,
+Created: 2026-11-26. Companion to `REMEDIATION-REGISTER.md` (finding IDs and
+statuses). This plan defines execution order,
 dependencies, risks, and completion gates. It is an operational document, not a
 requirements source; PRD + accepted ADRs + `docs/Decision Register.md` remain
 authoritative.

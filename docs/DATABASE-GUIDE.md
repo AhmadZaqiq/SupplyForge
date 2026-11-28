@@ -9,9 +9,9 @@ cross-checked against the entity classes. This guide is **descriptive of the
 current schema, not a requirements source** — it goes stale the moment a
 migration changes the model, so re-read the snapshot when that happens.
 
-**Scope:** 4 modules, 4 schemas, **44 tables** in one SQL Server database
+**Scope:** 4 modules, 4 schemas, **42 tables** in one SQL Server database
 (`SupplyForge`) — of which **32 are applied** to the development database
-(`platform` 14, `master_data` 15, `integrations` 3) and **12 `inventory` tables
+(`platform` 14, `master_data` 15, `integrations` 3) and **10 `inventory` tables
 exist only in migration files** (`20261125171326_A1InventoryLedger`,
 `20261126004151_A1TransferOrchestration`,
 `20261126213917_A1_UnitCostPrecision`,
@@ -540,9 +540,9 @@ erDiagram
 
 ---
 
-## 6. Inventory — schema `inventory` (12 tables)
+## 6. Inventory — schema `inventory` (10 tables)
 
-**Note:** All 12 tables exist only in migration files — they are **not applied** to the development database (`SupplyForge`). Owner approval is required to apply them (`dotnet ef database update`).
+**Note:** All 10 tables exist only in migration files — they are **not applied** to the development database (`SupplyForge`). Owner approval is required to apply them (`dotnet ef database update`).
 
 Inventory owns no cross-module FKs — all cross-module references are plain `Guid` columns.
 
@@ -865,9 +865,9 @@ atomic** against concurrent use — tracked in the HANDOFF known-gaps backlog.
 
 | Question | Answer |
 |---|---|
-| How many tables? | 32 — 14 `platform`, 15 `master_data`, 3 `integrations` |
+| How many tables? | 42 — 14 `platform`, 15 `master_data`, 3 `integrations`, 10 `inventory` |
 | Do any FKs cross modules? | No (MOD-1). Cross-module ids are plain `Guid`s with no constraint. |
-| Which module posts stock movements? | Neither of these three — Inventory (A1) does, and has no tables yet. |
+| Which module posts stock movements? | Neither of these three — Inventory (A1) does; 10 tables exist in migration files only (not applied to dev DB). |
 | Where is the audit trail? | `platform.AuditLog` (user actions) and `integrations.IntegrationLog` (system/adapter activity) |
 | Where are passwords stored? | `platform.User.PasswordHash` as `pbkdf2$<iterations>$<salt>$<hash>` — never plaintext |
 | What enforces "one active company"? | A filtered unique index on `master_data.Company (IsActive) WHERE IsActive = 1` |

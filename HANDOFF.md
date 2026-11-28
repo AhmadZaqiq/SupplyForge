@@ -1,3 +1,4 @@
+NOTE: This file is stale and superseded by docs/HANDOFF.md (authoritative per AGENTS.md §4). All historical content below is preserved unchanged.
 # SupplyForge — Handoff (read this first)
 
 Written: 2026-11-16. Last updated: 2026-11-24. Put this file at `docs/HANDOFF.md` in the project.
