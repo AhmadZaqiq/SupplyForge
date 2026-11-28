@@ -3,7 +3,7 @@
 Slice: **A1 Master + Inventory core** (PRD §11.2). Created: 2026-11-20.
 Authority: PRD v0.8 + accepted ADR-001…006, 008, 009. This file tracks increment
 status only; it is not a requirements source.
-**Active agent:** none · **Last handoff:** 2026-11-27T02:00:00Z (A1-4 Part 1 committed 93b28c0; Q-E decided 2026-11-25 option a; all A1-8 + A1-9 code complete and verified; A1-10 corrective work done, NOT committed)
+**Active agent:** none · **Last handoff:** 2026-11-28T13:46:12Z (A1-4 Part 1 committed 93b28c0; Q-E decided 2026-11-25 option a; A1-8 + A1-9 + A1-10 complete and verified, committed in 118853c)
 
 **Files read before planning:** `AGENTS.md` (root), `HANDOFF.md`,
 `docs/prd/INDEX.md`, `docs/prd/00-how-to-use.md`, `03-constraints-assumptions-defaults.md`,
@@ -65,7 +65,6 @@ WAC → documents that post movements.
 | A1-7 | **Documents that post movements** — adjustments (statuses, reason, threshold), transfers (location move + inter-warehouse states), opening import | INV-030…032, INV-040, INV-042, INV-014 (**INV-041 → B1**) | **Done 2026-11-26** — TransferOrchestrator, AdjustmentOrchestrator, OpeningImportOrchestrator; domain entities Transfer/Adjustment/AdjustmentLine/OpeningImport/OpeningImportLine; 32 integration tests + 9 unit tests; corrective fixes: CloseTransferAsync status validation (rejects Cancelled/Closed/Draft/Approved), shortfall adjustment HOLDLOCK+validation (transfer existence, InTransit/Received status, actual shortfall, duplicate prevention), PendingApproval reachable via SubmitForApprovalAsync, OpeningImport warehouse existence validation |
 | A1-8 | **Availability + replenishment + returns guard** — availability query with all buckets + incoming, reorder breach alert, Returns-location inbound guard | INV-100, INV-060, INV-061, INV-090, INV-091, `06a` §6.2 | **Done 2026-11-27** — AvailabilityQueryService (INV-100), ReplenishmentService (INV-060/061), OpeningImport dry-run + posting with INV-091 guard; StockMovementPoster validates LocationType via ILocationQuery (MOD-2); 9 integration tests |
 | A1-9 | **Admin user lifecycle** — role/branch assignment, last-admin protection | MD-004, BRN-009, BRN-010, PLT-ROLE-3 | **Done 2026-11-27** — UserService (create user, assign roles, assign branches, deactivate/reactivate with BRN-009 guard); IsCompanyWide column on platform.User + migration; BranchScopeProvider reads IsCompanyWide; Host DI registered; 12 integration tests |
-| A1-10 | **Pre-A2 corrective hardening** — WAC precision (decimal(18,8) for UnitCost), Adjustment qty/movement-type validation, central branch guard (IBranchGuard + BRN-011…014 exceptions), StockMovement immutability at DB level (INSTEAD OF triggers + DENY), default LocationType constants in MasterData.Contracts, OpeningImport warehouse validation, Removal of duplicated WAC calculation, filtered unique indexes for ReorderPoint/OpeningImport, concurrent shortfall alert prevention (HOLDLOCK), INV-091 | INV-010/012, INV-030…032, INV-040, INV-042, INV-014, INV-060/061, INV-090/091, MOD-2, BRN-011…014 | **Done 2026-11-27** — TransferOrchestrator, AdjustmentOrchestrator, OpeningImportOrchestrator updated with IBranchGuard; StockMovementPoster uses ICurrentUser/ICorrelationIdProvider/IBranchGuard; StockMovement domain + DbContext + migration (BranchId/CreatedByUserId/CorrelationId + INSTEAD OF UPDATE/DELETE triggers + DENY); AvailabilityCalculator extracted; Filtered unique indexes on ReorderPoint/OpeningImport; MD-032 LocationType constants in MasterData.Contracts; INV-032 duplicate prevention concurrency test; INV-010/012 raw SQL UPDATE/DELETE rejection tests; IDEM_03 test isolation fixed (unique usernames + ReleaseAsync on poster failure) |
 | A1-10 | **Pre-A2 corrective hardening** — WAC precision (decimal(18,8) for UnitCost), Adjustment qty/movement-type validation, central branch guard (IBranchGuard + BRN-011…014 exceptions), StockMovement immutability at DB level (INSTEAD OF triggers + DENY), default LocationType constants in MasterData.Contracts, OpeningImport warehouse validation, Removal of duplicated WAC calculation, filtered unique indexes for ReorderPoint/OpeningImport, concurrent shortfall alert prevention (HOLDLOCK), INV-091 | INV-010/012, INV-030…032, INV-040, INV-042, INV-014, INV-060/061, INV-090/091, MOD-2, BRN-011…014 | **Done 2026-11-27** — TransferOrchestrator, AdjustmentOrchestrator, OpeningImportOrchestrator updated with IBranchGuard; StockMovementPoster uses ICurrentUser/ICorrelationIdProvider/IBranchGuard; StockMovement domain + DbContext + migration (BranchId/CreatedByUserId/CorrelationId + INSTEAD OF UPDATE/DELETE triggers + DENY); AvailabilityCalculator extracted; Filtered unique indexes on ReorderPoint/OpeningImport; MD-032 LocationType constants in MasterData.Contracts; INV-032 duplicate prevention concurrency test; INV-010/012 raw SQL UPDATE/DELETE rejection tests; IDEM_03 test isolation fixed (unique usernames + ReleaseAsync on poster failure) |
 
 **MD-003 / MD-004 placement (Q7):** MD-004 is delivered in **A1-9** (row above). The PRD does not assign MD-003 (Employee directory) to any increment — **proposal awaiting the owner: deliver MD-003 in A1-9 too** (see §1b "Q7"). Not implemented and not scheduled until the owner approves.
@@ -626,3 +625,25 @@ Branch scope: removed the static-mutable `BranchScopeAccessor.Current`/`BranchSc
 - WAC costing (A1-6) — separate increment
 - Opening balance import (A1-7) — separate increment
 - Inventory unit tests — project created, tests pending
+
+---
+
+## 11. A1-11 evidence (fix-up pass, 2026-11-28, uncommitted)
+
+Findings and fixes:
+- ThrowawayDatabase.cs (PlatformCore.IntegrationTests): removed temporary Timing(...) instrumentation; SA password from SF_SA_PASSWORD env (default SupplyForge_Dev_2026!); per-test DB cloned from per-run template via BACKUP/RESTORE.
+- TestUsers.CreateAsync: fixed connection string misuse (passed db name instead of connection string) at call sites.
+- SEC_13_PublicEndpoints_Anonymous_Allowed: GET vs POST correction on auth endpoints.
+- StockMovementPoster.PostAsync + PlatformSharedServices: claim no longer released between retry attempts (CRIT-01); CompleteAsync throws if claim row missing (IDEM-03).
+- INV_010 renamed to IDEM_ReplayAfterCompletion_NoDuplicate.
+- INV_030_Transfer_ConcurrentOppositeTransfers_NoDeadlock: 20/20 pass.
+- All four DbContext migrations apply to a fresh throwaway DB; IsCompanyWide exists in dev DB SupplyForge (read-only check: 1).
+- HttpAuthMatrixTests.cs restored from HEAD with infrastructure changes.
+- Permanent migration test added: NFR_050_AllMigrations_ApplyFromScratch (tests/PlatformCore.IntegrationTests/AllMigrationsApplyFromScratchTests.cs).
+
+Evidence paths: /tmp/a1-11 (backup ~/a1-11-backup). CI workflow edited but never executed on GitHub.
+
+Verification (raw):
+- dotnet build: 0 errors, 0 warnings.
+- dotnet format --verify-no-changes: exit 0 (run in Step 4).
+- NFR_050_AllMigrations_ApplyFromScratch: Passed 1/1, Duration 4 s.

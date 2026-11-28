@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
@@ -20,9 +21,6 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// </summary>
 public sealed class RateLimitHttpTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
-
     private const int IpLimit = 6;
     private const int AccountLimit = 3;
 
@@ -30,9 +28,14 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
     private Process? _host;
     private string _baseUrl = string.Empty;
     private readonly StringBuilder _hostLog = new();
+    private string _dbName = string.Empty;
 
     public async Task InitializeAsync()
     {
+        _dbName = ThrowawayDatabase.NewName("PlatRate");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
+
+        var hostStartedAt = Environment.TickCount64;
         var dll = FindHostDll();
         var hostDir = Path.GetDirectoryName(dll)!;
 
@@ -52,6 +55,8 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
         // A0-8 / SEC-20: Development, because the Host fails fast outside it
         // while appsettings.json still holds the placeholder secret.
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        // Point the Host at the throwaway database instead of the shared dev DB.
+        psi.Environment["ConnectionStrings__SupplyForge"] = ThrowawayDatabase.For(_dbName);
         psi.Environment["RateLimit__AuthIpLimit"] = $"{IpLimit}";
         psi.Environment["RateLimit__AuthAccountLimit"] = $"{AccountLimit}";
         psi.Environment["RateLimit__AuthWindow"] = "00:00:06";
@@ -70,7 +75,7 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
         _host.BeginOutputReadLine();
         _host.BeginErrorReadLine();
 
-        for (var i = 0; i < 90; i++)
+        for (var i = 0; i < 300; i++)
         {
             try
             {
@@ -89,7 +94,7 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
                 // Timeout before listener is ready.
             }
 
-            await Task.Delay(500);
+            await Task.Delay(150);
         }
 
         string logTail;
@@ -102,8 +107,9 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
             "SupplyForge.Host did not become healthy within 45s. Host log:" + Environment.NewLine + logTail);
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
+        var teardownAt = Environment.TickCount64;
         try
         {
             if (_host is { HasExited: false })
@@ -120,9 +126,10 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
         {
             _host?.Dispose();
             _client.Dispose();
+            await ThrowawayDatabase.DropAsync(_dbName);
         }
 
-        return Task.CompletedTask;
+        return;
     }
 
     [Fact]
@@ -148,7 +155,8 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
         var userName = $"rl_ok_{suffix}";
 
         // A0-3 Step 4: direct-DB user setup (create-user policy gates POST /users).
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "RL OK");
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "RL OK");
 
         var login = await PostLoginAsync(userName, "10.98.0.1", "Passw0rd!x");
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
@@ -260,7 +268,7 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
         for (var i = 1; i <= IpLimit; i++)
         {
             var userName = $"rl_loop_{i}_{suffix}";
-            var response = i % 2 == 1
+            var response = i % 2 == 0
                 ? await PostLoginAsync(userName, xff: null)
                 : await PostLoginAsync(userName, "127.0.0.1");
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
@@ -330,8 +338,9 @@ public sealed class RateLimitHttpTests : IAsyncLifetime
 
     private async Task CleanupAsync(string userName)
     {
+        var connectionString = ThrowawayDatabase.For(_dbName);
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(connectionString, sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
 

@@ -316,7 +316,7 @@ Integration tests for Inventory create and drop throwaway SQL Server databases p
 | Inventory UnitTests | 45/45 passed |
 | PlatformCore UnitTests | 75/75 passed |
 | ArchitectureTests | 21/21 passed |
-| Inventory IntegrationTests | 111/109 passed (all pass) |
+| Inventory IntegrationTests | 111/111 passed (all) |
 | PlatformCore IntegrationTests | 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations applied to dev DB | None (file only) |
@@ -332,7 +332,7 @@ All migrations are file-only — not applied to the development database. Owner 
 | `20261126004151_A1TransferOrchestration` | Inventory | Transfer + Adjustment + OpeningImport |
 | `20261126213917_A1_UnitCostPrecision` | Inventory | UnitCost precision 18→8 |
 | `20261126235623_A1_ReplenishmentAvailability` | Inventory | ReorderPoint + OpeningImport tables |
-| `20261127005049_A1_UserIsCompanyWide` | Platform Core | `IsCompanyWide` column on `platform.User` |
+| `20261127232810_A1_UserIsCompanyWide` | Platform Core | `IsCompanyWide` column on `platform.User` |
 | `20261127171551_A1_StockMovementAuditing` | Inventory | StockMovement.BranchId, CreatedByUserId, CorrelationId + INSTEAD OF triggers + DENY |
 | `20261127182116_A1_IdempotencyKeyUpdatedAt` | Platform Core | IdempotencyKey.UpdatedAt column |
 | `20261127192836_A1_ReplenishmentIndexes` | Inventory | filtered unique indexes on ReorderPoint and IncomingProjection |

@@ -10,18 +10,32 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// PLT-020 permission catalogue and the PLT-ROLE-1 system role bundles, covers
 /// every Host perm:* policy code, is idempotent across restarts, and survives
 /// concurrent Host starts (first writer wins on the unique Code indexes).
+/// Tests run against a throwaway database (never the shared dev database).
 /// </summary>
-public sealed class CatalogueSeedTests
+public sealed class CatalogueSeedTests : IAsyncLifetime
 {
-    private static PlatformCatalogueSeed CreateSeed() =>
-        new(TestPermissionGrant.CreateDb(), TimeProvider.System);
+    private string _dbName = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        _dbName = ThrowawayDatabase.NewName("PlatSeed");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await ThrowawayDatabase.DropAsync(_dbName);
+    }
+
+    private PlatformCatalogueSeed CreateSeed() =>
+        new(TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName)), TimeProvider.System);
 
     [Fact]
     public async Task PLT_020_Seed_ContainsACatalogueRowForEveryHostPermissionPolicy()
     {
         await CreateSeed().EnsureSeededAsync();
 
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName));
 
         // Every perm:* policy the Host declares must resolve to a catalogue
         // row, plus platform.user.manage which Step 4's create-user policy
@@ -55,7 +69,7 @@ public sealed class CatalogueSeedTests
         await CreateSeed().EnsureSeededAsync();
         await CreateSeed().EnsureSeededAsync();
 
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName));
 
         var expectedRoleCodes = new[]
         {
@@ -102,7 +116,7 @@ public sealed class CatalogueSeedTests
             CreateSeed().EnsureSeededAsync(),
             CreateSeed().EnsureSeededAsync());
 
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName));
 
         var permissionRows = await db.Permissions
             .CountAsync(p => p.Code == PermissionCodes.PlatformUserManage);

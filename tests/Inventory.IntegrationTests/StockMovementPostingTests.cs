@@ -705,6 +705,124 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task IDEM_ReplayAfterCompletion_NoDuplicate()
+    {
+        // Arrange
+        var (scope, poster, _, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, 25);
+            string key = "inv-010-complete-failure-1";
+            string hash = "inv-010-hash-1";
+
+            // Act - post once (movement + idempotency claim both committed)
+            await poster.PostAsync(movement, key, hash);
+
+            // Assert - exactly one movement after first post
+            await using var checkInventoryDb = new InventoryDbContext(
+                ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+            var movementsAfterFirst = await checkInventoryDb.StockMovements
+                .Where(m => m.SourceDocumentId == movement.SourceDocumentId)
+                .ToListAsync();
+            Assert.Single(movementsAfterFirst);
+
+            // Assert - idempotency key exists with status "Completed"
+            await using var checkPlatformCoreDb = new PlatformCoreDbContext(
+                ThrowawayDatabase.PlatformCore(_dbName));
+            var idempotencyKey = await checkPlatformCoreDb.IdempotencyKeys
+                .FirstOrDefaultAsync(k => k.Key == key);
+            Assert.NotNull(idempotencyKey);
+            Assert.Equal("Completed", idempotencyKey.Status);
+
+            // Act - post again with same key and movement (client retry / double-post attempt)
+            await poster.PostAsync(movement, key, hash);
+
+            // Assert - still only one movement (no double post; CRIT-01 does not reproduce)
+            var movementsAfterSecond = await checkInventoryDb.StockMovements
+                .Where(m => m.SourceDocumentId == movement.SourceDocumentId)
+                .ToListAsync();
+            Assert.Single(movementsAfterSecond);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+
+    /// <summary>
+    /// CRIT-01 / IDEM-05 (A1-11, Phase 2): N parallel posts with DISTINCT
+    /// idempotency keys against the same (product, warehouse, location) when
+    /// no StockBalance row exists yet. Every post must succeed, every key must
+    /// end in status Completed, and replaying every key must add nothing.
+    /// This is the retry-path case the completed-key replay test cannot cover:
+    /// a retryable insert failure inside PostAsync must never leave the key
+    /// un-completed (a later client retry would then claim the key anew and
+    /// post a second movement).
+    /// </summary>
+    [Fact]
+    public async Task IDEM_ConcurrentDistinctKeys_AllKeysComplete_ReplayAddsNothing()
+    {
+        const int posts = 4;
+        var keys = Enumerable.Range(0, posts).Select(i => $"idem-concurrent-{Guid.NewGuid():N}-{i}").ToArray();
+        var hashes = keys.Select(k => $"hash-{k}").ToArray();
+
+        var tasks = Enumerable.Range(0, posts).Select(i => Task.Run(async () =>
+        {
+            var (scope, poster, _, _) = CreateSystemScope();
+            try
+            {
+                var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, 5);
+                await poster.PostAsync(movement, keys[i], hashes[i]);
+            }
+            finally
+            {
+                scope.Dispose();
+            }
+        })).ToArray();
+
+        await Task.WhenAll(tasks);
+
+        await using var inventoryDb = new InventoryDbContext(
+            ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+
+        // 1) Exactly N movements were posted.
+        var movements = await inventoryDb.StockMovements
+            .Where(m => m.ProductId == _productId)
+            .ToListAsync();
+        Assert.Equal(posts, movements.Count);
+
+        // 2) Every key reached Completed — none was silently released by an
+        //    internal retry attempt.
+        await using var platformDb = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        foreach (var key in keys)
+        {
+            var row = await platformDb.IdempotencyKeys.FirstOrDefaultAsync(k => k.Key == key);
+            Assert.True(row is not null, $"Idempotency key '{key}' is missing after a successful post.");
+            Assert.Equal("Completed", row!.Status);
+        }
+
+        // 3) Replaying every completed key adds nothing.
+        var (replayScope, replayPoster, _, _) = CreateSystemScope();
+        try
+        {
+            for (var i = 0; i < posts; i++)
+            {
+                var replayMovement = CreateMovement(_productId, _warehouse1Id, _location1Id, 5);
+                await replayPoster.PostAsync(replayMovement, keys[i], hashes[i]);
+            }
+        }
+        finally
+        {
+            replayScope.Dispose();
+        }
+
+        var afterReplay = await inventoryDb.StockMovements
+            .CountAsync(m => m.ProductId == _productId);
+        Assert.Equal(posts, afterReplay);
+    }
+
+    [Fact]
     public async Task BRN_012_CrossBranch_Rejected()
     {
         // Arrange - set scope to branch 1

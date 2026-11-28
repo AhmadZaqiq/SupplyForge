@@ -7,53 +7,27 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// <summary>
 /// BRN-011…014 branch isolation foundation for A0.
 /// UserBranchScope is Platform-owned; Master Data owns Branch entities later (A1).
+/// Tests run against a throwaway database (never the shared dev database).
 /// </summary>
 public class BranchIsolationTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
-
-    private static bool _databaseReady;
+    private string _dbName = string.Empty;
 
     public async Task InitializeAsync()
     {
-        if (_databaseReady)
-        {
-            return;
-        }
-
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-
-        await using var db = new PlatformCoreDbContext(opts);
-        if (await db.Database.CanConnectAsync())
-        {
-            _databaseReady = true;
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                "SQL Server not reachable. Start it with: docker compose up -d sqlserver");
-        }
+        _dbName = ThrowawayDatabase.NewName("PlatBranch");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
-
-    private static PlatformCoreDbContext CreateDb()
+    public async Task DisposeAsync()
     {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-        return new PlatformCoreDbContext(opts);
+        await ThrowawayDatabase.DropAsync(_dbName);
     }
 
     [Fact]
     public async Task BRN_011_UserBranchScope_StoresScopedBranches()
     {
-        await using var db = CreateDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var userId = Guid.NewGuid();
         var branchA = Guid.NewGuid();
         var branchB = Guid.NewGuid();
@@ -73,7 +47,7 @@ public class BranchIsolationTests : IAsyncLifetime
             new UserBranchScope { Id = Guid.NewGuid(), UserId = userId, BranchId = branchB, CreatedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
 
-        await using var db2 = CreateDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var scopes = await db2.UserBranchScopes
             .Where(x => x.UserId == userId)
             .Select(x => x.BranchId)
@@ -99,7 +73,7 @@ public class BranchIsolationTests : IAsyncLifetime
     [Fact]
     public async Task BRN_012_UserBranchScope_UniquePerUserBranch()
     {
-        await using var db = CreateDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var userId = Guid.NewGuid();
         var branchId = Guid.NewGuid();
 
@@ -133,7 +107,7 @@ public class BranchIsolationTests : IAsyncLifetime
 
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
 
-        await using var db2 = CreateDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         db2.UserBranchScopes.RemoveRange(db2.UserBranchScopes.Where(x => x.UserId == userId));
         var user = await db2.Users.FirstAsync(x => x.Id == userId);
         db2.Users.Remove(user);

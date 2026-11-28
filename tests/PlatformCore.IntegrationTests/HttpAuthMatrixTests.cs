@@ -25,8 +25,7 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// </summary>
 public sealed class HttpAuthMatrixTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    private string _dbName = ThrowawayDatabase.NewName("PlatMatrix");
 
     private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(15) };
     private Process? _host;
@@ -42,8 +41,11 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // zero users, where POST /users would answer 201 instead of 401/403):
         // no-op on the shared dev database. See TestUsers for why the guard
         // user is not removed afterwards.
-        await TestUsers.EnsureAtLeastOneUserAsync();
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
 
+        await TestUsers.EnsureAtLeastOneUserAsync(ThrowawayDatabase.For(_dbName));
+
+        var hostStartedAt = Environment.TickCount64;
         var dll = FindHostDll();
         var hostDir = Path.GetDirectoryName(dll)!;
         ReadHostAuthConfig(hostDir);
@@ -64,6 +66,8 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // INT-052: MapOpenApi() is mapped only in Development; the OpenAPI
         // tests below need the document endpoint.
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        // Point the Host at the throwaway database instead of the shared dev DB.
+        psi.Environment["ConnectionStrings__SupplyForge"] = ThrowawayDatabase.For(_dbName);
 
         _host = new Process { StartInfo = psi };
         _host.OutputDataReceived += (_, e) => AppendHostLog(e.Data);
@@ -77,7 +81,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         _host.BeginOutputReadLine();
         _host.BeginErrorReadLine();
 
-        for (var i = 0; i < 90; i++)
+        for (var i = 0; i < 300; i++)
         {
             try
             {
@@ -96,7 +100,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
                 // Timeout before listener is ready.
             }
 
-            await Task.Delay(500);
+            await Task.Delay(150);
         }
 
         string logTail;
@@ -109,8 +113,9 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             "SupplyForge.Host did not become healthy within 45s. Host log:" + Environment.NewLine + logTail);
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
+        var teardownAt = Environment.TickCount64;
         try
         {
             if (_host is { HasExited: false })
@@ -127,9 +132,8 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         {
             _host?.Dispose();
             _client.Dispose();
+            await ThrowawayDatabase.DropAsync(_dbName);
         }
-
-        return Task.CompletedTask;
     }
 
     // Every protected Host endpoint (A0-3 surface): anonymous must get the
@@ -209,10 +213,10 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var adminName = $"brnadm_{suffix}";
         var plainName = $"brnusr_{suffix}";
-        await TestUsers.CreateAsync(adminName, "Passw0rd!x", "BRN Admin");
-        await TestUsers.CreateAsync(plainName, "Passw0rd!x", "BRN User");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), adminName, "Passw0rd!x", "BRN Admin");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), plainName, "Passw0rd!x", "BRN User");
         var grantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            adminName, "platform.apikey.manage");
+            ThrowawayDatabase.For(_dbName), adminName, "platform.apikey.manage");
 
         var adminToken = await LoginAsync(adminName);
         var plainToken = await LoginAsync(plainName);
@@ -239,7 +243,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var allowed = await SendAsync("DELETE", $"/api/v1/api-keys/{keyId}", adminToken);
         Assert.Equal(HttpStatusCode.NoContent, allowed.StatusCode);
 
-        await TestPermissionGrant.RemoveGrantAsync(grantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), grantId);
         await CleanupAsync(adminName, keyId);
         await CleanupAsync(plainName, Guid.Empty);
     }
@@ -249,9 +253,9 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var adminName = $"brn404_{suffix}";
-        await TestUsers.CreateAsync(adminName, "Passw0rd!x", "BRN 404");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), adminName, "Passw0rd!x", "BRN 404");
         var grantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            adminName, "platform.apikey.manage");
+            ThrowawayDatabase.For(_dbName), adminName, "platform.apikey.manage");
 
         var adminToken = await LoginAsync(adminName);
 
@@ -262,7 +266,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             "DELETE", "/api/v1/api-keys/7b3f0000-0000-4000-8000-00000000000a", adminToken);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
-        await TestPermissionGrant.RemoveGrantAsync(grantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), grantId);
         await CleanupAsync(adminName, Guid.Empty);
     }
 
@@ -432,11 +436,11 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var userName = $"http_{suffix}";
 
         // A0-3 Step 4: direct-DB user setup (create-user policy gates POST /users).
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "HTTP IT");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), userName, "Passw0rd!x", "HTTP IT");
 
         // A0-3 Step 2: key management endpoint requires platform.apikey.manage.
         var grantRoleId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.apikey.manage");
+            ThrowawayDatabase.For(_dbName), userName, "platform.apikey.manage");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -467,7 +471,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var badKey = await GetWithApiKeyAsync("/api/v1/api-keys/me", "sfk_invalid");
         Assert.Equal(HttpStatusCode.Unauthorized, badKey.StatusCode);
 
-        await TestPermissionGrant.RemoveGrantAsync(grantRoleId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), grantRoleId);
         await CleanupAsync(userName, apiKeyId);
     }
 
@@ -489,11 +493,11 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // host in NotificationDeliveryHttpTests.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"notif_{suffix}";
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "Notify");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), userName, "Passw0rd!x", "Notify");
         var raiseGrantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.raise");
+            ThrowawayDatabase.For(_dbName), userName, "platform.notification.raise");
         var readGrantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.read");
+            ThrowawayDatabase.For(_dbName), userName, "platform.notification.read");
 
         var token = await LoginAsync(userName);
 
@@ -526,8 +530,8 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         Assert.NotNull(item.GetProperty("sentAt").GetString());
         Assert.True(item.GetProperty("lastDeliveryError").ValueKind == JsonValueKind.Null);
 
-        await TestPermissionGrant.RemoveGrantAsync(raiseGrantId);
-        await TestPermissionGrant.RemoveGrantAsync(readGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), raiseGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), readGrantId);
         await CleanupNotificationAsync(id);
         await CleanupAsync(userName, Guid.Empty);
     }
@@ -544,7 +548,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var missing = $"a09_nobody_{suffix}";
 
         // Existing, active, never-locked account with a known password.
-        await TestUsers.CreateAsync(existing, "Passw0rd!x");
+        await TestUsers.CreateAsync(ThrowawayDatabase.For(_dbName), existing, "Passw0rd!x");
 
         // State 0: unknown account (the reference answer).
         var unknown = await PostLoginAsync(missing, "wrong-password");
@@ -553,7 +557,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         var normal = await PostLoginAsync(existing, "wrong-password");
 
         // State 2: existing account, currently locked.
-        await using (var db = TestPermissionGrant.CreateDb())
+        await using (var db = TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName)))
         {
             var user = await db.Users.SingleAsync(x => x.UserName == existing);
             user.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(5);
@@ -576,7 +580,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // State 3: the lock has expired. LockedUntil is only cleared by a
         // successful login, so the stale value is still in the row — it must
         // not surface either.
-        await using (var db = TestPermissionGrant.CreateDb())
+        await using (var db = TestPermissionGrant.CreateDb(ThrowawayDatabase.For(_dbName)))
         {
             var user = await db.Users.SingleAsync(x => x.UserName == existing);
             user.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -618,7 +622,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
     private async Task CleanupNotificationAsync(Guid notificationId)
     {
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
 
@@ -629,7 +633,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
     private async Task CleanupAsync(string userName, Guid apiKeyId)
     {
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
 

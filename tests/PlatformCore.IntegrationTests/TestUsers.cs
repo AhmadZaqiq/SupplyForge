@@ -24,9 +24,9 @@ internal static class TestUsers
     /// reopen the window for other test classes running in parallel on a
     /// fresh ephemeral database.
     /// </summary>
-    internal static async Task EnsureAtLeastOneUserAsync()
+    internal static async Task EnsureAtLeastOneUserAsync(string connectionString)
     {
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = TestPermissionGrant.CreateDb(connectionString);
         if (await db.Users.AnyAsync())
         {
             return;
@@ -48,11 +48,12 @@ internal static class TestUsers
 
     /// <summary>Inserts an active user with a real password hash; returns the id.</summary>
     internal static async Task<Guid> CreateAsync(
+        string connectionString,
         string userName,
         string password,
         string? displayName = null)
     {
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = TestPermissionGrant.CreateDb(connectionString);
         var user = new User
         {
             Id = Guid.NewGuid(),

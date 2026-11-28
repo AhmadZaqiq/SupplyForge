@@ -12,14 +12,28 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// are declared as ordinal .NET constants but resolved in SQL under the
 /// database's case-insensitive collation, so these tests freeze the current
 /// end-to-end behavior and prove the catalogue cannot hold ambiguous
-/// case-variant rows.
+/// case-variant rows. Tests run against a throwaway database (never the
+/// shared dev database).
 /// </summary>
-public sealed class PermissionCodeCaseTests
+public sealed class PermissionCodeCaseTests : IAsyncLifetime
 {
+    private string _dbName = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        _dbName = ThrowawayDatabase.NewName("PlatPerm");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await ThrowawayDatabase.DropAsync(_dbName);
+    }
+
     [Fact]
     public async Task PLT_020_PermissionResolution_CodeComparison_FollowsDatabaseCollation()
     {
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
 
         // The wrong-case assertions below only hold under a case-insensitive
         // collation; fail with a clear cause if the database ever changes.
@@ -31,11 +45,12 @@ public sealed class PermissionCodeCaseTests
             collation.EndsWith("_CI_AS", StringComparison.Ordinal),
             $"resolution assumes a case-insensitive collation, but the database collation is '{collation}'.");
 
+        var connectionString = ThrowawayDatabase.For(_dbName);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"col_{suffix}";
-        var userId = await TestUsers.CreateAsync(userName, "Passw0rd!x");
+        var userId = await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x");
         var grantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.read");
+            connectionString, userName, "platform.notification.read");
 
         try
         {
@@ -54,7 +69,7 @@ public sealed class PermissionCodeCaseTests
         }
         finally
         {
-            await TestPermissionGrant.RemoveGrantAsync(grantId);
+            await TestPermissionGrant.RemoveGrantAsync(connectionString, grantId);
             await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync();
         }
     }
@@ -62,7 +77,7 @@ public sealed class PermissionCodeCaseTests
     [Fact]
     public async Task PLT_020_PermissionCatalogue_CaseVariantCodes_CannotCoexist()
     {
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
 
         // Ensure the canonical row exists (idempotent startup seed), so the
         // variant below is always a true duplicate.
@@ -90,7 +105,7 @@ public sealed class PermissionCodeCaseTests
     [Fact]
     public async Task PLT_020_SeededPermissionCodes_AreAllLowercase()
     {
-        await using var db = TestPermissionGrant.CreateDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         await new PlatformCatalogueSeed(db, TimeProvider.System).EnsureSeededAsync();
 
         // Seeded rows are exactly the ones with module metadata; test-created

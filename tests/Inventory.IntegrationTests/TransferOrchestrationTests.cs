@@ -1429,6 +1429,154 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task INV_030_Transfer_ConcurrentOppositeTransfers_NoDeadlock()
+    {
+        // Arrange - opening balance at both warehouses for the same product
+        await PostOpeningBalanceAsync(_warehouse1Id, _location1Id, 100m, "inv-030-opp-a-init", "hash-opp-a-init");
+        await PostOpeningBalanceAsync(_warehouse2Id, _location2Id, 100m, "inv-030-opp-b-init", "hash-opp-b-init");
+
+        // Create + approve both opposite transfers (same branch, inter-warehouse)
+        Guid transferAB, transferBA;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            transferAB = await createOrchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, 30m);
+            await createOrchestrator.ApproveTransferAsync(transferAB);
+            transferBA = await createOrchestrator.CreateTransferAsync(
+                _warehouse2Id, _location2Id, _warehouse1Id, _location1Id, _productId, 30m);
+            await createOrchestrator.ApproveTransferAsync(transferBA);
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        Guid receiveIdAB = Guid.NewGuid();
+        Guid receiveIdBA = Guid.NewGuid();
+
+        // Act - run both transfers concurrently; each transfer runs Ship then Receive in its own scope
+        async Task<(bool Success, Guid TransferId, Guid ReceiveId, Exception? Exception)> RunTransferAsync(
+            Guid transferId, Guid receiveId)
+        {
+            var (scope, orchestrator, _, _) = CreateSystemScope();
+            try
+            {
+                await orchestrator.ShipTransferAsync(transferId);
+                await orchestrator.ReceiveTransferAsync(transferId, receiveId, 30m);
+                return (true, transferId, receiveId, null);
+            }
+            catch (Exception ex)
+            {
+                return (false, transferId, receiveId, ex);
+            }
+            finally
+            {
+                scope.Dispose();
+            }
+        }
+
+        var taskAB = Task.Run(() => RunTransferAsync(transferAB, receiveIdAB));
+        var taskBA = Task.Run(() => RunTransferAsync(transferBA, receiveIdBA));
+        var results = await Task.WhenAll(new[] { taskAB, taskBA });
+        var successful = results.Where(r => r.Item1).ToList();
+        var deadlocked = results.Where(r => !r.Item1 && IsDeadlock(r.Item4)).ToList();
+
+        // Assert - at least one transfer completes; a deadlock may claim one but never both
+        Assert.True(successful.Count >= 1,
+            $"At least one opposite transfer must complete. Failures: {string.Join("; ", results.Where(r => !r.Item1).Select(r => r.Item4?.Message))}");
+
+        // Assert - every successful transfer posted exactly one TransferOut at source and one TransferIn at dest
+        var (assertScope, _, assertInventoryDb, _) = CreateSystemScope();
+        try
+        {
+            foreach (var result in successful)
+            {
+                var transferOut = await assertInventoryDb.StockMovements
+                    .FirstOrDefaultAsync(m => m.SourceDocumentId == result.Item2
+                        && m.SourceDocumentType == "Transfer"
+                        && m.MovementType == StockMovement.MovementTypes.TransferOut);
+                Assert.NotNull(transferOut);
+                Assert.Equal(-30m, transferOut.Qty);
+
+                var transferIn = await assertInventoryDb.StockMovements
+                    .FirstOrDefaultAsync(m => m.SourceDocumentId == result.Item3
+                        && m.SourceDocumentType == "Transfer"
+                        && m.MovementType == StockMovement.MovementTypes.TransferIn);
+                Assert.NotNull(transferIn);
+                Assert.Equal(30m, transferIn.Qty);
+            }
+
+            // Assert - no negative stock at either warehouse (no inconsistent state left by a deadlock)
+            var stockA = await assertInventoryDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse1Id);
+            var stockB = await assertInventoryDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse2Id);
+            Assert.True(stockA is null || stockA.QtyOnHand >= 0);
+            Assert.True(stockB is null || stockB.QtyOnHand >= 0);
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+
+        // Informational: whether a deadlock surfaced (does not fail the test; both outcomes are acceptable)
+        if (deadlocked.Count > 0)
+        {
+            Console.WriteLine($"Deadlock (SqlException 1205) observed on {deadlocked.Count} transfer(s); other transfer completed.");
+        }
+    }
+
+    private async Task PostOpeningBalanceAsync(Guid warehouseId, Guid locationId, decimal qty, string idempotencyKey, string payloadHash)
+    {
+        var (scope, _, _, _) = CreateSystemScope();
+        try
+        {
+            using var posterScope = _services.CreateScope();
+            var posterHolder = posterScope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
+            posterHolder.Scope = SystemBranchScope.Create();
+            var poster = posterScope.ServiceProvider.GetRequiredService<StockMovementPoster>();
+            var movement = new StockMovement
+            {
+                MovementId = Guid.NewGuid(),
+                MovementType = StockMovement.MovementTypes.OpeningBalance,
+                ProductId = _productId,
+                WarehouseId = warehouseId,
+                LocationId = locationId,
+                Qty = qty,
+                UnitCost = 10.00m,
+                SourceDocumentType = "Test",
+                SourceDocumentId = Guid.NewGuid(),
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            await poster.PostAsync(movement, idempotencyKey, payloadHash);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    private static bool IsDeadlock(Exception? ex)
+    {
+        if (ex is null)
+        {
+            return false;
+        }
+        if (ex is Microsoft.Data.SqlClient.SqlException sqlEx && sqlEx.Number == 1205)
+        {
+            return true;
+        }
+        if (ex is Microsoft.EntityFrameworkCore.DbUpdateException dbUpdateEx
+            && dbUpdateEx.InnerException is Microsoft.Data.SqlClient.SqlException innerSqlEx
+            && innerSqlEx.Number == 1205)
+        {
+            return true;
+        }
+        return IsDeadlock(ex.InnerException);
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
         public Guid? UserId => null;

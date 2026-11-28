@@ -20,8 +20,17 @@ namespace SupplyForge.MasterData.IntegrationTests;
 /// </summary>
 internal static class ThrowawayDatabase
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    // A1-11: password overridable via SF_SA_PASSWORD; deliberately no default
+    // catalog, so no connection built here can name the shared dev database.
+    private static readonly string ConnectionString =
+        new SqlConnectionStringBuilder
+        {
+            DataSource = "localhost,1433",
+            UserID = "sa",
+            Password = Environment.GetEnvironmentVariable("SF_SA_PASSWORD") ?? "SupplyForge_Dev_2026!",
+            TrustServerCertificate = true,
+            Encrypt = true,
+        }.ConnectionString;
 
     /// <summary>Unique name — no user input ever reaches the SQL below.</summary>
     public static string NewName(string prefix) => $"SupplyForge_{prefix}_{Guid.NewGuid():N}";

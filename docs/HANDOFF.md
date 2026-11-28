@@ -17,17 +17,20 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-11-27T02:00:00Z
-- Active agent: none (Kilo session; A1-8 + A1-9 + A1-10 complete, corrective work done, NOT committed)
-- Last commit: c197ebe (docs: update Handoff and A1-Progress after corrective work)
-- Git status: A1-8 + A1-9 + A1-10 code + tests complete, NOT committed; 0 staged
-- Uncommitted scope: A1-8 (availability query INV-100, replenishment INV-060/061, returns guard INV-091) + A1-9 (admin user lifecycle MD-004, BRN-009, BRN-010, PLT-ROLE-3) + A1-10 corrective hardening (WAC precision decimal(18,8), adjustment qty/movement-type validation, central branch guard IBranchGuard + BRN-011…014 typed exceptions, StockMovement immutability DB triggers + DENY, StockMovement BranchId/CreatedByUserId/CorrelationId, AvailabilityCalculator shared, filtered unique indexes, LocationType constants in MasterData.Contracts, INV-010/012 raw SQL UPDATE/DELETE rejection tests, INV-061 double-alert prevention, IDEM_03 test isolation fixed, UserServiceTests unique usernames) — code + tests complete, NOT committed
-- Build: 0 errors / 0 warnings — verified
-- Tests: 45 Inventory unit + 75 PlatformCore unit + 20 Architecture = 140 passed; Inventory integration: 109/109 passed; PlatformCore Integration: 62/104 passed (42 pre-existing failures - `IsCompanyWide` migration not applied to shared dev DB, not code defects); MasterData integration: 56/56 passed; ArchitectureTests: 21/21 passed
-- Format: clean — verified (`dotnet format --verify-no-changes` exit 0)
-- Migrations: All file only; none applied to dev database
-- Migration files: `20261124181017_A1WarehousesLocations`, `20261125171326_A1InventoryLedger`, `20261126004151_A1TransferOrchestration`, `20261126213917_A1_UnitCostPrecision`, `20261126235623_A1_ReplenishmentAvailability`, `20261127005049_A1_UserIsCompanyWide` (NOT APPLIED — causes 42 PlatformCore.IntegrationTests failures), `20261127171551_A1_StockMovementAuditing`, `20261127182116_A1_IdempotencyKeyUpdatedAt`, `20261127192836_A1_ReplenishmentIndexes` — all file only
-- Next step: owner review of all uncommitted A1 work; commit after approval; then A1-11 or later increments
+- Last refreshed: 2026-11-28T19:14:21Z
+- Active agent: none (OpenCode session; A1-11 pre-flight fixes complete and verified, NOT committed)
+- Last commit: 118853c (A1-8..A1-10 corrective orchestration complete) — **pushed**: local `main` == `origin/main` at `118853c`
+- Git status: NOT clean — A1-11 uncommitted changes: `src/Modules/Inventory/.../StockMovementPoster.cs` + `src/Modules/PlatformCore/.../PlatformSharedServices.cs` (CRIT-01 idempotency fix), `.github/workflows/ci.yml` (7 test projects run sequentially + `SF_SA_PASSWORD` wired), `ThrowawayDatabase.cs` rewrites in the PlatformCore/Inventory/MasterData integration test projects + 11 per-test setup classes switched to clone, `tests/Inventory.IntegrationTests/StockMovementPostingTests.cs` (rename + new CRIT-01 test), docs. Root `HANDOFF.md` carries a pre-existing diff from an earlier session — left in place, not deleted, not touched by A1-11
+- Uncommitted scope: A1-11 pre-flight fixes (Phases 1-5) — awaits owner review and explicit commit approval
+- CI: `.github/workflows/ci.yml` now runs `Inventory.UnitTests`, `PlatformCore.UnitTests`, `MasterData.UnitTests`, `ArchitectureTests`, `Inventory.IntegrationTests`, `PlatformCore.IntegrationTests`, `MasterData.IntegrationTests` one step at a time (never in parallel) with `SF_SA_PASSWORD` wired into the container and every test step — **not yet executed on GitHub** (no run since this change; do not read this as green)
+- Build: 0 errors / 0 warnings — verified 2026-11-28 (A1-11); full sweep re-verified in A1-11 Phase 6
+- Tests (A1-11 evidence in `/tmp/a1-11/`): PlatformCore IntegrationTests **104/104** (`phase1.txt`, throwaway-clone setup, 0 leaked DBs); Inventory IntegrationTests **114/114** (`phase2-after.txt`); deadlock loop `INV_030_Transfer_ConcurrentOppositeTransfers_NoDeadlock` **20/20** (`phase3.txt`); full seven-project sweep re-verified in A1-11 Phase 6
+- Format: clean — verified (`dotnet format --verify-no-changes` exit 0); re-verified in A1-11 Phase 6
+- Migrations: **no migration applied by this session** - A1-11 Phase 4 was a smoke test on throwaway DB `SupplyForge_a11mig_<guid>` only (all four contexts `dotnet ef database update ... --connection <throwaway>` = `Done.`, applied counts 4/4/6/1 reconcile with the migration files on disk, throwaway dropped, leak count 0)
+- Migration files: `20261119232720_A1InitialMasterData`, `20261120110027_A1ProductCatalogue`, `20261124011532_A1PartnersSharedMaster`, `20261124181017_A1WarehousesLocations`, `20261125171326_A1InventoryLedger`, `20261126004151_A1TransferOrchestration`, `20261126213917_A1_UnitCostPrecision`, `20261126235623_A1_ReplenishmentAvailability`, `20261127171551_A1_StockMovementAuditing`, `20261127182116_A1_IdempotencyKeyUpdatedAt`, `20261127192836_A1_ReplenishmentIndexes`, `20261127232810_A1_UserIsCompanyWide`
+- **DISCREPANCY (reported, not resolved):** the previous handoff said `20261127232810_A1_UserIsCompanyWide` was NOT applied to the shared dev DB and caused 42 PlatformCore failures. Observed 2026-11-28T19:14Z: dev DB `SupplyForge` (create_date 2026-11-28 14:01:35, ONLINE) **has** that row in `platform.__EFMigrationsHistory` **and** has the `IsCompanyWide` column on table `platform.User`. Who/what applied it is unknown — owner to confirm. A1-11 never ran `dotnet ef database update` without `--connection` (raw output: `/tmp/a1-11/phase4.txt`)
+- **Reported, not changed:** PlatformCore migrations live in **two folders / two namespaces** in one assembly — `SupplyForge.PlatformCore.Infrastructure/Migrations` (namespace `SupplyForge.PlatformCore.Infrastructure.Migrations`, the two A1 migrations) and `SupplyForge.PlatformCore.Infrastructure/Data/Migrations` (namespace `SupplyForge.PlatformCore.Infrastructure.Data.Migrations`, initial + notification state). Both carry `[DbContext(typeof(PlatformCoreDbContext))]`, both applied cleanly in Phase 4; moving them needs an owner decision
+- Next step: owner review, then explicit approval to commit/push A1-11; then A2 or the pre-A1-11 backlog
 
 | Item | State |
 |---|---|

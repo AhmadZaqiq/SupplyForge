@@ -132,8 +132,12 @@ public sealed class PlatformSharedServices :
         var row = await _db.IdempotencyKeys.FindAsync([key], cancellationToken);
         if (row == null)
         {
-            // Key was released (failed operation), nothing to complete
-            return;
+            // The claim must still exist when an operation completes. Silently
+            // succeeding here is what let a lost claim go unnoticed: the caller
+            // believed the key was completed while no row existed, so a client
+            // retry would claim it anew and repeat the side effect (CRIT-01).
+            throw new InvalidOperationException(
+                $"Idempotency key '{key}' cannot be completed: its claim row is missing (IDEM-03).");
         }
 
         row.Status = "Completed";

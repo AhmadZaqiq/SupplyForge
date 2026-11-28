@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
@@ -15,21 +16,26 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// (INT-003) dead-letters the row as Failed, visible in the read API; and
 /// TD-2 — manual mark-sent recovers the Failed row. Env:
 /// Email:SimulateFailures=true, MaxAttempts=2, near-instant backoff.
+/// Tests run against a throwaway database (never the shared dev database).
 /// No Mvc.Testing package: the host is a child process (approved package
 /// set is EF Core + JwtBearer only), same pattern as HttpAuthMatrixTests.
 /// </summary>
 public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
-
     private readonly HttpClient _client = new() { Timeout = TimeSpan.FromSeconds(15) };
     private Process? _host;
     private string _baseUrl = string.Empty;
     private readonly StringBuilder _hostLog = new();
+    private string _dbName = string.Empty;
 
     public async Task InitializeAsync()
     {
+        _dbName = ThrowawayDatabase.NewName("PlatNotifyHttp");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
+
+        var connectionString = ThrowawayDatabase.For(_dbName);
+
+        var hostStartedAt = Environment.TickCount64;
         var dll = FindHostDll();
         var hostDir = Path.GetDirectoryName(dll)!;
 
@@ -56,6 +62,8 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
         psi.Environment["Email__MaxAttempts"] = "2";
         psi.Environment["Email__RetryBaseDelay"] = "00:00:00.2";
         psi.Environment["Email__RetryInterval"] = "00:00:00.2";
+        // Point the Host at the throwaway database instead of the shared dev DB.
+        psi.Environment["ConnectionStrings__SupplyForge"] = connectionString;
 
         _host = new Process { StartInfo = psi };
         _host.OutputDataReceived += (_, e) => AppendHostLog(e.Data);
@@ -69,7 +77,7 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
         _host.BeginOutputReadLine();
         _host.BeginErrorReadLine();
 
-        for (var i = 0; i < 90; i++)
+        for (var i = 0; i < 300; i++)
         {
             try
             {
@@ -88,7 +96,7 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
                 // Timeout before listener is ready.
             }
 
-            await Task.Delay(500);
+            await Task.Delay(150);
         }
 
         string logTail;
@@ -101,8 +109,9 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
             "SupplyForge.Host did not become healthy within 45s. Host log:" + Environment.NewLine + logTail);
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
+        var teardownAt = Environment.TickCount64;
         try
         {
             if (_host is { HasExited: false })
@@ -119,9 +128,10 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
         {
             _host?.Dispose();
             _client.Dispose();
+            await ThrowawayDatabase.DropAsync(_dbName);
         }
 
-        return Task.CompletedTask;
+        return;
     }
 
     [Fact]
@@ -152,8 +162,8 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
             item.GetProperty("sentAt").ValueKind == JsonValueKind.Null,
             "a dead-lettered row must not claim a send time.");
 
-        await TestPermissionGrant.RemoveGrantAsync(raiseGrantId);
-        await TestPermissionGrant.RemoveGrantAsync(readGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), raiseGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), readGrantId);
         await CleanupNotificationAsync(id);
         await CleanupUserAsync(userName);
     }
@@ -202,8 +212,8 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
             token);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
-        await TestPermissionGrant.RemoveGrantAsync(raiseGrantId);
-        await TestPermissionGrant.RemoveGrantAsync(readGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), raiseGrantId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(_dbName), readGrantId);
         await CleanupNotificationAsync(id);
         await CleanupUserAsync(userName);
     }
@@ -217,11 +227,12 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"delv_{suffix}";
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "Delivery");
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "Delivery");
         var raiseGrantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.raise");
+            connectionString, userName, "platform.notification.raise");
         var readGrantId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.read");
+            connectionString, userName, "platform.notification.read");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -282,8 +293,9 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
 
     private async Task CleanupNotificationAsync(Guid notificationId)
     {
+        var connectionString = ThrowawayDatabase.For(_dbName);
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(connectionString, sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
 
@@ -293,8 +305,9 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
 
     private async Task CleanupUserAsync(string userName)
     {
+        var connectionString = ThrowawayDatabase.For(_dbName);
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(connectionString, sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
 

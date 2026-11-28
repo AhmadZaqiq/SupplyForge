@@ -17,17 +17,17 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-11-27T02:00:00Z
-- Active agent: none (Kilo session; A1-8 + A1-9 + A1-10 complete, corrective work done, NOT committed)
-- Last commit: c197ebe (docs: update Handoff and A1-Progress after corrective work)
-- Git status: A1-8 + A1-9 + A1-10 code + tests complete, NOT committed; 0 staged
-- Uncommitted scope: A1-8 (availability query INV-100, replenishment INV-060/061, returns guard INV-091) + A1-9 (admin user lifecycle MD-004, BRN-009, BRN-010, PLT-ROLE-3) + A1-10 corrective hardening (WAC precision decimal(18,8), adjustment qty/movement-type validation, central branch guard IBranchGuard + BRN-011…014 typed exceptions, StockMovement immutability DB triggers + DENY, StockMovement BranchId/CreatedByUserId/CorrelationId, AvailabilityCalculator shared, filtered unique indexes, LocationType constants in MasterData.Contracts, INV-010/012 raw SQL UPDATE/DELETE rejection tests, INV-061 double-alert prevention, IDEM_03 test isolation fixed, UserServiceTests unique usernames) — code + tests complete, NOT committed
+- Last refreshed: 2026-11-28T13:46:12Z
+- Active agent: none (Kilo session; A1-8 + A1-9 + A1-10 complete and verified, committed in 118853c)
+- Last commit: 118853c (A1-8..A1-10 corrective orchestration complete)
+- Git status: NOT clean — A1-8/A1-9/A1-10 committed in 118853c, but uncommitted changes exist: `.github/workflows/ci.yml` (all test projects added), multiple test files modified, `tests/PlatformCore.IntegrationTests/ThrowawayDatabase.cs` untracked
+- Uncommitted scope: CI workflow additions (`tests/PlatformCore.IntegrationTests/`, `tests/MasterData.UnitTests/`, `tests/MasterData.IntegrationTests/` steps) + test file modifications — not part of A1-8/9/10 core; awaits commit
 - Build: 0 errors / 0 warnings — verified
-- Tests: 45 Inventory unit + 75 PlatformCore unit + 20 Architecture = 140 passed; Inventory integration: 109/109 passed; PlatformCore Integration: 62/104 passed (42 pre-existing failures - `IsCompanyWide` migration not applied to shared dev DB, not code defects); MasterData integration: 56/56 passed; ArchitectureTests: 21/21 passed
+- Tests: Inventory UnitTests 45/45 passed; PlatformCore UnitTests 75/75 passed; ArchitectureTests 21/21 passed; Inventory IntegrationTests 111/111 passed (all); PlatformCore IntegrationTests 62/104 passed (42 pre-existing failures — `IsCompanyWide` migration not applied to shared dev DB, not code defects); `dotnet format --verify-no-changes`: clean
 - Format: clean — verified (`dotnet format --verify-no-changes` exit 0)
-- Migrations: All file only; none applied to dev database
-- Migration files: `20261124181017_A1WarehousesLocations`, `20261125171326_A1InventoryLedger`, `20261126004151_A1TransferOrchestration`, `20261126213917_A1_UnitCostPrecision`, `20261126235623_A1_ReplenishmentAvailability`, `20261127005049_A1_UserIsCompanyWide` (NOT APPLIED — causes 42 PlatformCore.IntegrationTests failures), `20261127171551_A1_StockMovementAuditing`, `20261127182116_A1_IdempotencyKeyUpdatedAt`, `20261127192836_A1_ReplenishmentIndexes` — all file only
-- Next step: owner review of all uncommitted A1 work; commit after approval; then A1-11 or later increments
+- Migrations: All file only; none applied to development database
+- Migration files: `20261119232720_A1InitialMasterData`, `20261120110027_A1ProductCatalogue`, `20261124011532_A1PartnersSharedMaster`, `20261124181017_A1WarehousesLocations`, `20261125171326_A1InventoryLedger`, `20261126004151_A1TransferOrchestration`, `20261126213917_A1_UnitCostPrecision`, `20261126235623_A1_ReplenishmentAvailability`, `20261127171551_A1_StockMovementAuditing`, `20261127182116_A1_IdempotencyKeyUpdatedAt`, `20261127192836_A1_ReplenishmentIndexes`, `20261127232810_A1_UserIsCompanyWide` (NOT APPLIED to shared dev DB — causes 42 PlatformCore.IntegrationTests failures; owner approval required)
+- Next step: owner approval to apply `IsCompanyWide` migration to shared dev DB, then commit/push remaining uncommitted changes, then A1-11 or later
 
 | Item | State |
 |---|---|

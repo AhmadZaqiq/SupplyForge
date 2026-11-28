@@ -1,6 +1,6 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.JsonWebTokens;
-using System.Text.Json;
 using SupplyForge.Host.Auth;
 using SupplyForge.Host.Data;
 using SupplyForge.Integrations.Domain;
@@ -23,73 +23,39 @@ using SupplyForge.PlatformCore.Application.Email;
 namespace SupplyForge.PlatformCore.IntegrationTests;
 
 /// <summary>
-/// Real SQL Server integration tests against local Docker Compose DB (NFR-050).
-/// Requires: docker compose up -d sqlserver.
+/// Real SQL Server integration tests against a throwaway database (NFR-050).
+/// The database is created fresh per class, migrations are applied via
+/// <see cref="DatabaseFacade.MigrateAsync"/>, and it is dropped afterwards —
+/// never the shared dev database.
 /// </summary>
 public class SqlServerIntegrationTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    private string _dbName = string.Empty;
 
     // ADR-004 JWT parameters used by tests that need a real access token.
     private const string TestIssuer = "supplyforge";
     private const string TestAudience = "supplyforge-api";
     private const string TestJwtSecret = "integration-test-signing-secret-0123456789!";
 
-    private static bool _databaseReady;
-
     public async Task InitializeAsync()
     {
-        if (_databaseReady)
-        {
-            return;
-        }
-
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-
-        await using var db = new PlatformCoreDbContext(opts);
-        if (db.Database.CanConnect())
-        {
-            _databaseReady = true;
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                "SQL Server not reachable. Start it with: docker compose up -d sqlserver");
-        }
+        _dbName = ThrowawayDatabase.NewName("PlatSql");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
-
-    private static PlatformCoreDbContext CreatePlatformDb()
+    public async Task DisposeAsync()
     {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-        return new PlatformCoreDbContext(opts);
+        await ThrowawayDatabase.DropAsync(_dbName);
     }
 
-    private static IntegrationsDbContext CreateIntegrationsDb()
-    {
-        var opts = new DbContextOptionsBuilder<IntegrationsDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema))
-            .Options;
-        return new IntegrationsDbContext(opts);
-    }
-
-    private static AuthService CreateAuth(PlatformCoreDbContext db)
+    private static AuthService CreateAuth(string dbName, PlatformCoreDbContext db)
     {
         // A0-6 S4: CreateUserAsync now runs inside the ADR-003 ambient
         // session — the production factory joins this very context (plus the
         // Integrations context) so the test exercises the same composition
         // the Host DI registers.
         var integrationsOpts = new DbContextOptionsBuilder<IntegrationsDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(ThrowawayDatabase.For(dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema))
             .Options;
 
@@ -105,7 +71,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task NFR_050_PlatformCore_CanConnectAndQueryUsers()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         Assert.True(await db.Database.CanConnectAsync());
         var count = await db.Users.CountAsync();
         Assert.True(count >= 0);
@@ -114,7 +80,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task PLT_040_AuditWriter_PersistsRow()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var services = new PlatformSharedServices(db, TimeProvider.System);
 
         // Read back by a unique entity id, not "the latest row overall": the
@@ -136,7 +102,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task PLT_073_DocumentSequence_AllocatesMonotonicNumbers()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var services = new PlatformSharedServices(db, TimeProvider.System);
         const string scope = "test.seq";
         var existing = await db.DocumentSequences.Where(x => x.Scope == scope).ToListAsync();
@@ -149,7 +115,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.Equal("PO-000001", n1);
         Assert.Equal("PO-000002", n2);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var row = await db2.DocumentSequences.FirstAsync(x => x.Scope == scope);
         db2.DocumentSequences.Remove(row);
         await db2.SaveChangesAsync();
@@ -166,7 +132,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         const string scope = "test.seq.concurrent";
         const int parallel = 20;
 
-        await using (var seed = CreatePlatformDb())
+        await using (var seed = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName)))
         {
             var existing = await seed.DocumentSequences.Where(x => x.Scope == scope).ToListAsync();
             seed.DocumentSequences.RemoveRange(existing);
@@ -175,7 +141,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
 
         var numbers = await Task.WhenAll(Enumerable.Range(0, parallel).Select(async _ =>
         {
-            await using var db = CreatePlatformDb();
+            await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
             var services = new PlatformSharedServices(db, TimeProvider.System);
             return await services.NextAsync(scope, "PO-", 6);
         }));
@@ -183,7 +149,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.Equal(parallel, numbers.Length);
         Assert.Equal(parallel, numbers.Distinct().Count());
 
-        await using var cleanup = CreatePlatformDb();
+        await using var cleanup = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var allocated = await cleanup.DocumentSequences.FirstAsync(x => x.Scope == scope);
         cleanup.DocumentSequences.Remove(allocated);
         await cleanup.SaveChangesAsync();
@@ -196,7 +162,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // A0-8 guard refuses an ambientless write) and carries the
         // correlation id on the row. The row is looked up by a unique event
         // type — a recency-based FirstAsync raced parallel tests.
-        await using var db = CreateIntegrationsDb();
+        await using var db = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var outbox = new Outbox(db, TimeProvider.System);
         var eventType = $"platform.test_event_{Guid.NewGuid():N}";
 
@@ -220,7 +186,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     {
         // A0-8 item 5: no ambient session/transaction ⇒ fail fast rather
         // than autocommit a row that would outlive a domain rollback.
-        await using var db = CreateIntegrationsDb();
+        await using var db = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var outbox = new Outbox(db, TimeProvider.System);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -233,7 +199,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     {
         // A0-8 item 5: IInbox must address InboxMessage — before the fix
         // these methods mutated OutboxMessage, so an inbox id was "not found".
-        await using var db = CreateIntegrationsDb();
+        await using var db = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var inbox = new Outbox(db, TimeProvider.System);
         var inboxId = Guid.NewGuid();
         db.InboxMessages.Add(new InboxMessage
@@ -263,14 +229,14 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task PLT_010_CreateUser_ThenLogin_Succeeds()
     {
-        await using var db = CreatePlatformDb();
-        var auth = CreateAuth(db);
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"it_{suffix}";
 
         // A0-3 Step 4: past the bootstrap window, creation needs an actor
         // holding platform.user.manage (granted through a role bundle).
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
         var created = await auth.CreateUserAsync(
             userName, $"{suffix}@test.local", "Passw0rd!x", "IT User", managerId);
         Assert.True(created.Success);
@@ -292,7 +258,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.Equal(created.UserId.ToString(), jwt.Subject);
         Assert.False(string.IsNullOrEmpty(jwt.Id));
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var user = await db2.Users.FirstAsync(x => x.Id == created.UserId);
         db2.Users.Remove(user);
         var tokens = await db2.RefreshTokens.Where(t => t.UserId == created.UserId).ToListAsync();
@@ -301,7 +267,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
             .Where(a => a.EntityId == created.UserId.ToString())
             .ToListAsync();
         db2.AuditLogs.RemoveRange(audits);
-        await RemoveManagerAsync(db2, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
         await db2.SaveChangesAsync();
     }
 
@@ -316,10 +282,10 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // the test holds on a fresh ephemeral CI database, not only on the
         // shared dev database where users already exist.
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
 
-        await using var db = CreatePlatformDb();
-        var auth = CreateAuth(db);
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
 
         var denied = await auth.CreateUserAsync(
             $"bf_{suffix}", $"{suffix}@test.local", "Passw0rd!x", "Blocked", actingUserId: null);
@@ -329,10 +295,10 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.Equal(Guid.Empty, denied.UserId);
 
         // Nothing was written: no user row for the rejected create.
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         Assert.False(await db2.Users.AnyAsync(x => x.UserName == $"bf_{suffix}"));
 
-        await RemoveManagerAsync(db2, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
         await db2.SaveChangesAsync();
     }
 
@@ -343,12 +309,12 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // parallel creates (both past the bootstrap window) must both succeed
         // without deadlocking or tripping the lock timeout.
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
 
-        await using var db1 = CreatePlatformDb();
-        await using var db2 = CreatePlatformDb();
-        var auth1 = CreateAuth(db1);
-        var auth2 = CreateAuth(db2);
+        await using var db1 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth1 = CreateAuth(_dbName, db1);
+        var auth2 = CreateAuth(_dbName, db2);
         var first = auth1.CreateUserAsync(
             $"cc1_{suffix}", $"cc1_{suffix}@test.local", "Passw0rd!x", "CC1", managerId);
         var second = auth2.CreateUserAsync(
@@ -358,13 +324,13 @@ public class SqlServerIntegrationTests : IAsyncLifetime
 
         Assert.All(results, r => Assert.True(r.Success, r.Error));
 
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var created = await db.Users
             .Where(u => u.UserName == $"cc1_{suffix}" || u.UserName == $"cc2_{suffix}")
             .ToListAsync();
         Assert.Equal(2, created.Count);
         db.Users.RemoveRange(created);
-        await RemoveManagerAsync(db, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db, managerId, grantId);
         await db.SaveChangesAsync();
     }
 
@@ -373,18 +339,18 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     /// grants platform.user.manage through a role bundle — the actor every
     /// CreateUserAsync call past the bootstrap window needs.
     /// </summary>
-    private static async Task<(Guid UserId, Guid GrantRoleId)> CreateManagerAsync(string suffix)
+    private static async Task<(Guid UserId, Guid GrantRoleId)> CreateManagerAsync(string dbName, string suffix)
     {
         var managerName = $"mgr_{suffix}";
-        var userId = await TestUsers.CreateAsync(managerName, "Passw0rd!x", "Manager");
+        var userId = await TestUsers.CreateAsync(ThrowawayDatabase.For(dbName), managerName, "Passw0rd!x", "Manager");
         var grantRoleId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            managerName, PermissionCodes.PlatformUserManage);
+            ThrowawayDatabase.For(dbName), managerName, PermissionCodes.PlatformUserManage);
         return (userId, grantRoleId);
     }
 
-    private static async Task RemoveManagerAsync(PlatformCoreDbContext db, Guid userId, Guid grantRoleId)
+    private static async Task RemoveManagerAsync(string dbName, PlatformCoreDbContext db, Guid userId, Guid grantRoleId)
     {
-        await TestPermissionGrant.RemoveGrantAsync(grantRoleId);
+        await TestPermissionGrant.RemoveGrantAsync(ThrowawayDatabase.For(dbName), grantRoleId);
         var manager = await db.Users.FirstAsync(x => x.Id == userId);
         db.Users.Remove(manager);
     }
@@ -392,13 +358,13 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task PLT_011_Refresh_Rotation_Works_And_Reuse_Detects()
     {
-        await using var db = CreatePlatformDb();
-        var auth = CreateAuth(db);
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"rf_{suffix}";
 
         // A0-3 Step 4: creation past the bootstrap window needs an authorized actor.
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
         var created = await auth.CreateUserAsync(
             userName, $"{suffix}@test.local", "Passw0rd!x", "RF User", managerId);
         Assert.True(created.Success);
@@ -423,7 +389,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.False(reuse.Success);
         Assert.Equal("refresh_reuse", reuse.Error);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var user = await db2.Users.FirstAsync(x => x.Id == created.UserId);
         var tokens = await db2.RefreshTokens.Where(t => t.UserId == created.UserId).ToListAsync();
         db2.RefreshTokens.RemoveRange(tokens);
@@ -432,19 +398,19 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         db2.AuditLogs.RemoveRange(audits);
         var reuseAudits = await db2.AuditLogs.Where(a => a.Action == "refresh.reuse_detected").ToListAsync();
         db2.AuditLogs.RemoveRange(reuseAudits);
-        await RemoveManagerAsync(db2, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
         await db2.SaveChangesAsync();
     }
 
     [Fact]
     public async Task PLT_012_Lockout_AfterFiveFailures()
     {
-        await using var db = CreatePlatformDb();
-        var auth = CreateAuth(db);
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"lk_{suffix}";
         // A0-3 Step 4: creation past the bootstrap window needs an authorized actor.
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
         var created = await auth.CreateUserAsync(
             userName, $"{suffix}@test.local", "Passw0rd!x", "LK", managerId);
         Assert.True(created.Success);
@@ -459,7 +425,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.False(locked.Success);
         Assert.Equal("locked_out", locked.Error);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var user = await db2.Users.FirstAsync(x => x.Id == created.UserId);
         // A0-9: prove the lock from persisted state, not the response. The
         // login result no longer echoes LockedUntil except on locked_out, and
@@ -471,7 +437,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         db2.Users.Remove(user);
         var audits = await db2.AuditLogs.Where(a => a.EntityId == created.UserId.ToString()).ToListAsync();
         db2.AuditLogs.RemoveRange(audits);
-        await RemoveManagerAsync(db2, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
         await db2.SaveChangesAsync();
     }
 
@@ -485,10 +451,10 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // surfaces, keeping SEC-05 lockout and deactivation observable.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"sec05_{suffix}";
-        var (managerId, grantId) = await CreateManagerAsync(suffix);
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
 
-        await using var db = CreatePlatformDb();
-        var auth = CreateAuth(db);
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
         var created = await auth.CreateUserAsync(
             userName, $"{suffix}@test.local", "Passw0rd!x", "SEC05", managerId);
         Assert.True(created.Success);
@@ -521,21 +487,21 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         Assert.False(lockedCorrect.Success);
         Assert.Equal("locked_out", lockedCorrect.Error);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var cleanupUser = await db2.Users.FirstAsync(x => x.Id == created.UserId);
         var tokens = await db2.RefreshTokens.Where(t => t.UserId == created.UserId).ToListAsync();
         db2.RefreshTokens.RemoveRange(tokens);
         db2.Users.Remove(cleanupUser);
         var audits = await db2.AuditLogs.Where(a => a.EntityId == created.UserId.ToString()).ToListAsync();
         db2.AuditLogs.RemoveRange(audits);
-        await RemoveManagerAsync(db2, managerId, grantId);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
         await db2.SaveChangesAsync();
     }
 
     [Fact]
     public async Task INT_050_ApiKey_IssueAuthenticate_Revoke_ScopeCheck()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var audit = new PlatformSharedServices(db, TimeProvider.System);
         var service = new ApiKeyService(db, audit, TimeProvider.System);
 
@@ -557,7 +523,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         var afterRevoke = await service.AuthenticateAsync(issued.Secret);
         Assert.Null(afterRevoke);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var keys = await db2.ApiKeys.Where(k => k.Id == issued.Id).ToListAsync();
         db2.ApiKeys.RemoveRange(keys);
         var scopes = await db2.ApiKeyScopes.Where(s => s.ApiKeyId == issued.Id).ToListAsync();
@@ -574,7 +540,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task PLT_050_NotificationRoundTrip_WithFakeEmail()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store = new PlatformSharedServices(db, TimeProvider.System);
         var email = new FakeEmailSender(new EmailOptions());
 
@@ -602,7 +568,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // A0-3 Step 2 against real SQL: effective permissions are the union of
         // every role the user holds; a role without the code grants nothing;
         // unknown code and unknown user are denied (PLT-022 deny default).
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var resolver = new PermissionResolver(db);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var code = $"test.union.{suffix}";
@@ -655,7 +621,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // User that does not exist → deny.
         Assert.False(await resolver.HasPermissionAsync(Guid.NewGuid(), code));
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var userIds = new[] { userUnion.Id, userSingle.Id };
         var roleIds = new[] { roleWithout.Id, roleWith.Id };
         await db2.UserRoles.Where(ur => userIds.Contains(ur.UserId)).ExecuteDeleteAsync();
@@ -668,7 +634,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task IDEM_01_Idempotency_Claim_MismatchDetected()
     {
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store = new PlatformSharedServices(db, TimeProvider.System);
         var key = $"it-idem-{Guid.NewGuid():N}";
 
@@ -685,7 +651,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         var completed = await store.TryClaimAsync(key, "hash-a");
         Assert.Equal(IdempotencyClaimStatus.AlreadyCompleted, completed.Status);
 
-        await using var db2 = CreatePlatformDb();
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var row = await db2.IdempotencyKeys.FirstAsync(x => x.Key == key);
         db2.IdempotencyKeys.Remove(row);
         await db2.SaveChangesAsync();
@@ -706,7 +672,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
             ["note"] = "visible-note",
         });
 
-        await using var db = CreatePlatformDb();
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var audit = new PlatformSharedServices(db, TimeProvider.System);
         await audit.WriteAsync("test", null, "plt044.redaction", "Test", entityId, null, details);
 

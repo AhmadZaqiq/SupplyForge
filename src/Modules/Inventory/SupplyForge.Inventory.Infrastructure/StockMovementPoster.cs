@@ -83,49 +83,43 @@ public sealed class StockMovementPoster
         var balanceKey = (movement.ProductId, movement.WarehouseId, movement.LocationId);
 
         const int MaxRetries = 10;
-        for (int attempt = 0; attempt < MaxRetries; attempt++)
+        for (int attempt = 0; ; attempt++)
         {
             try
             {
-                try
-                {
-                    await PostInternalAsync(movement, ct);
-                    await _idempotency.CompleteAsync(idempotencyKey, null, ct);
-                    return;
-                }
-                catch
-                {
-                    await _idempotency.ReleaseAsync(idempotencyKey, ct);
-                    throw;
-                }
+                await PostInternalAsync(movement, ct);
             }
-            catch (DbUpdateException ex) when (IsPrimaryKeyViolation(ex) && attempt < MaxRetries - 1)
+            catch (Exception ex) when (
+                attempt < MaxRetries - 1
+                && (ex is DbUpdateException dbEx && IsPrimaryKeyViolation(dbEx)
+                    || ex is DbUpdateConcurrencyException))
             {
+                // Transient concurrency failure (e.g. two posts racing the same
+                // StockBalance insert): KEEP the claim and retry. The old code
+                // released the claim here before retrying, so the retry's
+                // CompleteAsync found no row and silently no-oped — the key
+                // stayed un-completed and a later client retry could claim it
+                // anew and post a second movement (CRIT-01 / IDEM-05).
                 await DetachFailedEntitiesAsync(movementId, balanceKey);
                 await Task.Delay(Random.Shared.Next(10, 50), ct);
                 continue;
             }
-            catch (DbUpdateConcurrencyException) when (attempt < MaxRetries - 1)
+            catch
             {
-                await DetachFailedEntitiesAsync(movementId, balanceKey);
-                await Task.Delay(Random.Shared.Next(10, 50), ct);
-                continue;
+                // Terminal failure: SaveChanges never completed, so no movement
+                // was persisted. Release the claim so a corrected retry can
+                // claim the key anew (IDEM-03 / IDEM_03 test). CompleteAsync is
+                // deliberately NOT reachable from here.
+                await _idempotency.ReleaseAsync(idempotencyKey, ct);
+                throw;
             }
+
+            // The movement is persisted — complete the claim. A failure here must
+            // never release the claim: the side effect already happened, and a
+            // released key would let a replay post a duplicate movement.
+            await _idempotency.CompleteAsync(idempotencyKey, null, ct);
+            return;
         }
-
-        await PostInternalAsync(movement, ct);
-        await _idempotency.CompleteAsync(idempotencyKey, null, ct);
-    }
-
-    private static string GetCorrelationId()
-    {
-        // The CorrelationAndProblemDetailsMiddleware stores the correlation id in
-        // HttpContext.Items["CorrelationId"]. In infrastructure code without direct
-        // HttpContext access, fall back to the idempotency key so every posted
-        // movement carries a traceable correlation identifier.
-        return System.Diagnostics.Activity.Current?.Id
-            ?? Environment.GetEnvironmentVariable("ASPNETCORE_CORRELATION_ID")
-            ?? Guid.NewGuid().ToString("N");
     }
 
     private async Task DetachFailedEntitiesAsync(Guid movementId, (Guid ProductId, Guid WarehouseId, Guid LocationId) balanceKey)

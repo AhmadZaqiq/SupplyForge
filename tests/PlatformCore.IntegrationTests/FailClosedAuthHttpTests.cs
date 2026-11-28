@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
@@ -13,6 +14,7 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// explicit AllowAnonymous on intentionally public endpoints only
 /// (login, refresh, health) plus create-user / named perm: policies.
 /// Child-process Host (no Mvc.Testing — approved package set).
+/// Tests run against a throwaway database (never the shared dev database).
 /// </summary>
 public sealed class FailClosedAuthHttpTests : IAsyncLifetime
 {
@@ -23,15 +25,20 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
     private string _issuer = string.Empty;
     private string _audience = string.Empty;
     private readonly StringBuilder _hostLog = new();
+    private string _dbName = string.Empty;
 
     public async Task InitializeAsync()
     {
         // Bootstrap-window precondition (CI's ephemeral database starts with
         // zero users, where POST /users would answer 201 instead of 401/403):
-        // no-op on the shared dev database. See TestUsers for why the guard
-        // user is not removed afterwards.
-        await TestUsers.EnsureAtLeastOneUserAsync();
+        // close the window so anonymous create returns 401.
+        _dbName = ThrowawayDatabase.NewName("PlatFail");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
 
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        await TestUsers.EnsureAtLeastOneUserAsync(connectionString);
+
+        var hostStartedAt = Environment.TickCount64;
         var dll = FindHostDll();
         var hostDir = Path.GetDirectoryName(dll)!;
         ReadHostAuthConfig(hostDir);
@@ -54,6 +61,8 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         // against that file, so they start in Development (as HttpAuthMatrixTests
         // already does).
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        // Point the Host at the throwaway database instead of the shared dev DB.
+        psi.Environment["ConnectionStrings__SupplyForge"] = connectionString;
 
         _host = new Process { StartInfo = psi };
         _host.OutputDataReceived += (_, e) => AppendHostLog(e.Data);
@@ -67,7 +76,7 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         _host.BeginOutputReadLine();
         _host.BeginErrorReadLine();
 
-        for (var i = 0; i < 90; i++)
+        for (var i = 0; i < 300; i++)
         {
             try
             {
@@ -86,7 +95,7 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
                 // Timeout before listener is ready.
             }
 
-            await Task.Delay(500);
+            await Task.Delay(150);
         }
 
         string logTail;
@@ -99,8 +108,9 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
             "SupplyForge.Host did not become healthy within 45s. Host log:" + Environment.NewLine + logTail);
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
+        var teardownAt = Environment.TickCount64;
         try
         {
             if (_host is { HasExited: false })
@@ -117,9 +127,10 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         {
             _host?.Dispose();
             _client.Dispose();
+            await ThrowawayDatabase.DropAsync(_dbName);
         }
 
-        return Task.CompletedTask;
+        return;
     }
 
     [Fact]
@@ -138,7 +149,8 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         // A0-3 Step 4: POST /users is no longer an anonymous fixture — the
         // create-user policy gates it once any account exists; set the user
         // up directly instead.
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "FC");
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "FC");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -200,7 +212,8 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         // itself is valid, so 401 would be wrong).
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"fc_cu403_{suffix}";
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "NoManage");
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "NoManage");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -229,12 +242,13 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         // a role bundle (PLT-020), so GET succeeds.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"fc_perm_{suffix}";
+        var connectionString = ThrowawayDatabase.For(_dbName);
 
         // A0-3 Step 4: direct-DB user setup (create-user policy gates POST /users).
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "Perm");
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "Perm");
 
         var roleId = await TestPermissionGrant.GrantToUserByUserNameAsync(
-            userName, "platform.notification.read");
+            connectionString, userName, "platform.notification.read");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -248,7 +262,7 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         var get = await GetWithBearerAsync("/api/v1/notifications", accessToken!);
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
 
-        await TestPermissionGrant.RemoveGrantAsync(roleId);
+        await TestPermissionGrant.RemoveGrantAsync(connectionString, roleId);
         await CleanupAsync(userName);
     }
 
@@ -260,9 +274,10 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         // token itself was rejected).
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var userName = $"fc_403_{suffix}";
+        var connectionString = ThrowawayDatabase.For(_dbName);
 
         // A0-3 Step 4: direct-DB user setup (create-user policy gates POST /users).
-        await TestUsers.CreateAsync(userName, "Passw0rd!x", "NoPerm");
+        await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "NoPerm");
 
         var login = await _client.PostAsync(
             $"{_baseUrl}/api/v1/auth/login",
@@ -300,30 +315,6 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, get.StatusCode);
     }
 
-    private async Task CleanupAsync(string userName)
-    {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(
-                "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True",
-                sql => sql.MigrationsHistoryTable(
-                    "__EFMigrationsHistory",
-                    PlatformCoreDbContext.Schema))
-            .Options;
-
-        await using var db = new PlatformCoreDbContext(opts);
-        var user = await db.Users.FirstOrDefaultAsync(x => x.UserName == userName);
-        if (user is null)
-        {
-            return;
-        }
-
-        await db.RefreshTokens.Where(t => t.UserId == user.Id).ExecuteDeleteAsync();
-        await db.AuditLogs
-            .Where(a => a.EntityId == user.Id.ToString())
-            .ExecuteDeleteAsync();
-        await db.Users.Where(u => u.Id == user.Id).ExecuteDeleteAsync();
-    }
-
     private Task<HttpResponseMessage> GetWithBearerAsync(string path, string token)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, _baseUrl + path);
@@ -331,8 +322,16 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
         return _client.SendAsync(request);
     }
 
+    private Task<HttpResponseMessage> SendWithBearerAsync(
+        HttpMethod method, string path, HttpContent content, string token)
+    {
+        var request = new HttpRequestMessage(method, _baseUrl + path) { Content = content };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return _client.SendAsync(request);
+    }
+
     private static StringContent Json(object body) =>
-        new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        new(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
     private void AppendHostLog(string? line)
     {
@@ -350,6 +349,7 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
     private void ReadHostAuthConfig(string hostDir)
     {
         var path = Path.Combine(hostDir, "appsettings.json");
+        // appsettings.json carries // comments (RateLimit section).
         using var doc = JsonDocument.Parse(
             File.ReadAllText(path),
             new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
@@ -387,8 +387,28 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
             dir = dir.Parent;
         }
 
-        throw new FileNotFoundException(
-            "SupplyForge.Host.dll not found above " + AppContext.BaseDirectory +
-            ". Build the solution before running tests (dotnet build).");
+        throw new FileNotFoundException("SupplyForge.Host.dll not found above " + AppContext.BaseDirectory);
+    }
+
+    private async Task CleanupAsync(string userName)
+    {
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
+            .UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
+            .Options;
+
+        await using var db = new PlatformCoreDbContext(opts);
+        var user = await db.Users.FirstOrDefaultAsync(x => x.UserName == userName);
+        if (user is null)
+        {
+            return;
+        }
+
+        await db.RefreshTokens.Where(t => t.UserId == user.Id).ExecuteDeleteAsync();
+        await db.AuditLogs
+            .Where(a => a.EntityId == user.Id.ToString())
+            .ExecuteDeleteAsync();
+        await db.Users.Where(u => u.Id == user.Id).ExecuteDeleteAsync();
     }
 }

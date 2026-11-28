@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -18,21 +17,18 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// </summary>
 public class NotificationDeliveryMigrationTests
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
-
     /// <summary>Last migration before delivery state existed.</summary>
     private const string InitialMigrationId = "20261116221419_InitialPlatformCore";
 
     [Fact]
     public async Task MIGRATION_AddNotificationDeliveryState_BackfillsExistingRowToPending_NoDataLoss()
     {
-        var dbName = $"SupplyForge_MigTest_{Guid.NewGuid():N}";
-        await CreateDatabaseAsync(dbName);
+        var dbName = ThrowawayDatabase.NewName("MigTest");
+        await ThrowawayDatabase.CreateAsync(dbName);
         try
         {
             var options = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-                .UseSqlServer(DatabaseFor(dbName), sql =>
+                .UseSqlServer(ThrowawayDatabase.For(dbName), sql =>
                     sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
                 .Options;
 
@@ -85,35 +81,7 @@ public class NotificationDeliveryMigrationTests
         }
         finally
         {
-            await DropDatabaseAsync(dbName);
+            await ThrowawayDatabase.DropAsync(dbName);
         }
-    }
-
-    private static string DatabaseFor(string dbName) =>
-        new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = dbName }.ConnectionString;
-
-    private static string MasterConnectionString() =>
-        new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "master" }.ConnectionString;
-
-    private static async Task CreateDatabaseAsync(string dbName)
-    {
-        await using var master = new SqlConnection(MasterConnectionString());
-        await master.OpenAsync();
-        await using var cmd = master.CreateCommand();
-        // dbName is generated from a GUID — no user input reaches the SQL.
-        cmd.CommandText = $"CREATE DATABASE [{dbName}]";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    private static async Task DropDatabaseAsync(string dbName)
-    {
-        // The database exists only for this test: single-user evicts any
-        // pooled connections before the drop.
-        await using var master = new SqlConnection(MasterConnectionString());
-        await master.OpenAsync();
-        await using var cmd = master.CreateCommand();
-        cmd.CommandText =
-            $"ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{dbName}];";
-        await cmd.ExecuteNonQueryAsync();
     }
 }

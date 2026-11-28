@@ -16,37 +16,30 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// email is off, PLT-052 failure recording with INT-003 backoff and the
 /// Failed dead-letter, and the TD-2 manual mark-sent contract. The HTTP
 /// legs (failure-injected host, mark-sent endpoint) live in
-/// <c>NotificationDeliveryHttpTests</c>.
+/// <c>NotificationDeliveryHttpTests</c>. Tests run against a throwaway
+/// database (never the shared dev database).
 /// </summary>
-public class NotificationDeliveryStateTests
+public class NotificationDeliveryStateTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    private string _dbName = string.Empty;
 
-    private static PlatformCoreDbContext CreatePlatformDb()
+    public async Task InitializeAsync()
     {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-        return new PlatformCoreDbContext(opts);
+        _dbName = ThrowawayDatabase.NewName("PlatNotify");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
     }
 
-    private static IntegrationsDbContext CreateIntegrationsDb()
+    public async Task DisposeAsync()
     {
-        var opts = new DbContextOptionsBuilder<IntegrationsDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema))
-            .Options;
-        return new IntegrationsDbContext(opts);
+        await ThrowawayDatabase.DropAsync(_dbName);
     }
 
     [Fact]
     public async Task PLT_051_EmailDisabled_RaiseStoresVisiblePending_WithoutAdapterAttempt()
     {
         var options = new EmailOptions { Mode = EmailMode.Disabled };
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var store = new PlatformSharedServices(pc, TimeProvider.System);
         var email = new FakeEmailSender(options);
         var delivery = new NotificationDeliveryService(
@@ -93,9 +86,10 @@ public class NotificationDeliveryStateTests
             // deterministic regardless of test speed.
             RetryBaseDelay = TimeSpan.FromMinutes(1),
             RetryMaxDelay = TimeSpan.FromMinutes(5),
+            RetryInterval = TimeSpan.FromMinutes(5),
         };
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var store = new PlatformSharedServices(pc, TimeProvider.System);
         var email = new FakeEmailSender(options);
         var delivery = new NotificationDeliveryService(
@@ -165,7 +159,7 @@ public class NotificationDeliveryStateTests
     [Fact]
     public async Task TD_2_MarkSent_RecoversPendingAndFailedRows_AlreadySentIdempotent_NotFound()
     {
-        await using var pc = CreatePlatformDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store = new PlatformSharedServices(pc, TimeProvider.System);
         var delivery = new NotificationDeliveryService(
             store, new FakeEmailSender(new EmailOptions()), new EmailOptions(),
@@ -231,8 +225,8 @@ public class NotificationDeliveryStateTests
         // the loser must not touch the adapter, and the row ends Sent with
         // one recorded attempt. Two contexts = two real connections, the
         // same situation as two Host processes sweeping one database.
-        await using var pc1 = CreatePlatformDb();
-        await using var pc2 = CreatePlatformDb();
+        await using var pc1 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var pc2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store1 = new PlatformSharedServices(pc1, TimeProvider.System);
         var store2 = new PlatformSharedServices(pc2, TimeProvider.System);
         var sender = new CountingEmailSender();
@@ -274,7 +268,7 @@ public class NotificationDeliveryStateTests
             RetryBaseDelay = TimeSpan.FromMinutes(1),
             RetryMaxDelay = TimeSpan.FromMinutes(5),
         };
-        await using var pc = CreatePlatformDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store = new PlatformSharedServices(pc, TimeProvider.System);
         var delivery = new NotificationDeliveryService(
             store, new HangingEmailSender(), options, store, TimeProvider.System);
@@ -303,7 +297,7 @@ public class NotificationDeliveryStateTests
     public async Task INT_004_HostShutdownCancellation_PropagatesWithoutRecordingAnOutcome()
     {
         var options = new EmailOptions { Mode = EmailMode.Fake };
-        await using var pc = CreatePlatformDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store = new PlatformSharedServices(pc, TimeProvider.System);
         var delivery = new NotificationDeliveryService(
             store, new FakeEmailSender(options), options, store, TimeProvider.System);

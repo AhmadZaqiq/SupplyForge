@@ -18,33 +18,25 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// SQL Server). Production parity: these tests construct the same
 /// <see cref="AmbientDbSessionFactory"/> class the Host DI registers —
 /// Option B (one shared connection + transaction across the PlatformCore and
-/// Integrations contexts) against the real database, never the in-memory
-/// provider. The ADR's GR/SO multi-module rollback row lands in A2/A3 and
+/// Integrations contexts) against a throwaway database, never the shared dev
+/// database. The ADR's GR/SO multi-module rollback row lands in A2/A3 and
 /// TD-10 in the shipment slice (recorded in the A0-6 plan); the two-context
 /// rollback test here is the A0 analog. The HTTP round-trip through the real
 /// Host DI composition lives in <c>HttpAuthMatrixTests</c> (PLT-050).
 /// </summary>
-public class AmbientTransactionTests
+public class AmbientTransactionTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    private string _dbName = string.Empty;
 
-    private static PlatformCoreDbContext CreatePlatformDb()
+    public async Task InitializeAsync()
     {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-        return new PlatformCoreDbContext(opts);
+        _dbName = ThrowawayDatabase.NewName("PlatAmbient");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
     }
 
-    private static IntegrationsDbContext CreateIntegrationsDb()
+    public async Task DisposeAsync()
     {
-        var opts = new DbContextOptionsBuilder<IntegrationsDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema))
-            .Options;
-        return new IntegrationsDbContext(opts);
+        await ThrowawayDatabase.DropAsync(_dbName);
     }
 
     private static AuditLog Audit(string action) => new()
@@ -60,8 +52,8 @@ public class AmbientTransactionTests
     [Fact]
     public async Task MOD_TXN_01_Session_JoinsBothModuleContextsOnOneConnection_ThenRestoresThem()
     {
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var factory = new AmbientDbSessionFactory(pc, intDb);
 
         await using var session = await factory.BeginAsync();
@@ -84,8 +76,8 @@ public class AmbientTransactionTests
     public async Task OUT_01_ForcedDomainFailureAfterOutboxInsert_RollsBackDomainAndOutboxRows()
     {
         var tag = $"a06atomic.{Guid.NewGuid():N}";
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var factory = new AmbientDbSessionFactory(pc, intDb);
         var outbox = new Outbox(intDb, TimeProvider.System);
 
@@ -112,8 +104,8 @@ public class AmbientTransactionTests
 
         Assert.True(forcedFailure, "the forced domain failure must surface to the caller");
 
-        await using var checkPc = CreatePlatformDb();
-        await using var checkInt = CreateIntegrationsDb();
+        await using var checkPc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var checkInt = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         Assert.Equal(0, await checkPc.AuditLogs.CountAsync(x => x.Action!.StartsWith(tag)));
         Assert.Equal(0, await checkInt.OutboxMessages.CountAsync(x => x.EventType!.StartsWith(tag)));
     }
@@ -122,8 +114,8 @@ public class AmbientTransactionTests
     public async Task MOD_TXN_04_SessionCommit_PersistsRowsFromBothModuleContexts()
     {
         var tag = $"a06commit.{Guid.NewGuid():N}";
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var factory = new AmbientDbSessionFactory(pc, intDb);
         var outbox = new Outbox(intDb, TimeProvider.System);
 
@@ -137,8 +129,8 @@ public class AmbientTransactionTests
 
         // Both modules' rows survive the commit — one transaction covered
         // both schemas (MOD-TXN-04).
-        await using var checkPc = CreatePlatformDb();
-        await using var checkInt = CreateIntegrationsDb();
+        await using var checkPc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var checkInt = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         Assert.Equal(1, await checkPc.AuditLogs.CountAsync(x => x.Action!.StartsWith(tag)));
         Assert.Equal(1, await checkInt.OutboxMessages.CountAsync(x => x.EventType!.StartsWith(tag)));
 
@@ -150,8 +142,8 @@ public class AmbientTransactionTests
     public async Task MOD_TXN_05_SessionRollback_LeavesNoRowInEitherModule_ContextsRemainUsable()
     {
         var tag = $"a06rollback.{Guid.NewGuid():N}";
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var factory = new AmbientDbSessionFactory(pc, intDb);
         var outbox = new Outbox(intDb, TimeProvider.System);
 
@@ -163,8 +155,8 @@ public class AmbientTransactionTests
             await session.RollbackAsync();
         }
 
-        await using var checkPc = CreatePlatformDb();
-        await using var checkInt = CreateIntegrationsDb();
+        await using var checkPc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var checkInt = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         Assert.Equal(0, await checkPc.AuditLogs.CountAsync(x => x.Action!.StartsWith(tag)));
         Assert.Equal(0, await checkInt.OutboxMessages.CountAsync(x => x.EventType!.StartsWith(tag)));
 
@@ -192,8 +184,8 @@ public class AmbientTransactionTests
     [Fact]
     public async Task MOD_TXN_02_NotificationRaise_GuardEmail_FiresOnlyAfterSessionCompletion()
     {
-        await using var pc = CreatePlatformDb();
-        await using var intDb = CreateIntegrationsDb();
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var capturing = new CapturingSessionFactory(new AmbientDbSessionFactory(pc, intDb));
         var guard = new OpenTransactionGuardEmail(
             () => capturing.LastSession is { IsCompleted: true });
@@ -215,7 +207,7 @@ public class AmbientTransactionTests
         // The store write really committed (not rolled back): the row is
         // visible to a fresh context, and the post-commit attempt recorded
         // its outcome on that row instead of surfacing it (PLT-052).
-        await using var check = CreatePlatformDb();
+        await using var check = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var row = await check.Notifications.FirstAsync(n => n.Id == id);
         Assert.Equal("A0-6 raise", row.Title);
         Assert.Equal(NotificationDeliveryStatus.Sent, row.DeliveryStatus);
@@ -228,8 +220,8 @@ public class AmbientTransactionTests
     public async Task IDEM_05_ConcurrentSameKeyClaims_ExactlyOneClaimed_SingleRow()
     {
         var key = $"a06-idem-{Guid.NewGuid():N}";
-        await using var db1 = CreatePlatformDb();
-        await using var db2 = CreatePlatformDb();
+        await using var db1 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         var store1 = new PlatformSharedServices(db1, TimeProvider.System);
         var store2 = new PlatformSharedServices(db2, TimeProvider.System);
 
@@ -249,7 +241,7 @@ public class AmbientTransactionTests
                     or IdempotencyClaimStatus.AlreadyCompleted,
                 $"the losing claim must get an accurate status, got {r.Status}"));
 
-        await using var check = CreatePlatformDb();
+        await using var check = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
         Assert.Equal(1, await check.IdempotencyKeys.CountAsync(x => x.Key == key));
         await check.IdempotencyKeys.Where(x => x.Key == key).ExecuteDeleteAsync();
     }

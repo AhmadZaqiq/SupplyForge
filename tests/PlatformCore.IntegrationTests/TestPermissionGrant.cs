@@ -13,13 +13,10 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 /// </summary>
 internal static class TestPermissionGrant
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
-
-    internal static PlatformCoreDbContext CreateDb()
+    internal static PlatformCoreDbContext CreateDb(string connectionString)
     {
         var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
+            .UseSqlServer(connectionString, sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
             .Options;
         return new PlatformCoreDbContext(opts);
@@ -30,10 +27,11 @@ internal static class TestPermissionGrant
     /// fresh role bundle. Returns the role id for <see cref="RemoveGrantAsync"/>.
     /// </summary>
     internal static async Task<Guid> GrantToUserByUserNameAsync(
+        string connectionString,
         string userName,
         string permissionCode)
     {
-        await using var db = CreateDb();
+        await using var db = CreateDb(connectionString);
         var user = await db.Users.FirstAsync(u => u.UserName == userName);
 
         var permission = await db.Permissions.FirstOrDefaultAsync(p => p.Code == permissionCode);
@@ -80,9 +78,9 @@ internal static class TestPermissionGrant
         return role.Id;
     }
 
-    internal static async Task RemoveGrantAsync(Guid roleId)
+    internal static async Task RemoveGrantAsync(string connectionString, Guid roleId)
     {
-        await using var db = CreateDb();
+        await using var db = CreateDb(connectionString);
         await db.RolePermissions.Where(rp => rp.RoleId == roleId).ExecuteDeleteAsync();
         await db.UserRoles.Where(ur => ur.RoleId == roleId).ExecuteDeleteAsync();
         await db.Roles.Where(r => r.Id == roleId).ExecuteDeleteAsync();

@@ -12,6 +12,9 @@ permissions:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: true
+  # Shared by the SQL Server container below and every test project
+  # (ThrowawayDatabase reads SF_SA_PASSWORD; no hardcoded fallback in CI).
+  SF_SA_PASSWORD: SupplyForge_Dev_2026!
 
 jobs:
   ci:
@@ -35,7 +38,7 @@ jobs:
         run: >
           docker run
           -e "ACCEPT_EULA=Y"
-          -e "MSSQL_SA_PASSWORD=SupplyForge_Dev_2026!"
+          -e "MSSQL_SA_PASSWORD=${{ env.SF_SA_PASSWORD }}"
           -p 1433:1433
           --name supplyforge-sql
           -d mcr.microsoft.com/mssql/server:2022-latest
@@ -44,7 +47,7 @@ jobs:
         run: |
           for i in $(seq 1 30); do
             if docker exec supplyforge-sql /opt/mssql-tools18/bin/sqlcmd \
-                -S localhost -U sa -P 'SupplyForge_Dev_2026!' -C -Q 'SELECT 1' \
+                -S localhost -U sa -P "$SF_SA_PASSWORD" -C -Q 'SELECT 1' \
                 > /dev/null 2>&1; then
               echo "SQL Server is ready"
               exit 0
@@ -55,17 +58,28 @@ jobs:
           echo "SQL Server did not become ready" >&2
           exit 1
 
+      # Test projects run sequentially, one step at a time (never in parallel):
+      # unit tests first, then architecture, then integration tests.
       - name: Run unit tests (Inventory)
         run: dotnet test tests/Inventory.UnitTests/
 
       - name: Run unit tests (PlatformCore)
         run: dotnet test tests/PlatformCore.UnitTests/
 
+      - name: Run unit tests (MasterData)
+        run: dotnet test tests/MasterData.UnitTests/
+
       - name: Run architecture tests
         run: dotnet test tests/ArchitectureTests/
 
-      - name: Run integration tests
+      - name: Run integration tests (Inventory)
         run: dotnet test tests/Inventory.IntegrationTests/
+
+      - name: Run integration tests (PlatformCore)
+        run: dotnet test tests/PlatformCore.IntegrationTests/
+
+      - name: Run integration tests (MasterData)
+        run: dotnet test tests/MasterData.IntegrationTests/
 
       - name: Stop and remove SQL Server container
         if: always()

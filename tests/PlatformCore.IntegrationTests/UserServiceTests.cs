@@ -10,13 +10,12 @@ namespace SupplyForge.PlatformCore.IntegrationTests;
 
 /// <summary>
 /// Integration tests for admin user lifecycle (MD-004, BRN-009, BRN-010, PLT-ROLE-3).
-/// Tests run against the shared SQL Server dev database.
+/// Tests run against a throwaway database (never the shared dev database).
 /// Requirement IDs are included in every test name (NFR-051).
 /// </summary>
 public sealed class UserServiceTests : IAsyncLifetime
 {
-    private const string ConnectionString =
-        "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True";
+    private string _dbName = string.Empty;
 
     private static Guid CompanyAdminRoleId;
     private static Guid BranchManagerRoleId;
@@ -27,11 +26,16 @@ public sealed class UserServiceTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        var opts = new DbContextOptionsBuilder<PlatformCoreDbContext>()
-            .UseSqlServer(ConnectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
-            .Options;
-        _db = new PlatformCoreDbContext(opts);
+        _dbName = ThrowawayDatabase.NewName("PlatUser");
+        await ThrowawayDatabase.CreateClonedAsync(_dbName);
+
+        _db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+
+        // platform.Role rows are not created by migrations — they come from
+        // PlatformCatalogueSeed (Host startup, or the throwaway helper). Make
+        // the seed explicit here before any role lookup, never assuming the
+        // clone carried it.
+        await new PlatformCatalogueSeed(_db, TimeProvider.System).EnsureSeededAsync();
 
         // Look up seeded role ids from the catalogue
         CompanyAdminRoleId = LookupRoleId("company_administrator");
@@ -46,21 +50,18 @@ public sealed class UserServiceTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        // Clean up all users created by tests to ensure test isolation
-        var users = await _db.Users.ToListAsync();
-        _db.Users.RemoveRange(users);
-        await _db.SaveChangesAsync();
         _db.Dispose();
+        await ThrowawayDatabase.DropAsync(_dbName);
         await Task.CompletedTask;
     }
 
-    private static Guid LookupRoleId(string code)
+    private Guid LookupRoleId(string code)
     {
         // Synchronous lookup using a throwaway context; seeded roles must exist
-        // in the dev database (PlatformCatalogueService runs at Host startup).
+        // in the throwaway database (PlatformCatalogueSeed runs at Host startup).
         using var db = new PlatformCoreDbContext(
             new DbContextOptionsBuilder<PlatformCoreDbContext>()
-                .UseSqlServer(ConnectionString, sql =>
+                .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
                     sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
                 .Options);
         var role = db.Roles.FirstOrDefault(r => r.Code == code);
