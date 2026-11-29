@@ -1,8 +1,12 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SupplyForge.PlatformCore.Application.Security;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Data;
+using SupplyForge.Shared.Data;
 
 namespace SupplyForge.PlatformCore.Infrastructure.Services;
 
@@ -18,11 +22,13 @@ public sealed class UserService
 {
     private readonly PlatformCoreDbContext _db;
     private readonly ICurrentBranchScope _branchScope;
+    private readonly IDbSessionFactory _sessionFactory;
 
-    public UserService(PlatformCoreDbContext db, ICurrentBranchScope branchScope)
+    public UserService(PlatformCoreDbContext db, ICurrentBranchScope branchScope, IDbSessionFactory sessionFactory)
     {
         _db = db;
         _branchScope = branchScope;
+        _sessionFactory = sessionFactory;
     }
 
     /// <summary>
@@ -177,10 +183,16 @@ public sealed class UserService
     /// BRN-009: the last active Company Administrator cannot be deactivated.
     /// Only callable by a caller holding <see cref="PermissionCodes.PlatformUserManage"/>
     /// or by the system scope.
+    /// Defect 6: the last-admin check and the deactivation run inside one
+    /// transaction-owned application lock so two concurrent requests cannot both
+    /// deactivate the final two administrators.
     /// </summary>
     public async Task DeactivateUserAsync(Guid userId, CancellationToken ct = default)
     {
         RequireUserManageOrSystem();
+
+        await using var session = await _sessionFactory.BeginAsync(ct);
+        await AcquireCompanyAdminLockAsync(ct);
 
         var user = await _db.Users
             .Include(u => u.UserRoles)
@@ -213,6 +225,50 @@ public sealed class UserService
         user.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
+        await session.CommitAsync(ct);
+    }
+
+    private const string CompanyAdminLockResource = "supplyforge.company.admin.deactivate";
+    private const int CompanyAdminLockTimeoutMs = 5000;
+
+    /// <summary>
+    /// Exclusive, transaction-owned application lock serializing the last-admin
+    /// check and deactivation (Defect 6). Released automatically at
+    /// commit/rollback — no manual release path to forget.
+    /// </summary>
+    private async Task AcquireCompanyAdminLockAsync(CancellationToken ct)
+    {
+        var efTransaction = _db.Database.CurrentTransaction
+            ?? throw new InvalidOperationException(
+                "sp_getapplock for company-admin deactivation requires an active transaction.");
+
+        await using var command = _db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = efTransaction.GetDbTransaction();
+        command.CommandText = """
+            DECLARE @result int;
+            EXEC @result = sp_getapplock
+                @Resource = @resource,
+                @LockMode = 'Exclusive',
+                @LockTimeout = @timeout,
+                @LockOwner = 'Transaction';
+            SELECT @result;
+            """;
+
+        command.Parameters.Add(new SqlParameter("@resource", SqlDbType.NVarChar, 255)
+        {
+            Value = CompanyAdminLockResource,
+        });
+        command.Parameters.Add(new SqlParameter("@timeout", SqlDbType.Int)
+        {
+            Value = CompanyAdminLockTimeoutMs,
+        });
+
+        var result = await command.ExecuteScalarAsync(ct);
+        if (result is not int granted || granted < 0)
+        {
+            throw new InvalidOperationException(
+                $"sp_getapplock could not grant '{CompanyAdminLockResource}' (result: {result}).");
+        }
     }
 
     /// <summary>

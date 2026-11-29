@@ -227,13 +227,30 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             initScope.Dispose();
         }
 
+        // A second location in the SAME warehouse (warehouse1) as the transfer destination.
+        var sameWarehouseDestId = Guid.NewGuid();
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            md.StorageLocations.Add(new StorageLocation
+            {
+                Id = sameWarehouseDestId,
+                Code = "LOC-SAME-DEST",
+                Name = "Location Same WH Dest",
+                Type = "Storage",
+                WarehouseId = _warehouse1Id,
+                IsActive = true,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await md.SaveChangesAsync();
+        }
+
         // Act - create, approve, ship (same-warehouse: both legs atomically → Closed)
         var (scope, orchestrator, inventoryDb, _) = CreateSystemScope();
         try
         {
             Guid transferId = await orchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id,
-                _warehouse1Id, _location2Id,
+                _warehouse1Id, sameWarehouseDestId,
                 _productId, 30m);
             await orchestrator.ApproveTransferAsync(transferId);
             await orchestrator.ShipTransferAsync(transferId);
@@ -260,7 +277,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             Assert.NotNull(transferIn);
             Assert.Equal(30m, transferIn.Qty);
             Assert.Equal(_warehouse1Id, transferIn.WarehouseId);
-            Assert.Equal(_location2Id, transferIn.LocationId);
+            Assert.Equal(sameWarehouseDestId, transferIn.LocationId);
         }
         finally
         {
@@ -1525,6 +1542,171 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         if (deadlocked.Count > 0)
         {
             Console.WriteLine($"Deadlock (SqlException 1205) observed on {deadlocked.Count} transfer(s); other transfer completed.");
+        }
+    }
+
+    [Fact]
+    public async Task IDEM_Transfer_SameKeySamePayload_ReturnsOriginalResult()
+    {
+        // Arrange - shipped inter-warehouse transfer
+        await PostOpeningBalanceAsync(_warehouse1Id, _location1Id, 100m, $"open-{Guid.NewGuid()}", $"hash-{Guid.NewGuid()}");
+        Guid transferId = await CreateShippedTransferAsync(50m);
+        Guid receiveId = Guid.NewGuid();
+
+        var (scope, orchestrator, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            // First receive succeeds
+            await orchestrator.ReceiveTransferAsync(transferId, receiveId, 50m);
+
+            // Replay with same key + same payload → original successful result, no double post
+            await orchestrator.ReceiveTransferAsync(transferId, receiveId, 50m);
+
+            Transfer? transfer = await inventoryDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(50m, transfer!.ReceivedQty);
+
+            var transferIns = await inventoryDb.StockMovements
+                .Where(m => m.SourceDocumentId == receiveId && m.MovementType == StockMovement.MovementTypes.TransferIn)
+                .ToListAsync();
+            Assert.Single(transferIns);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task IDEM_Transfer_SameKeyDifferentPayload_IDEM04Conflict()
+    {
+        // Arrange
+        await PostOpeningBalanceAsync(_warehouse1Id, _location1Id, 100m, $"open-{Guid.NewGuid()}", $"hash-{Guid.NewGuid()}");
+        Guid transferId = await CreateShippedTransferAsync(50m);
+        Guid receiveId = Guid.NewGuid();
+
+        var (scope, orchestrator, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            await orchestrator.ReceiveTransferAsync(transferId, receiveId, 50m);
+
+            // Same receiveId, different qty → deterministic IDEM-04 conflict
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                orchestrator.ReceiveTransferAsync(transferId, receiveId, 30m));
+            Assert.Contains("IDEM-04", ex.Message);
+
+            // No second post, ReceivedQty unchanged
+            Transfer? transfer = await inventoryDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(50m, transfer!.ReceivedQty);
+
+            var transferIns = await inventoryDb.StockMovements
+                .Where(m => m.SourceDocumentId == receiveId && m.MovementType == StockMovement.MovementTypes.TransferIn)
+                .ToListAsync();
+            Assert.Single(transferIns);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task IDEM_Transfer_ConcurrentSameKey_ExactlyOneExecution()
+    {
+        // Arrange
+        await PostOpeningBalanceAsync(_warehouse1Id, _location1Id, 100m, $"open-{Guid.NewGuid()}", $"hash-{Guid.NewGuid()}");
+        Guid transferId = await CreateShippedTransferAsync(50m);
+        Guid receiveId = Guid.NewGuid();
+
+        // Act - two concurrent receives with the same key + same payload
+        var tasks = new List<Task>();
+        for (int i = 0; i < 2; i++)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                var (scope, orchestrator, _, _) = CreateSystemScope();
+                try
+                {
+                    await orchestrator.ReceiveTransferAsync(transferId, receiveId, 50m);
+                }
+                finally
+                {
+                    scope.Dispose();
+                }
+            }));
+        }
+        await Task.WhenAll(tasks);
+
+        // Assert - exactly one execution, no duplicate movement or projection corruption
+        var (assertScope, _, assertDb, _) = CreateSystemScope();
+        try
+        {
+            Transfer? transfer = await assertDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(50m, transfer!.ReceivedQty);
+
+            var transferIns = await assertDb.StockMovements
+                .Where(m => m.SourceDocumentId == receiveId && m.MovementType == StockMovement.MovementTypes.TransferIn)
+                .ToListAsync();
+            Assert.Single(transferIns);
+
+            // Destination projection reflects exactly one receipt (no double-count)
+            var cost = await assertDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse2Id);
+            Assert.NotNull(cost);
+            Assert.Equal(50m, cost!.QtyOnHand);
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BRN_012_Transfer_ReceiveUnauthorizedDestBranch_Rejected()
+    {
+        // Arrange - shipped transfer whose destination is in branch1
+        await PostOpeningBalanceAsync(_warehouse1Id, _location1Id, 100m, $"open-{Guid.NewGuid()}", $"hash-{Guid.NewGuid()}");
+        Guid transferId = await CreateShippedTransferAsync(50m);
+        Guid receiveId = Guid.NewGuid();
+
+        // Caller scoped to branch2 (no access to branch1) must be rejected before receiving
+        var (scope, orchestrator, inventoryDb, _) = await CreateBranchScopeAsync(_branch2Id);
+        try
+        {
+            await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+                orchestrator.ReceiveTransferAsync(transferId, receiveId, 50m));
+
+            Transfer? transfer = await inventoryDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(0m, transfer!.ReceivedQty);
+
+            var transferIns = await inventoryDb.StockMovements
+                .Where(m => m.SourceDocumentId == receiveId && m.MovementType == StockMovement.MovementTypes.TransferIn)
+                .ToListAsync();
+            Assert.Empty(transferIns);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    private async Task<Guid> CreateShippedTransferAsync(decimal qty)
+    {
+        var (scope, orchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            Guid transferId = await orchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, qty);
+            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ShipTransferAsync(transferId);
+            return transferId;
+        }
+        finally
+        {
+            scope.Dispose();
         }
     }
 

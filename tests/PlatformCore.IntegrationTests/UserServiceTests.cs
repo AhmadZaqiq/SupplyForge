@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Host.Data;
 using SupplyForge.PlatformCore.Application.Security;
 using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
+using SupplyForge.Shared.Data;
 using Xunit;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
@@ -23,6 +25,7 @@ public sealed class UserServiceTests : IAsyncLifetime
 
     private UserService _service = null!;
     private PlatformCoreDbContext _db = null!;
+    private IDbSessionFactory _sessionFactory = null!;
 
     public async Task InitializeAsync()
     {
@@ -45,7 +48,8 @@ public sealed class UserServiceTests : IAsyncLifetime
         // System scope for test setup (Q-E option a): seed/migration/background
         // jobs only — never from HTTP.
         var holder = new BranchScopeHolder { Scope = SystemBranchScope.Create() };
-        _service = new UserService(_db, holder.Scope);
+        _sessionFactory = new AmbientDbSessionFactory(_db);
+        _service = new UserService(_db, holder.Scope, _sessionFactory);
     }
 
     public async Task DisposeAsync()
@@ -306,7 +310,7 @@ public sealed class UserServiceTests : IAsyncLifetime
         {
             Scope = new RequestBranchScope(new[] { Guid.NewGuid() }, isCompanyWide: false)
         };
-        var scopedService = new UserService(_db, holder.Scope);
+        var scopedService = new UserService(_db, holder.Scope, _sessionFactory);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scopedService.AssignBranchesAsync(userId, new[] { foreignBranch }));
@@ -324,7 +328,7 @@ public sealed class UserServiceTests : IAsyncLifetime
 
         // Act - company-wide scope can assign any branch
         var holder = new BranchScopeHolder { Scope = SystemBranchScope.Create() };
-        var companyWideService = new UserService(_db, holder.Scope);
+        var companyWideService = new UserService(_db, holder.Scope, _sessionFactory);
 
         await companyWideService.AssignBranchesAsync(userId, new[] { foreignBranch });
 
@@ -333,5 +337,64 @@ public sealed class UserServiceTests : IAsyncLifetime
             .FirstOrDefaultAsync(u => u.Id == userId);
         Assert.NotNull(user);
         Assert.Contains(user.BranchScopes, bs => bs.BranchId == foreignBranch);
+    }
+
+    [Fact]
+    public async Task BRN_009_ConcurrentLastTwoAdmins_ExactlyOneDeactivated()
+    {
+        // Defect 6: two concurrent deactivations of the final two Company
+        // Administrators must not both succeed. Exactly one is deactivated; the
+        // loser gets the BRN-009 business error and at least one active admin remains.
+        var (userName, email) = UniqueIdentity("cadminA");
+        var adminAId = await _service.CreateUserAsync(
+            userName, email, "hash", "CAdmin A",
+            new[] { CompanyAdminRoleId }, new List<Guid>());
+        var (userName2, email2) = UniqueIdentity("cadminB");
+        var adminBId = await _service.CreateUserAsync(
+            userName2, email2, "hash", "CAdmin B",
+            new[] { CompanyAdminRoleId }, new List<Guid>());
+
+        // Two independent services (own DbContext + session factory) race deactivation.
+        await using var dbA = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var dbB = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var holder = new BranchScopeHolder { Scope = SystemBranchScope.Create() };
+        var serviceA = new UserService(dbA, holder.Scope, new AmbientDbSessionFactory(dbA));
+        var serviceB = new UserService(dbB, holder.Scope, new AmbientDbSessionFactory(dbB));
+
+        async Task<(bool Success, Exception? Error)> TryDeactivateAsync(UserService svc, Guid id)
+        {
+            try
+            {
+                await svc.DeactivateUserAsync(id);
+                return (true, null);
+            }
+            catch (Exception ex)
+            {
+                return (false, ex);
+            }
+        }
+
+        var taskA = Task.Run(() => TryDeactivateAsync(serviceA, adminAId));
+        var taskB = Task.Run(() => TryDeactivateAsync(serviceB, adminBId));
+        var results = await Task.WhenAll(taskA, taskB);
+
+        // Exactly one deactivation succeeds
+        Assert.Equal(1, results.Count(r => r.Success));
+
+        // The loser gets the established BRN-009 business error
+        var failed = results.First(r => !r.Success);
+        Assert.NotNull(failed.Error);
+        Assert.Contains("BRN-009", failed.Error!.Message);
+
+        // At least one active Company Administrator remains
+        await using var dbCheck = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var activeAdmins = await dbCheck.Users
+            .Include(u => u.UserRoles)
+            .ThenInclude(ur => ur.Role)
+            .Where(u => u.IsActive)
+            .ToListAsync();
+        Assert.True(
+            activeAdmins.Any(u => u.UserRoles.Any(ur => ur.Role.Code == SystemRoleCodes.CompanyAdministrator)),
+            "At least one active Company Administrator must remain after concurrent deactivation.");
     }
 }

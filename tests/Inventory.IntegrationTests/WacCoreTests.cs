@@ -1133,6 +1133,23 @@ public sealed class WacCoreTests : IAsyncLifetime
             initScope.Dispose();
         }
 
+        // A second location in the SAME warehouse (warehouse1) for the concurrent leg.
+        var sameWarehouseLocation2Id = Guid.NewGuid();
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            md.StorageLocations.Add(new StorageLocation
+            {
+                Id = sameWarehouseLocation2Id,
+                Code = "LOC-SAME-2",
+                Name = "Location Same WH 2",
+                Type = "Storage",
+                WarehouseId = _warehouse1Id,
+                IsActive = true,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await md.SaveChangesAsync();
+        }
+
         // Act - concurrent movements at different locations in same warehouse
         var tasks = new List<Task>();
         for (int i = 0; i < 5; i++)
@@ -1155,7 +1172,7 @@ public sealed class WacCoreTests : IAsyncLifetime
                 var (scope, poster, _, _) = CreateSystemScope();
                 try
                 {
-                    var movement = CreateMovement(_productId, _warehouse1Id, _location2Id, 5, StockMovement.MovementTypes.Receipt, 14.00m);
+                    var movement = CreateMovement(_productId, _warehouse1Id, sameWarehouseLocation2Id, 5, StockMovement.MovementTypes.Receipt, 14.00m);
                     await poster.PostAsync(movement, $"wac-conc-loc2-{Guid.NewGuid()}", $"hash-conc-loc2-{Guid.NewGuid()}");
                 }
                 finally

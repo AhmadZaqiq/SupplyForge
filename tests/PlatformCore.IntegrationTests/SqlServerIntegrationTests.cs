@@ -403,6 +403,66 @@ public class SqlServerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PLT_011b_ConcurrentRefresh_ExactlyOneRotation()
+    {
+        // Defect 5: two concurrent refreshes of the SAME token must not both
+        // rotate. Exactly one succeeds; the loser gets the established reuse
+        // response and no duplicate active descendant is created.
+        await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var auth = CreateAuth(_dbName, db);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var userName = $"rc_{suffix}";
+
+        var (managerId, grantId) = await CreateManagerAsync(_dbName, suffix);
+        var created = await auth.CreateUserAsync(
+            userName, $"{suffix}@test.local", "Passw0rd!x", "RC User", managerId);
+        Assert.True(created.Success);
+
+        var login = await auth.LoginAsync(userName, "Passw0rd!x");
+        Assert.True(login.Success);
+        var token = login.RefreshToken!;
+
+        // Two independent AuthService instances (own DbContext + session factory)
+        // race the SAME token across separate connections.
+        await using var dbA = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var dbB = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var authA = CreateAuth(_dbName, dbA);
+        var authB = CreateAuth(_dbName, dbB);
+
+        var taskA = Task.Run(() => authA.RefreshAsync(token));
+        var taskB = Task.Run(() => authB.RefreshAsync(token));
+        var results = await Task.WhenAll(taskA, taskB);
+
+        // Exactly one successful rotation
+        Assert.Equal(1, results.Count(r => r.Success));
+
+        // The loser gets the established replayed-token response
+        var loser = results.First(r => !r.Success);
+        Assert.Equal("refresh_reuse", loser.Error);
+
+        // No duplicate active refresh-token descendants (at most one active)
+        await using var dbCheck = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var activeTokens = await dbCheck.RefreshTokens
+            .Where(t => t.UserId == created.UserId && t.RevokedAt == null && t.ExpiresAt > DateTimeOffset.UtcNow)
+            .ToListAsync();
+        Assert.True(activeTokens.Count <= 1,
+            $"Expected at most one active refresh token, found {activeTokens.Count}.");
+
+        // Cleanup
+        await using var db2 = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        var user = await db2.Users.FirstAsync(x => x.Id == created.UserId);
+        var tokens = await db2.RefreshTokens.Where(t => t.UserId == created.UserId).ToListAsync();
+        db2.RefreshTokens.RemoveRange(tokens);
+        db2.Users.Remove(user);
+        var audits = await db2.AuditLogs.Where(a => a.EntityId == created.UserId.ToString()).ToListAsync();
+        db2.AuditLogs.RemoveRange(audits);
+        var reuseAudits = await db2.AuditLogs.Where(a => a.Action == "refresh.reuse_detected").ToListAsync();
+        db2.AuditLogs.RemoveRange(reuseAudits);
+        await RemoveManagerAsync(_dbName, db2, managerId, grantId);
+        await db2.SaveChangesAsync();
+    }
+
+    [Fact]
     public async Task PLT_012_Lockout_AfterFiveFailures()
     {
         await using var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));

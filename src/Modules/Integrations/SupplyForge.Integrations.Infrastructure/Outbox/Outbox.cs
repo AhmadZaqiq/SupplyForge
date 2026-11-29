@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SupplyForge.Integrations.Domain;
 using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Shared.Outbox;
@@ -26,6 +27,8 @@ public sealed class Outbox : IOutbox, IInbox
         string payloadJson,
         int version,
         string? correlationId,
+        Guid? causationId = null,
+        string? branchId = null,
         CancellationToken cancellationToken = default)
     {
         // OUT-01 / A0-8 item 5: an autocommitted enqueue would survive a
@@ -48,9 +51,51 @@ public sealed class Outbox : IOutbox, IInbox
             Status = "Pending",
             OccurredAt = _clock.GetUtcNow(),
             CorrelationId = correlationId,
+            CausationId = causationId,
+            BranchId = branchId,
         });
 
         await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> TryRegisterAsync(
+        Guid messageId,
+        string eventType,
+        string payloadJson,
+        CancellationToken cancellationToken = default)
+    {
+        // OUT-02: dedupe by stable message/event id. A row that already exists
+        // (any status) means this delivery is a duplicate — skip. The unique
+        // index on MessageKey is the final guard if two consumers race.
+        var existing = await _db.InboxMessages
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == messageId, cancellationToken);
+        if (existing is not null)
+        {
+            return false;
+        }
+
+        _db.InboxMessages.Add(new InboxMessage
+        {
+            Id = messageId,
+            MessageKey = messageId.ToString(),
+            EventType = eventType,
+            PayloadJson = payloadJson,
+            Status = "Received",
+            ReceivedAt = _clock.GetUtcNow(),
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // A concurrent insert won the unique index — this is a duplicate.
+            _db.ChangeTracker.Clear();
+            return false;
+        }
     }
 
     public async Task MarkProcessedAsync(Guid messageId, CancellationToken cancellationToken = default)

@@ -33,7 +33,10 @@ public class IntegrationsDbContext : DbContext
             e.Property(x => x.EventType).HasMaxLength(200).IsRequired();
             e.Property(x => x.PayloadJson).IsRequired();
             e.Property(x => x.Status).HasMaxLength(40).IsRequired();
+            e.Property(x => x.CorrelationId).HasMaxLength(200);
+            e.Property(x => x.BranchId).HasMaxLength(100);
             e.HasIndex(x => new { x.Status, x.OccurredAt });
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => x.EventType);
         });
 

@@ -237,9 +237,10 @@ public sealed class TransferOrchestrator
 
     /// <summary>
     /// Receives a partial or full qty at the destination (inter-warehouse).
-    /// Locks the Transfer row with HOLDLOCK, validates no over-receipt, skips replayed
-    /// receives via movement existence pre-check, posts TransferIn at source WAC,
-    /// increments ReceivedQty, advances status to Received / Closed.
+    /// Locks the Transfer row with HOLDLOCK, enforces destination branch access (BRN-012),
+    /// verifies replayed receives match the original payload (IDEM-04 on mismatch), validates
+    /// no over-receipt, posts TransferIn at source WAC, increments ReceivedQty, advances
+    /// status to Received / Closed.
     /// </summary>
     public async Task ReceiveTransferAsync(
         Guid transferId,
@@ -265,13 +266,60 @@ public sealed class TransferOrchestrator
             throw new InvalidOperationException("Transfer not found.");
         }
 
-        // Pre-check: if a TransferIn movement with this SourceDocumentId already exists,
-        // this is a replay — skip posting, skip ReceivedQty increment, just commit.
-        bool alreadyPosted = await _inventory.StockMovements
-            .AnyAsync(m => m.SourceDocumentId == receiveId, ct);
-
-        if (alreadyPosted)
+        // BRN-012: enforce destination branch access before receiving (404 if out of scope).
+        Guid? destBranchId = await _warehouseBranchResolver.GetBranchIdAsync(transfer.DestWarehouseId, ct);
+        if (destBranchId is null)
         {
+            throw new BranchNotFoundException($"Destination warehouse {transfer.DestWarehouseId} not found (BRN-012).");
+        }
+        _branchGuard.RequireAccess(destBranchId.Value);
+
+        // Source WAC from the original TransferOut movement (deterministic per transfer).
+        StockMovement? transferOut = await _inventory.StockMovements
+            .FirstOrDefaultAsync(
+                m => m.SourceDocumentType == "Transfer"
+                    && m.SourceDocumentId == transfer.TransferId
+                    && m.MovementType == StockMovement.MovementTypes.TransferOut,
+                ct);
+
+        if (transferOut is null)
+        {
+            throw new InvalidOperationException("TransferOut movement not found.");
+        }
+
+        decimal sourceWac = transferOut.UnitCost;
+
+        // Replay pre-check: if a TransferIn movement with this SourceDocumentId already exists,
+        // verify the incoming request matches the original payload. Same payload → original
+        // successful result (no-op); different payload → deterministic IDEM-04 conflict.
+        StockMovement? existingReceive = await _inventory.StockMovements
+            .FirstOrDefaultAsync(
+                m => m.SourceDocumentId == receiveId
+                    && m.MovementType == StockMovement.MovementTypes.TransferIn,
+                ct);
+
+        if (existingReceive is not null)
+        {
+            // Verify the incoming request matches the original payload. Uses value equality
+            // (not a string hash) so decimal scale from the DB column (Qty 18,4 / UnitCost 18,8)
+            // cannot cause a false mismatch against the in-memory request values.
+            bool samePayload =
+                existingReceive.MovementType == StockMovement.MovementTypes.TransferIn
+                && existingReceive.ProductId == transfer.ProductId
+                && existingReceive.WarehouseId == transfer.DestWarehouseId
+                && existingReceive.LocationId == transfer.DestLocationId
+                && existingReceive.Qty == requestedQty
+                && existingReceive.UnitCost == sourceWac
+                && existingReceive.SourceDocumentType == "Transfer"
+                && existingReceive.SourceDocumentId == receiveId;
+
+            if (!samePayload)
+            {
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on transfer receive (IDEM-04).");
+            }
+
+            // Same key + same payload: the receive already succeeded — return the original result.
             await session.CommitAsync(ct);
             return;
         }
@@ -288,34 +336,7 @@ public sealed class TransferOrchestrator
             throw new InvalidOperationException("Receive quantity exceeds remaining shipped quantity.");
         }
 
-        // Source WAC from the original TransferOut movement
-        StockMovement? transferOut = await _inventory.StockMovements
-            .FirstOrDefaultAsync(
-                m => m.SourceDocumentType == "Transfer"
-                    && m.SourceDocumentId == transfer.TransferId
-                    && m.MovementType == StockMovement.MovementTypes.TransferOut,
-            ct);
-
-        if (transferOut is null)
-        {
-            throw new InvalidOperationException("TransferOut movement not found.");
-        }
-
-        decimal sourceWac = transferOut.UnitCost;
-
-        StockMovement transferIn = new StockMovement
-        {
-            MovementId = Guid.NewGuid(),
-            MovementType = StockMovement.MovementTypes.TransferIn,
-            ProductId = transfer.ProductId,
-            WarehouseId = transfer.DestWarehouseId,
-            LocationId = transfer.DestLocationId,
-            Qty = requestedQty,
-            UnitCost = sourceWac,
-            SourceDocumentType = "Transfer",
-            SourceDocumentId = receiveId,
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
+        StockMovement transferIn = BuildTransferInMovement(transfer, receiveId, requestedQty, sourceWac);
 
         string receiveKey = $"transfer:{transfer.TransferId}:receive:{receiveId}";
         string receiveHash = ComputePayloadHash(transferIn);
@@ -337,6 +358,24 @@ public sealed class TransferOrchestrator
         await _inventory.SaveChangesAsync(ct);
 
         await session.CommitAsync(ct);
+    }
+
+    private static StockMovement BuildTransferInMovement(
+        Transfer transfer, Guid receiveId, decimal requestedQty, decimal sourceWac)
+    {
+        return new StockMovement
+        {
+            MovementId = Guid.NewGuid(),
+            MovementType = StockMovement.MovementTypes.TransferIn,
+            ProductId = transfer.ProductId,
+            WarehouseId = transfer.DestWarehouseId,
+            LocationId = transfer.DestLocationId,
+            Qty = requestedQty,
+            UnitCost = sourceWac,
+            SourceDocumentType = "Transfer",
+            SourceDocumentId = receiveId,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
     }
 
     /// <summary>

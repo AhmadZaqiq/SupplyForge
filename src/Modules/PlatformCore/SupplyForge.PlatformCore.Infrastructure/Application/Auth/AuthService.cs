@@ -285,6 +285,15 @@ public sealed class AuthService
         CancellationToken cancellationToken = default)
     {
         var hash = OpaqueTokens.Hash(refreshToken);
+
+        // Defect 5: serialize concurrent refreshes of the SAME token so only one
+        // request can rotate it. A transaction-owned application lock (ADR-003
+        // ambient session + sp_getapplock, same pattern as CreateUserAsync) keyed
+        // on the token hash makes the loser block, then re-read the now-revoked
+        // token and return the established reuse response. No schema change.
+        await using var session = await _sessionFactory.BeginAsync(cancellationToken);
+        await AcquireRefreshLockAsync(hash, cancellationToken);
+
         var stored = await _db.RefreshTokens
             .Include(t => t.User)
             .FirstOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
@@ -311,6 +320,7 @@ public sealed class AuthService
             await _audit.WriteAsync(
                 "system", null, "refresh.reuse_detected", "RefreshToken", stored.Id.ToString(),
                 null, $"family={stored.FamilyId}", cancellationToken);
+            await session.CommitAsync(cancellationToken);
             return new RefreshResult(false, "refresh_reuse", null, null, null, null);
         }
 
@@ -342,6 +352,51 @@ public sealed class AuthService
         await _db.SaveChangesAsync(cancellationToken);
 
         var access = _accessTokenIssuer.Issue(stored.UserId, stored.User.Email);
+        await session.CommitAsync(cancellationToken);
         return new RefreshResult(true, null, stored.UserId, access.Token, newToken, access.ExpiresAt);
+    }
+
+    private const string RefreshLockPrefix = "supplyforge.refresh.";
+    private const int RefreshLockTimeoutMs = 5000;
+
+    /// <summary>
+    /// Exclusive, transaction-owned application lock serializing refreshes of a
+    /// single token (Defect 5). Keyed on the token hash so only concurrent
+    /// requests for the SAME token contend. Released automatically at
+    /// commit/rollback — no manual release path to forget.
+    /// </summary>
+    private async Task AcquireRefreshLockAsync(string tokenHash, CancellationToken cancellationToken)
+    {
+        var efTransaction = _db.Database.CurrentTransaction
+            ?? throw new InvalidOperationException(
+                "sp_getapplock for refresh requires an active transaction.");
+
+        await using var command = _db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = efTransaction.GetDbTransaction();
+        command.CommandText = """
+            DECLARE @result int;
+            EXEC @result = sp_getapplock
+                @Resource = @resource,
+                @LockMode = 'Exclusive',
+                @LockTimeout = @timeout,
+                @LockOwner = 'Transaction';
+            SELECT @result;
+            """;
+
+        command.Parameters.Add(new SqlParameter("@resource", SqlDbType.NVarChar, 255)
+        {
+            Value = RefreshLockPrefix + tokenHash,
+        });
+        command.Parameters.Add(new SqlParameter("@timeout", SqlDbType.Int)
+        {
+            Value = RefreshLockTimeoutMs,
+        });
+
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        if (result is not int granted || granted < 0)
+        {
+            throw new InvalidOperationException(
+                $"sp_getapplock could not grant '{RefreshLockPrefix}{tokenHash}' (result: {result}).");
+        }
     }
 }

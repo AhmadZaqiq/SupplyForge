@@ -1178,6 +1178,182 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task INV_100_UnknownLocation_Rejected_NoPersistence()
+    {
+        // Arrange - a location id that was never seeded
+        var unknownLocationId = Guid.NewGuid();
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, unknownLocationId, 10m);
+
+            // Act & Assert
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, "inv-100-unknown", "hash-inv-100-unknown"));
+            Assert.Contains("does not exist", ex.Message);
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, unknownLocationId);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_100_InactiveLocation_Rejected_NoPersistence()
+    {
+        // Arrange - an inactive Storage location in warehouse 1
+        var inactiveLocationId = await CreateLocationAsync("Storage", _warehouse1Id, isActive: false, isBlocked: false);
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, inactiveLocationId, 10m);
+
+            // Act & Assert
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, "inv-100-inactive", "hash-inv-100-inactive"));
+            Assert.Contains("inactive", ex.Message);
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, inactiveLocationId);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_100_BlockedLocation_Rejected_NoPersistence()
+    {
+        // Arrange - a blocked (but active) Storage location in warehouse 1
+        var blockedLocationId = await CreateLocationAsync("Storage", _warehouse1Id, isActive: true, isBlocked: true);
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, blockedLocationId, 10m);
+
+            // Act & Assert
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, "inv-100-blocked", "hash-inv-100-blocked"));
+            Assert.Contains("blocked", ex.Message);
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, blockedLocationId);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BRN_012_WrongWarehouseLocation_Rejected_NoPersistence()
+    {
+        // Arrange - location belongs to warehouse 2, movement targets warehouse 1
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, _location2Id, 10m);
+
+            // Act & Assert
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, "brn-012-wrong-wh", "hash-brn-012-wrong-wh"));
+            Assert.Contains("belongs to warehouse", ex.Message);
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, _location2Id);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData("Receipt", -10)]
+    [InlineData("Issue", 10)]
+    [InlineData("AdjustmentIn", -10)]
+    [InlineData("AdjustmentOut", 10)]
+    [InlineData("OpeningBalance", -10)]
+    [InlineData("TransferOut", 10)]
+    [InlineData("TransferIn", -10)]
+    [InlineData("Receipt", 0)]
+    public async Task INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(string movementType, decimal qty)
+    {
+        // Arrange - a valid location so the sign check is what rejects the movement
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, qty, movementType);
+
+            // Act & Assert
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, $"inv-040-{movementType}-{qty}", $"hash-inv-040-{movementType}-{qty}"));
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, _location1Id);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_040_UnknownMovementType_Rejected_NoPersistence()
+    {
+        // Arrange
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, 10m, "BogusType");
+
+            // Act & Assert
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poster.PostAsync(movement, "inv-040-unknown", "hash-inv-040-unknown"));
+            Assert.Contains("Unknown movement type", ex.Message);
+
+            await AssertNoMovementPersistedAsync(inventoryDb, _productId, _warehouse1Id, _location1Id);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    private async Task<Guid> CreateLocationAsync(string type, Guid warehouseId, bool isActive, bool isBlocked)
+    {
+        var id = Guid.NewGuid();
+        await using var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create());
+        md.StorageLocations.Add(new StorageLocation
+        {
+            Id = id,
+            Code = "LOC-" + Guid.NewGuid().ToString("N")[..8],
+            Name = "Test Location",
+            Type = type,
+            WarehouseId = warehouseId,
+            IsActive = isActive,
+            IsBlocked = isBlocked,
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await md.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task AssertNoMovementPersistedAsync(
+        InventoryDbContext db, Guid productId, Guid warehouseId, Guid locationId)
+    {
+        var movements = await db.StockMovements.Where(m => m.ProductId == productId).ToListAsync();
+        Assert.Empty(movements);
+
+        var balance = await db.StockBalances.FirstOrDefaultAsync(
+            b => b.ProductId == productId && b.WarehouseId == warehouseId && b.LocationId == locationId);
+        Assert.Null(balance);
+
+        var cost = await db.ProductCosts.FirstOrDefaultAsync(
+            pc => pc.ProductId == productId && pc.WarehouseId == warehouseId);
+        Assert.Null(cost);
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
         public Guid? UserId => null;

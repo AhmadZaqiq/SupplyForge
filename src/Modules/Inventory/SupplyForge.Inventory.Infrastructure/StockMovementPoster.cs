@@ -38,6 +38,8 @@ public sealed class StockMovementPoster
 
     public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, CancellationToken ct = default)
     {
+        ValidateMovementTypeAndSign(movement);
+
         Guid? warehouseBranchId = await _warehouseBranchResolver.GetBranchIdAsync(movement.WarehouseId, ct);
         if (warehouseBranchId is null)
         {
@@ -49,21 +51,7 @@ public sealed class StockMovementPoster
         movement.CreatedByUserId = _currentUser.UserId;
         movement.CorrelationId = _correlationIdProvider.GetCorrelationId();
 
-        // INV-091: Reject Returns-location inbound movements without an authorized
-        // source document and reason. In P1 no customer-return workflow exists
-        // (INV-090) and no Adjustment→Returns path (TD-7), so all inbound to a
-        // Returns location is rejected.
-        if (movement.Qty > 0m)
-        {
-            var locationInfos = await _locationQuery.GetLocationInfosAsync(
-                new[] { movement.LocationId }, ct);
-            if (locationInfos.TryGetValue(movement.LocationId, out var info)
-                && info.Type == LocationTypes.Returns)
-            {
-                throw new InvalidOperationException(
-                    "Returns-location inbound movements require an authorized source document and reason (INV-091).");
-            }
-        }
+        await ValidateLocationAsync(movement, ct);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(idempotencyKey, payloadHash, ct);
         if (claim.Status == IdempotencyClaimStatus.AlreadyCompleted)
@@ -119,6 +107,91 @@ public sealed class StockMovementPoster
             // released key would let a replay post a duplicate movement.
             await _idempotency.CompleteAsync(idempotencyKey, null, ct);
             return;
+        }
+    }
+
+    /// <summary>
+    /// Central movement-type/sign invariant (INV-040). Every movement type has a
+    /// fixed direction: inbound types require a positive quantity, outbound types
+    /// require a negative quantity, and zero is never a valid movement. This is the
+    /// single enforcement boundary so a future caller cannot bypass the per-orchestrator
+    /// checks by invoking the poster directly.
+    /// </summary>
+    private static void ValidateMovementTypeAndSign(StockMovement movement)
+    {
+        bool isInbound = movement.Qty > 0m;
+        bool isOutbound = movement.Qty < 0m;
+
+        if (!isInbound && !isOutbound)
+        {
+            throw new InvalidOperationException(
+                "Movement quantity must be non-zero; zero movements are not permitted (INV-040).");
+        }
+
+        bool signValid = movement.MovementType switch
+        {
+            StockMovement.MovementTypes.Receipt => isInbound,
+            StockMovement.MovementTypes.TransferIn => isInbound,
+            StockMovement.MovementTypes.AdjustmentIn => isInbound,
+            StockMovement.MovementTypes.OpeningBalance => isInbound,
+            StockMovement.MovementTypes.Issue => isOutbound,
+            StockMovement.MovementTypes.TransferOut => isOutbound,
+            StockMovement.MovementTypes.AdjustmentOut => isOutbound,
+            _ => throw new InvalidOperationException(
+                $"Unknown movement type '{movement.MovementType}' (INV-040).")
+        };
+
+        if (!signValid)
+        {
+            throw new InvalidOperationException(
+                $"Movement type '{movement.MovementType}' is incompatible with quantity {movement.Qty}; " +
+                $"{(isInbound ? "inbound types require a positive quantity" : "outbound types require a negative quantity")} (INV-040).");
+        }
+    }
+
+    /// <summary>
+    /// Validates that the movement's location exists, belongs to the movement's
+    /// warehouse, is active, and is not blocked (INV-100, BRN-012), then applies
+    /// the INV-091 Returns-location inbound restriction. Runs before any idempotency
+    /// claim or persistence so a rejected movement leaves no trace.
+    /// </summary>
+    private async Task ValidateLocationAsync(StockMovement movement, CancellationToken ct)
+    {
+        var locationInfos = await _locationQuery.GetLocationInfosAsync(
+            new[] { movement.LocationId }, ct);
+
+        if (!locationInfos.TryGetValue(movement.LocationId, out var info))
+        {
+            throw new InvalidOperationException(
+                $"Location {movement.LocationId} does not exist (INV-100).");
+        }
+
+        if (info.WarehouseId != movement.WarehouseId)
+        {
+            throw new InvalidOperationException(
+                $"Location {movement.LocationId} belongs to warehouse {info.WarehouseId}, not {movement.WarehouseId} (BRN-012).");
+        }
+
+        if (!info.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Location {movement.LocationId} is inactive (INV-100).");
+        }
+
+        if (info.IsBlocked)
+        {
+            throw new InvalidOperationException(
+                $"Location {movement.LocationId} is blocked (INV-100).");
+        }
+
+        // INV-091: Reject Returns-location inbound movements without an authorized
+        // source document and reason. In P1 no customer-return workflow exists
+        // (INV-090) and no Adjustment→Returns path (TD-7), so all inbound to a
+        // Returns location is rejected. Outbound from Returns is allowed.
+        if (movement.Qty > 0m && info.Type == LocationTypes.Returns)
+        {
+            throw new InvalidOperationException(
+                "Returns-location inbound movements require an authorized source document and reason (INV-091).");
         }
     }
 

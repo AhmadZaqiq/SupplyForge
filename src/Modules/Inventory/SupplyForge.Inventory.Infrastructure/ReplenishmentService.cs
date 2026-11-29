@@ -77,7 +77,7 @@ public sealed class ReplenishmentService
                     payload,
                     1,
                     null,
-                    ct);
+                    cancellationToken: ct);
             }
         }
 
