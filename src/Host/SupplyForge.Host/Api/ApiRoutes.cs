@@ -25,4 +25,13 @@ public static class ApiRoutes
     {
         public const string Liveness = "/health";
     }
+
+    public static class Outbox
+    {
+        /// <summary>OUT-03 / PLT-071: dead-letter read API (E1).</summary>
+        public const string DeadLetter = V1 + "/integrations/outbox/dead-letter";
+
+        /// <summary>OUT-03 / PLT-040: manual dead-letter retry API (E2).</summary>
+        public const string Retry = V1 + "/integrations/outbox/{id:guid}/retry";
+    }
 }

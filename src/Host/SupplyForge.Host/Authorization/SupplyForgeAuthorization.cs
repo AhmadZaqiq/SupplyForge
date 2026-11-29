@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using SupplyForge.Integrations.Contracts.Security;
 using SupplyForge.PlatformCore.Application.Security;
 
 namespace SupplyForge.Host.Authorization;
@@ -22,6 +23,12 @@ public static class SupplyForgeAuthorization
     public const string NotificationReadPolicy = PermissionPolicyPrefix + PermissionCodes.PlatformNotificationRead;
     public const string NotificationRaisePolicy = PermissionPolicyPrefix + PermissionCodes.PlatformNotificationRaise;
     public const string ApiKeyManagePolicy = PermissionPolicyPrefix + PermissionCodes.PlatformApiKeyManage;
+
+    /// <summary>E1: perm:integrations.outbox.read — dead-letter read API.</summary>
+    public const string OutboxReadPolicy = PermissionPolicyPrefix + IntegrationsPermissionCodes.OutboxRead;
+
+    /// <summary>E2: perm:integrations.outbox.retry — manual dead-letter retry API.</summary>
+    public const string OutboxRetryPolicy = PermissionPolicyPrefix + IntegrationsPermissionCodes.OutboxRetry;
 
     /// <summary>
     /// Configures fail-closed FallbackPolicy + DefaultPolicy and named policies.

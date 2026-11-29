@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using SupplyForge.Host.Auth;
 using SupplyForge.Host.Authorization;
+using SupplyForge.Host.Integrations;
 using SupplyForge.Host.Notifications;
 using SupplyForge.Host.RateLimiting;
 using SupplyForge.PlatformCore.Application.Email;
@@ -19,6 +20,8 @@ using SupplyForge.PlatformCore.Infrastructure.Application.Integrations;
 using SupplyForge.PlatformCore.Infrastructure.Application.Notifications;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Availability;
+using SupplyForge.Integrations.Contracts.Outbox;
+using SupplyForge.Integrations.Infrastructure.Outbox;
 using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
@@ -84,6 +87,22 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
         services.AddScoped<SupplyForge.Shared.Outbox.IInbox>(sp =>
             sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
+
+        // E1: dead-letter read query contract — EF Core impl in Integrations.Infrastructure.
+        services.AddScoped<IOutboxQuery, OutboxQuery>();
+
+        // OUT-02 / OUT-03 / INT-003: reliable at-least-once outbox dispatcher.
+        // Bound and validated at startup like EmailOptions so an invalid config
+        // fails closed before any traffic is served. The hosted worker drives
+        // the (scoped) dispatcher; consumers are registered by later slices
+        // (Reporting projections, etc.) — with none, delivery is a valid no-op
+        // (OUT-07 in-process pub/sub with zero subscribers).
+        var outboxOptions = configuration.GetSection(OutboxOptions.SectionName).Get<OutboxOptions>()
+            ?? new OutboxOptions();
+        outboxOptions.Validate();
+        services.AddSingleton(outboxOptions);
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.OutboxDispatcher>();
+        services.AddHostedService<SupplyForge.Host.Integrations.OutboxDispatcherWorker>();
 
         services.AddSingleton(TimeProvider.System);
 
@@ -165,6 +184,11 @@ public static class ServiceCollectionExtensions
         // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): permission catalogue + system
         // role-bundle seed, invoked once at Host startup (Program.cs).
         services.AddScoped<PlatformCatalogueSeed>();
+
+        // E2: Integrations module permission codes + CompanyAdministrator
+        // mappings, seeded into PlatformCoreDbContext by the Host composition
+        // root (no Integrations.Infrastructure → PlatformCore.Infrastructure reference).
+        services.AddScoped<IntegrationsSeed>();
 
         // A1-1: company singleton + three-branch first-run seed (MD-001,
         // MD-002), next to the platform catalogue seed in Program.cs.

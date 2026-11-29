@@ -3,6 +3,7 @@ using SupplyForge.Host;
 using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.Endpoints;
+using SupplyForge.Host.Integrations;
 using SupplyForge.Host.Middleware;
 using SupplyForge.Host.OpenApi;
 using SupplyForge.Host.RateLimiting;
@@ -54,6 +55,7 @@ app.MapGet(ApiRoutes.Health.Liveness, () => Results.Ok(new { status = "healthy" 
     .AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapNotificationEndpoints();
+app.MapOutboxEndpoints();
 app.MapApiKeyEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the
@@ -79,6 +81,12 @@ using (var seedScope = app.Services.CreateScope())
             "Master Data seed skipped: the master_data schema is not present in this database. " +
             "Apply the SupplyForge.MasterData.Infrastructure migration to seed the company singleton and branches.");
     }
+
+    // E2: Integrations module permission codes + CompanyAdministrator mappings,
+    // seeded into PlatformCoreDbContext by the Host composition root. Idempotent
+    // get-or-insert; safe on every restart.
+    var integrationsSeed = seedScope.ServiceProvider.GetRequiredService<IntegrationsSeed>();
+    await integrationsSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
 }
 
 app.Run();
