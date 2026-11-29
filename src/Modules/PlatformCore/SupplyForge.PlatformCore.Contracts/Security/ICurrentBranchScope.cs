@@ -21,6 +21,13 @@ public interface ICurrentBranchScope
     IReadOnlyList<Guid> BranchIds { get; }
 
     /// <summary>
+    /// Returns the branch ids the caller may access (discovery). For system and
+    /// company-wide scopes this returns an empty list; callers must treat such
+    /// scopes as unrestricted (see <see cref="CanAccess"/>).
+    /// </summary>
+    IReadOnlyList<Guid> GetAccessibleBranchIds();
+
+    /// <summary>
     /// True when the caller has company-wide permission for the current action (BRN-010).
     /// </summary>
     bool IsCompanyWide { get; }

@@ -216,6 +216,18 @@ public static class ServiceCollectionExtensions
             SupplyForge.Inventory.Infrastructure.AvailabilityQueryService>();
         // A1-8: replenishment (INV-060, INV-061)
         services.AddScoped<SupplyForge.Inventory.Infrastructure.ReplenishmentService>();
+        // A1-12: stock reconciliation (INV-011)
+        services.AddScoped<SupplyForge.Inventory.Contracts.Reconciliation.IStockReconciliationService,
+            SupplyForge.Inventory.Infrastructure.StockReconciliationService>();
+        // A1-13: movement history (INV-013)
+        services.AddScoped<SupplyForge.Inventory.Contracts.History.IStockMovementHistoryService,
+            SupplyForge.Inventory.Infrastructure.StockMovementHistoryService>();
+        // A1-8: replenishment worker (INV-060, INV-061, PLT-071).
+        var replenishmentOptions = configuration.GetSection(ReplenishmentOptions.SectionName)
+            .Get<ReplenishmentOptions>() ?? new ReplenishmentOptions();
+        replenishmentOptions.Validate();
+        services.AddSingleton(replenishmentOptions);
+        services.AddHostedService<SupplyForge.Host.Integrations.ReplenishmentWorker>();
 
         // A1-4 Part 2 (BRN-010, Q-C/Q-D/Q-E): branch scope. The scoped holder
         // carries the per-request scope; ICurrentBranchScope resolves to

@@ -19,6 +19,8 @@ public sealed class RequestBranchScope : ICurrentBranchScope
 
     public IReadOnlyList<Guid> BranchIds { get; }
 
+    public IReadOnlyList<Guid> GetAccessibleBranchIds() => BranchIds;
+
     public bool IsCompanyWide { get; }
 
     public bool IsSystem => false;
