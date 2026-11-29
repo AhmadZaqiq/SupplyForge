@@ -186,3 +186,29 @@ scripts/checkpoint.sh --verify-only
 - Paths are relative to repository root (`git rev-parse --show-toplevel`)
 - Checkpoint artifacts stored in `.git/checkpoint/` (never committed)
 - Scripts never modify application code, tests, or configuration
+
+## 4. test-all.sh
+
+**Purpose:** Run all SupplyForge test projects sequentially to avoid SQL Server
+contention from concurrent integration test project execution.
+
+### Usage
+```bash
+scripts/test-all.sh                  # run all seven test projects
+scripts/test-all.sh --integration-only  # run only the three SQL Server integration projects
+```
+
+### Behavior
+- Runs test projects one at a time (never in parallel), matching CI execution order.
+- Full mode order: Inventory.UnitTests → PlatformCore.UnitTests → MasterData.UnitTests → ArchitectureTests → Inventory.IntegrationTests → PlatformCore.IntegrationTests → MasterData.IntegrationTests.
+- `--integration-only` mode runs only: Inventory.IntegrationTests → PlatformCore.IntegrationTests → MasterData.IntegrationTests.
+- Uses `set -e`: stops on the first failing project.
+- Resolves the repository root from the script location, so it works from any working directory.
+- Does not modify any repository files, test code, or configuration.
+
+### Exit Codes
+| Code | Meaning |
+|---|---|
+| 0 | All projects passed |
+| 1 | Invalid argument or script error |
+| (non-zero) | Propagated from `dotnet test` on first failure |
