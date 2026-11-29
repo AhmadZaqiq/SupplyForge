@@ -14,12 +14,38 @@
 
 | File | State | Description |
 |------|-------|-------------|
-| `1795541990951-a1-4-warehouses-locations.md` | **Superseded** | Original A1-4 plan; replaced by `1795543141178-a1-4-warehouses-locations-plan.md` |
-| `1795543141178-a1-4-warehouses-locations-plan.md` | **Active** | A1-4 warehouses + locations implementation plan |
-| `1795543141178-knowledge-handoff-audit.md` | **Active** | Documentation sync + handoff protocol plan |
-| `1795543141178-reconciliation-report.md` | **Superseded** | Reconciliation evidence; folded into A1-PROGRESS.md |
-| `1795543141178-shared-workflow-protocol.md` | **Active** | Shared workflow protocol documentation |
-| `1795548582068-repository-organization-maintainability-audit.md` | **Active** | This audit plan (Category A items approved) |
+| `1795897320000-a1-12-pre-implementation-audit.md` | **Active** | A1-12 audit/implementation reference |
+| `1795899000000-repository-cleanup-audit.md` | **Active** | Repository cleanup audit (referenced by HANDOFF.md) |
+| `1795971773973-a1-investigation-four-items.md` | **Active** | Current cleanup scope document |
+| `1795924928044-a1-12-batch-2-assessment.md` | **Uncertain** | Verify before archival |
+
+## Archived Plans
+
+Moved to `docs/_archive/plans/` on 2026-11-29 (Batch 5). See `.kilo/plans/README.md` archival process.
+
+| File | Classification | Archived |
+|------|----------------|----------|
+| `1795541990951-a1-4-warehouses-locations.md` | Superseded | 2026-11-29 |
+| `1795543141178-a1-4-warehouses-locations-plan.md` | Completed | 2026-11-29 |
+| `1795543141178-knowledge-handoff-audit.md` | Completed | 2026-11-29 |
+| `1795543141178-reconciliation-report.md` | Superseded | 2026-11-29 |
+| `1795543141178-shared-workflow-protocol.md` | Completed | 2026-11-29 |
+| `1795548582068-repository-organization-maintainability-audit.md` | Completed | 2026-11-29 |
+| `1795561522586-handoff-disk-sync.md` | Completed | 2026-11-29 |
+| `1795613726-a1-5-inventory-ledger.md` | Completed | 2026-11-29 |
+| `1795613726-e1-jwt-claim-extraction-fix.md` | Completed | 2026-11-29 |
+| `1795626609509-increment2-audit.md` | Completed | 2026-11-29 |
+| `1795628543549-a1-6-wac-core-plan.md` | Completed | 2026-11-29 |
+| `1795628543549-corrective-a1-5-inventory-plan.md` | Completed | 2026-11-29 |
+| `1795646180803-a1-7-transfer-orchestration-plan.md` | Completed | 2026-11-29 |
+| `1795653233452-a1-7-audit-findings.md` | Completed | 2026-11-29 |
+| `1795897320000-a1-12-batch-4-assessment.md` | Completed | 2026-11-29 |
+| `1795897320000-a1-12-batch-5-assessment.md` | Completed | 2026-11-29 |
+| `1795897320000-a1-12-batch-5a-implementation.md` | Completed | 2026-11-29 |
+| `1795919591155-batch-e-outbox-delivery-api.md` | Completed | 2026-11-29 |
+| `1795920550359-batch-e-audit.md` | Completed | 2026-11-29 |
+| `1795921100000-batch-e-finding1-correction.md` | Completed | 2026-11-29 |
+| `1795924928044-inv-011-stock-reconciliation-plan.md` | Completed | 2026-11-29 |
 
 ## Naming Convention
 

@@ -7,7 +7,7 @@ Modular-monolith backend for the full goods lifecycle: supplier → purchase →
 - [Overview](#overview)
 - [Architecture](#architecture)
 - [Technology Stack](#technology-stack)
-- [Implemented Functionality (through A1-10)](#implemented-functionality-through-a1-10)
+- [Implemented Functionality (through A1-11)](#implemented-functionality-through-a1-11)
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
 - [Verification Results (A1-10, 2026-11-27)](#verification-results-a1-10-2026-11-27)
@@ -111,7 +111,7 @@ flowchart LR
 | API Docs | OpenAPI | generated from code |
 | CI | GitHub Actions | build → format → unit tests → architecture tests → inventory integration tests |
 
-## Implemented Functionality (through A1-10)
+## Implemented Functionality (through A1-11)
 
 ### Master Data and Organizational Structure
 
@@ -201,6 +201,16 @@ flowchart LR
 - Runs inside ambient session with HOLDLOCK on ReorderPoint row to prevent double-alerting under concurrent execution
 - System-only operation (no HTTP endpoint)
 
+### Stock Reconciliation (INV-011)
+
+- `StockReconciliationService` — read-only comparison of `StockBalance.OnHand` vs `SUM(StockMovement.Qty)` per (ProductId, WarehouseId, LocationId); reports discrepancies; never modifies inventory
+- 7 integration tests on throwaway databases
+
+### Movement History (INV-013)
+
+- `StockMovementHistoryService` — paginated movement history with filters (product, warehouse, location, movement type, date range)
+- 13 integration tests on throwaway databases
+
 ### Availability Query (INV-100)
 
 - `AvailabilityQueryService` returns all stock buckets per product+warehouse: OnHand, Available (eligible on-hand minus reserved), Reserved, Blocked, InTransit, IncomingQty, IncomingDate
@@ -210,6 +220,12 @@ flowchart LR
 
 - `StockMovementPoster` rejects inbound (Qty > 0) movements to LocationType = "Returns" locations
 - Outbound movements to Returns locations are allowed
+
+### Background Workers and Outbox
+
+- `ReplenishmentWorker` — BackgroundService polling `ReplenishmentService.CheckReorderPointsAsync` + `ClearRecoveredAlertsAsync` on configurable interval
+- `OutboxDispatcher` / `OutboxDispatcherWorker` — outbox delivery loop with dead-letter read and manual retry API
+- `NotificationRetryWorker` — notification delivery retry with dead-letter
 
 ### Branch Isolation (BRN-011…014)
 
@@ -316,7 +332,7 @@ Integration tests for Inventory create and drop throwaway SQL Server databases p
 | Inventory UnitTests | 45/45 passed |
 | PlatformCore UnitTests | 75/75 passed |
 | ArchitectureTests | 21/21 passed |
-| Inventory IntegrationTests | 111/111 passed (all) |
+| Inventory IntegrationTests | 151 total (148 passed, 3 failed — `CREATE DATABASE` timeouts during concurrent test execution; root cause strongly suspected as cross-project SQL Server contention, not definitively confirmed) |
 | PlatformCore IntegrationTests | 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations applied to dev DB | None (file only) |
@@ -350,6 +366,8 @@ All migrations are file-only — not applied to the development database. Owner 
 | Integration | `tests/Inventory.IntegrationTests/` | Throwaway SQL Server per run | Yes (NFR-051) |
 | Architecture | `tests/ArchitectureTests/` | None | Dependency direction rules |
 
+For sequential test execution (avoids SQL Server contention from concurrent integration projects), use `scripts/test-all.sh` (see `scripts/README.md` §4).
+
 Requirement IDs are included in test names (NFR-051). Unit tests cover pure domain logic with no database. Integration tests use throwaway SQL Server databases per run for Inventory, or the shared dev database for PlatformCore. Architecture tests enforce dependency direction and module boundary rules.
 
 ## Security Considerations
@@ -377,6 +395,14 @@ Requirement IDs are included in test names (NFR-051). Unit tests cover pure doma
 ## License
 
 No license file exists in this repository. This is a portfolio project, not a certified ERP system.
+
+## Known Limitations
+
+- A1 acceptance gate partially open: INV-041 (approval engine) and SEC-40 (logo upload) blocked on ADR-007 and ADR-011 (not yet drafted)
+- MD-003 (Employee directory) placement undecided
+- Q-C (`IsCompanyWide` migration) dev DB application status unverified
+- Inventory integration tests hit intermittent SQL Server timeouts under concurrent project execution; use `scripts/test-all.sh` for sequential execution
+- No migrations applied to the shared development database
 
 ## Disclaimer
 
