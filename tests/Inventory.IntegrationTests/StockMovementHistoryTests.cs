@@ -76,8 +76,8 @@ public sealed class StockMovementHistoryTests : IAsyncLifetime
         await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
         var b = branchId ?? _branchId;
         var c = created ?? DateTimeOffset.UtcNow;
-        await inv.Database.ExecuteSqlAsync(
-            $"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,SourceDocumentId,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',{qty},0,'{sourceType}',{(sourceId.HasValue ? $"'{sourceId.Value}'" : "NULL")},'{c:O}','{b}')");
+        await inv.Database.ExecuteSqlInterpolatedAsync(
+            $"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,SourceDocumentId,CreatedAt,BranchId) VALUES (NEWID(),'Receipt',{_productId},{_warehouseId},{_locationId},{qty},0,{sourceType},{sourceId},{c},{b})");
     }
 
     [Fact]

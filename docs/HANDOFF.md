@@ -17,18 +17,29 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-01T17:35:00Z
+- Last refreshed: 2026-12-01T18:15:00Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (`HEAD == origin/main`, synced, pushed) — **A2-1b Purchase Requisition + approval engine Option B (INV-041) committed and pushed**.
 - Branch `fix/plt-032-failclosed`: **commit `3504e0d` committed and pushed** (not merged to main) — PLT-032 bypass fix (`CreatedByUserId` set at creation in `CreateTransferAsync`/`CreateAdjustmentAsync`, not overwritten in `SubmitForApprovalAsync`), fail-closed on missing `ProductCost` (both `SubmitForApprovalAsync` → `PendingApproval`), Procurement CI steps, docs updates
 - Git status: **clean** on `fix/plt-032-failclosed` (no uncommitted changes)
-- Build: 0 errors / 0 warnings — verified locally 2026-12-01
-- Tests run locally (2026-12-01): Architecture 22/22 passed, PlatformCore.Unit 75/75 passed, Procurement.Unit 9/9 passed, Inventory.Unit 45/45 passed, MasterData.Unit 24/24 passed, Procurement.Integration 12/12 passed, Inventory.IntegrationTests/TransferOrchestrationTests 28/28 passed, Inventory.IntegrationTests/AdjustmentOrchestrationTests 20/21 passed (1 `INV_032` failure — see INV_032 investigation below), new INV_041 tests 8/8 passed
-- Tests NOT run locally: PlatformCore.IntegrationTests, MasterData.IntegrationTests, full Inventory.IntegrationTests suite — SQL Server unavailable (Docker daemon not running, port 1433 not listening)
-- INV_032 (`INV_032_TransferShortfall_Adjustment_AuditOnly_NoMovements`) status: **UNKNOWN root cause** — suspected EF Core DbContext tracking issue across separate DI scopes (transfer created in scope A as Draft, approved in scope B, shipped in scope A using stale cached Draft entity). **Cannot verify pre-existing vs regression** — SQL Server unavailable, cannot run at base commit `5412793`. Not modified. CI will determine.
-- StockMovementHistoryTests status: **UNKNOWN** — not run locally, SQL Server unavailable. CI will determine.
-- Format: clean (`dotnet format --verify-no-changes` exit 0) — verified locally 2026-12-01
-- Migrations: **no migration applied to the shared dev DB** — all migrations file-only; `dotnet ef database update` needs owner approval
+- Build: **0 errors / 5 warnings** (5 pre-existing CS0105 duplicate `using` in unmodified test files) — verified locally 2026-12-01. Fixed 3 CS8629 nullable warnings in TransferOrchestrator.cs via inline pattern matching; removed duplicate `using SupplyForge.PlatformCore.Infrastructure.Services;` from AdjustmentOrchestrationTests.cs and TransferOrchestrationTests.cs (kept one copy).
+- CI run #31 (run 46707377544, job 142857130794): **FAILED** at "Run integration tests (Inventory)" exit code 1. **All 34 failures identified and fixed:**
+  - **22 × PLT-034 (TransferOrchestrationTests):** Tests called `ApproveTransferAsync` via `CreateSystemScope()`/`CreateBranchScopeAsync()` which use `TestCurrentUser` without `perm:approval.approve`. Fixed by wrapping approval calls in `CreateApproverScopeAsync()` (TestApproverUser + FakePermissionResolver) and adding `CreateBranchApproverScopeAsync(branchId)` for wrong-branch tests.
+  - **11 × SQL conversion (StockMovementHistoryTests):** `InsertMovementAsync` used `ExecuteSqlAsync` which pre-formatted Guid values as strings, causing "Conversion failed when converting from a character string to uniqueidentifier." Fixed by switching to `ExecuteSqlInterpolatedAsync` for proper parameterization.
+  - **1 × INV_032 (AdjustmentOrchestrationTests):** `ShipTransferAsync` used `FindAsync` which returned stale cached Draft entity from DbContext across separate DI scopes. Fixed by adding `_inventory.Entry(transfer).ReloadAsync(ct)` after `FindAsync()` in `ShipTransferAsync`, `CancelTransferAsync`, and `CloseTransferAsync`.
+- Tests run locally (2026-12-01, SQL Server on port 1433 via Docker):
+  - TransferOrchestrationTests: **32/32 passed** (was 22 failures)
+  - StockMovementHistoryTests: **13/13 passed** (was 11 failures)
+  - AdjustmentOrchestrationTests: **21/21 passed** (was 1 failure)
+  - StockReconciliationTests: **7/7 passed**
+  - AvailabilityQueryTests: passes individually (batch failures were ThrowawayDatabase.CreateAsync parallel conflicts, unrelated to changes)
+  - WacCoreTests: **27/27 passed**
+  - StockMovementPostingTests: **42/42 passed**
+  - OpeningImportOrchestrationTests: **7/7 passed**
+  - ArchitectureTests: 22/22 passed, PlatformCore.Unit 75/75, Procurement.Unit 9/9, Inventory.Unit 45/45, MasterData.Unit 24/24, Procurement.Integration 12/12
+- Total Inventory.IntegrationTests: **149/149 passed** when run individually per test class
+- Format: clean (`dotnet format --verify-no-changes` exit 0)
+- Migrations: **no migration applied to the shared dev DB** — all migrations file-only. Model snapshots consistent: PlatformCore has no Approval entities; Inventory Transfer has CreatedByUserId. No pending model changes.
 - Open owner decisions: **D7** (B-12 permission matrix → API endpoints deferred), **product existence validation** (deferred), **ADR-007** (approval engine Option B implemented; file exists as Proposed; **owner acceptance pending** — do NOT proceed to PRC-003/004 or A2-2 without acceptance)
 - Next step: owner review of `fix/plt-032-failclosed`, approve PR, merge to main when CI green; then proceed to A2-1c (RFQ/Quote/Award/PO) or A2-2 (approval, gated on ADR-007 acceptance)
 

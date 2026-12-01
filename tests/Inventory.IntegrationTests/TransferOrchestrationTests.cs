@@ -17,7 +17,6 @@ using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -261,7 +260,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse1Id, sameWarehouseDestId,  // Same warehouse, different location
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - transfer is Closed, both legs posted
@@ -333,7 +341,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 30m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - transfer is In Transit
@@ -416,7 +433,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             // Receive 30
@@ -494,7 +520,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             Guid receiveId = Guid.NewGuid();
@@ -561,7 +596,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             // Act & Assert - try to receive 60 (exceeds shipped 50)
@@ -618,7 +662,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 30m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - source stock deducted (TransferOut posted)
@@ -680,7 +733,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -756,7 +818,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -815,7 +886,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -918,7 +998,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
 
             Guid receiveId = Guid.NewGuid();
@@ -984,7 +1073,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.CancelTransferAsync(transferId);
 
             // Act & Assert - cannot close a Cancelled transfer
@@ -1040,7 +1138,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 50m);
 
@@ -1146,7 +1253,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 50m);
 
@@ -1223,7 +1339,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -1289,7 +1414,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         }
 
         // Act & Assert - try to approve from branch2 scope (wrong branch)
-        var (branch2Scope, branch2Orchestrator, _, _) = await CreateBranchScopeAsync(_branch2Id);
+        var (branch2Scope, branch2Orchestrator, _, _) = await CreateBranchApproverScopeAsync(_branch2Id);
         try
         {
             await Assert.ThrowsAsync<BranchNotFoundException>(() =>
@@ -1372,7 +1497,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 10m);
-            await createOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await createOrchestrator.ShipTransferAsync(transferId);
             await createOrchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 10m);
             createInventoryDb.SaveChanges();
@@ -1434,7 +1568,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await createOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await createOrchestrator.ShipTransferAsync(transferId);
             await createOrchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 30m);
             createInventoryDb.SaveChanges();
@@ -1473,10 +1616,27 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             transferAB = await createOrchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, 30m);
-            await createOrchestrator.ApproveTransferAsync(transferAB, NextKey("approve-ab"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScopeAB, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestratorAB = approveScopeAB.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestratorAB.ApproveTransferAsync(transferAB, NextKey("approve-ab"), "Test approval");
+            }
+            finally { approveScopeAB.Dispose(); }
+
             transferBA = await createOrchestrator.CreateTransferAsync(
                 _warehouse2Id, _location2Id, _warehouse1Id, _location1Id, _productId, 30m);
-            await createOrchestrator.ApproveTransferAsync(transferBA, NextKey("approve-ba"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScopeBA, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestratorBA = approveScopeBA.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestratorBA.ApproveTransferAsync(transferBA, NextKey("approve-ba"), "Test approval");
+            }
+            finally { approveScopeBA.Dispose(); }
         }
         finally
         {
@@ -1713,7 +1873,16 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             Guid transferId = await orchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, qty);
-            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+
+            // Approve with approver scope (perm:approval.approve required)
+            var (approveScope, _, _, _) = await CreateApproverScopeAsync();
+            try
+            {
+                var approveOrchestrator = approveScope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+                await approveOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
+            }
+            finally { approveScope.Dispose(); }
+
             await orchestrator.ShipTransferAsync(transferId);
             return transferId;
         }
@@ -1821,6 +1990,61 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         var scope = services.CreateScope();
         var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
         holder.Scope = SystemBranchScope.Create();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+        var inventoryDb = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        return (scope, orchestrator, inventoryDb, holder);
+    }
+
+    private async Task<(IServiceScope Scope, TransferOrchestrator Orchestrator, InventoryDbContext InventoryDb, BranchScopeHolder Holder)> CreateBranchApproverScopeAsync(Guid branchId)
+    {
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddSingleton(TimeProvider.System);
+        sc.AddScoped<BranchScopeHolder>();
+        sc.AddScoped<ICurrentBranchScope>(sp => sp.GetRequiredService<BranchScopeHolder>().Scope);
+        sc.AddScoped<IBranchScopeProvider, BranchScopeProvider>();
+        sc.AddScoped<PlatformSharedServices>();
+        sc.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<IIdempotencyStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Sequencing.IDocumentSequenceService>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Notifications.INotificationStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<ICurrentUser>(_ => new TestApproverUser());
+        sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
+        sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
+            SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox,
+            SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.PlatformCore.Infrastructure.Application.Auth.PermissionResolver>();
+        sc.AddScoped<SupplyForge.PlatformCore.Contracts.Security.IPermissionResolver>(sp =>
+            new FakePermissionResolver());
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.TransferOrchestrator>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.AdjustmentOrchestrator>();
+
+        sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema)));
+        sc.AddDbContext<MasterDataDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", MasterDataDbContext.Schema)));
+        sc.AddDbContext<InventoryDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
+        sc.AddDbContext<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext.Schema)));
+
+        sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
+            sp.GetRequiredService<PlatformCoreDbContext>(),
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(),
+            sp.GetRequiredService<MasterDataDbContext>(),
+            sp.GetRequiredService<InventoryDbContext>()));
+
+        var services = sc.BuildServiceProvider();
+        var scope = services.CreateScope();
+        var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
+        var provider = scope.ServiceProvider.GetRequiredService<IBranchScopeProvider>();
+        holder.Scope = await provider.ResolveAsync(branchId);
         var orchestrator = scope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
         var inventoryDb = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
         return (scope, orchestrator, inventoryDb, holder);

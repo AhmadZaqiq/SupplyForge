@@ -297,11 +297,10 @@ public sealed class TransferOrchestrator
         // Branch access: for inter-branch transfers, either source or dest branch
         // manager can approve their respective request. For same-branch transfers,
         // the transfer's branch is required.
-        bool isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId;
-        if (isInterBranch)
+        if (transfer.DestBranchId is { } destBranchId && destBranchId != transfer.BranchId)
         {
             bool canAccessSource = _branchGuard.TryRequireAccess(transfer.BranchId);
-            bool canAccessDest = _branchGuard.TryRequireAccess(transfer.DestBranchId.Value);
+            bool canAccessDest = _branchGuard.TryRequireAccess(destBranchId);
 
             // BRN-021: company-wide approver can approve both branches at once.
             bool isCompanyWide = _branchGuard.CanAccessAllBranches;
@@ -339,7 +338,7 @@ public sealed class TransferOrchestrator
                 detailsJson: JsonSerializer.Serialize(new
                 {
                     destBranchId = transfer.DestBranchId,
-                    isInterBranch,
+                    isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId,
                     finalTransferStatus = transfer.Status,
                     comment,
                 }),
@@ -436,11 +435,10 @@ public sealed class TransferOrchestrator
 
         // Branch access: for inter-branch transfers, either source or dest branch
         // manager can reject. Company-wide approver can reject both branches.
-        bool isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId;
-        if (isInterBranch)
+        if (transfer.DestBranchId is { } destBranchId && destBranchId != transfer.BranchId)
         {
             bool canAccessSource = _branchGuard.TryRequireAccess(transfer.BranchId);
-            bool canAccessDest = _branchGuard.TryRequireAccess(transfer.DestBranchId.Value);
+            bool canAccessDest = _branchGuard.TryRequireAccess(destBranchId);
             bool isCompanyWide = _branchGuard.CanAccessAllBranches;
 
             if (!isCompanyWide && !(canAccessSource && canAccessDest))
@@ -480,7 +478,7 @@ public sealed class TransferOrchestrator
                 detailsJson: JsonSerializer.Serialize(new
                 {
                     destBranchId = transfer.DestBranchId,
-                    isInterBranch,
+                    isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId,
                     finalTransferStatus = transfer.Status,
                     comment,
                 }),
@@ -571,11 +569,10 @@ public sealed class TransferOrchestrator
 
         // Branch access: for inter-branch transfers, either source or dest branch
         // manager can return for change. Company-wide approver can do both.
-        bool isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId;
-        if (isInterBranch)
+        if (transfer.DestBranchId is { } destBranchId && destBranchId != transfer.BranchId)
         {
             bool canAccessSource = _branchGuard.TryRequireAccess(transfer.BranchId);
-            bool canAccessDest = _branchGuard.TryRequireAccess(transfer.DestBranchId.Value);
+            bool canAccessDest = _branchGuard.TryRequireAccess(destBranchId);
             bool isCompanyWide = _branchGuard.CanAccessAllBranches;
 
             if (!isCompanyWide && !(canAccessSource && canAccessDest))
@@ -611,14 +608,14 @@ public sealed class TransferOrchestrator
             entityType: "Transfer",
             entityId: transfer.TransferId.ToString(),
             branchId: transfer.BranchId.ToString(),
-            detailsJson: JsonSerializer.Serialize(new
-            {
-                destBranchId = transfer.DestBranchId,
-                isInterBranch,
-                finalTransferStatus = transfer.Status,
-                comment,
-            }),
-            ct);
+                detailsJson: JsonSerializer.Serialize(new
+                {
+                    destBranchId = transfer.DestBranchId,
+                    isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId,
+                    finalTransferStatus = transfer.Status,
+                    comment,
+                }),
+                ct);
 
         await _inventory.SaveChangesAsync(ct);
 
@@ -639,6 +636,7 @@ public sealed class TransferOrchestrator
         {
             throw new InvalidOperationException("Transfer not found.");
         }
+        await _inventory.Entry(transfer).ReloadAsync(ct);
         if (transfer.Status != Transfer.Statuses.Approved)
         {
             throw new InvalidOperationException("Only Approved transfers can be shipped.");
@@ -894,6 +892,7 @@ public sealed class TransferOrchestrator
         {
             throw new InvalidOperationException("Transfer not found.");
         }
+        await _inventory.Entry(transfer).ReloadAsync(ct);
         _branchGuard.RequireAccess(transfer.BranchId);
         if (transfer.Status != Transfer.Statuses.Draft && transfer.Status != Transfer.Statuses.Approved)
         {
@@ -917,6 +916,7 @@ public sealed class TransferOrchestrator
         {
             throw new InvalidOperationException("Transfer not found.");
         }
+        await _inventory.Entry(transfer).ReloadAsync(ct);
         _branchGuard.RequireAccess(transfer.BranchId);
         if (transfer.Status == Transfer.Statuses.Cancelled || transfer.Status == Transfer.Statuses.Closed)
         {
