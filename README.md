@@ -245,7 +245,7 @@ SupplyForge/
 │   │   ├── Integrations/               # outbox / integration tables
 │   │   ├── MasterData/                 # company, branches, products, partners, warehouses, locations
 │   │   └── Inventory/                  # stock movements, balances, WAC, transfers, adjustments, opening imports
-│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b uncommitted)
+│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b committed on main)
 │   └── Shared/                         # cross-cutting contracts (auditing, idempotency, sequencing)
 ├── tests/
 │   ├── ArchitectureTests/              # dependency direction, module boundary rules
@@ -329,15 +329,19 @@ Integration tests for Inventory create and drop throwaway SQL Server databases p
 
 | Check | Result |
 |-------|--------|
-| `dotnet build` | 0 errors, 7 warnings (pre-existing CS0105 duplicate `using` in 7 `Inventory.IntegrationTests` files) |
+| `dotnet build` | 0 errors, 0 warnings |
 | Inventory UnitTests | 45/45 passed |
 | PlatformCore UnitTests | 75/75 passed |
 | Procurement UnitTests | 9/9 passed |
 | MasterData UnitTests | 24/24 passed |
 | ArchitectureTests | 22/22 passed |
 | Procurement IntegrationTests | 12/12 passed (throwaway SQL Server DBs) |
-| Inventory IntegrationTests | Not re-run — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Green at A1-11: 148/151 passed (3 `CREATE DATABASE` timeouts under concurrent execution) |
-| PlatformCore IntegrationTests | Not re-run — same infrastructure limitation. Green at A1-11: 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
+| Inventory.IntegrationTests (TransferOrchestrationTests) | 28/28 passed |
+| Inventory.IntegrationTests (AdjustmentOrchestrationTests) | 20/21 passed (1 INV_032 failure — see Known Limitations) |
+| Inventory.IntegrationTests (new INV_041 tests) | 8/8 passed (PLT-032 Approve/Reject/ReturnForChange for Transfer + Adjustment; fail-closed missing cost for Transfer + Adjustment) |
+| Inventory.IntegrationTests (full suite) | NOT run — SQL Server unavailable (Docker daemon not running, port 1433 not listening) |
+| PlatformCore IntegrationTests | NOT run — SQL Server unavailable |
+| MasterData IntegrationTests | NOT run — SQL Server unavailable |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations applied to dev DB | None (file only) |
 
@@ -359,7 +363,7 @@ All migrations are file-only — not applied to the development database. Owner 
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); Procurement test projects are **not yet added to CI** — add when A2-1b is committed
+- `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); **Procurement unit + integration test steps added**; CI will run all integration tests (Inventory, PlatformCore, MasterData) against real SQL Server
 
 ## Testing Strategy
 
@@ -401,10 +405,10 @@ No license file exists in this repository. This is a portfolio project, not a ce
 
 ## Known Limitations
 
-- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B in uncommitted work; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance.
+- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B on branch `fix/plt-032-failclosed`; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance. Do NOT proceed to PRC-003/004 or A2-2 without ADR-007 acceptance.
 - MD-003 (Employee directory) placement undecided
 - Q-C (`IsCompanyWide` migration) dev DB application status unverified
-- Inventory/PlatformCore/MasterData integration tests NOT re-run this session — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Use `scripts/test-all.sh` for sequential execution when SQL Server is available
+- **Inventory.IntegrationTests (INV_032, StockMovementHistoryTests):** status is **UNKNOWN** until CI runs against real SQL Server. `INV_032_TransferShortfall_Adjustment_AuditOnly_NoMovements` failed locally with "Only Approved transfers can be shipped"; `StockMovementHistoryTests.INV_013_History_*` failures could not be verified locally. Do not claim pre-existing or regression until CI results are available. SQL Server was unavailable locally (Docker daemon not running, port 1433 not listening).
 - No migrations applied to the shared development database
 
 ## Disclaimer

@@ -377,8 +377,9 @@ public sealed class AdjustmentOrchestrator
             .ToListAsync(ct);
 
         // Compute adjustment value for threshold evaluation (INV-041)
-        // Value = sum of |qty| * WAC per line
+        // Value = sum of |qty| × WAC per line. Fail-closed: any missing cost → approval required.
         decimal adjustmentValue = 0m;
+        bool anyCostMissing = false;
         foreach (AdjustmentLine line in lines)
         {
             ProductCost? cost = await _inventory.ProductCosts
@@ -387,13 +388,16 @@ public sealed class AdjustmentOrchestrator
             {
                 adjustmentValue += Math.Abs(line.Qty) * cost.AvgCost;
             }
+            else
+            {
+                anyCostMissing = true;
+            }
         }
 
         var currentUserId = _currentUser.UserId ?? Guid.Empty;
-        adjustment.CreatedByUserId = currentUserId;
 
         // INV-041: above threshold → approval; below threshold → auto-approve.
-        if (adjustmentValue > AdjustmentApprovalThresholdValue)
+        if (anyCostMissing || adjustmentValue > AdjustmentApprovalThresholdValue)
         {
             adjustment.Status = Adjustment.Statuses.PendingApproval;
             adjustment.UpdatedAt = DateTimeOffset.UtcNow;

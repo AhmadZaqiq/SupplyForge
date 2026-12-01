@@ -100,6 +100,7 @@ public sealed class TransferOrchestrator
         _branchGuard.RequireAccess(sourceBranchId.Value);
         _branchGuard.RequireAccess(destBranchId.Value);
 
+        var currentUserId = _currentUser.UserId ?? Guid.Empty;
         var transfer = new Transfer
         {
             TransferId = Guid.NewGuid(),
@@ -115,6 +116,7 @@ public sealed class TransferOrchestrator
             BranchId = sourceBranchId.Value,
             DestBranchId = destBranchId.Value,
             CreatedAt = DateTimeOffset.UtcNow,
+            CreatedByUserId = currentUserId,
         };
 
         _inventory.Transfers.Add(transfer);
@@ -174,19 +176,22 @@ public sealed class TransferOrchestrator
         ProductCost? cost = await _inventory.ProductCosts
             .FirstOrDefaultAsync(pc => pc.ProductId == transfer.ProductId && pc.WarehouseId == transfer.SourceWarehouseId, ct);
 
-        decimal transferValue = 0m;
-        if (cost is not null)
+        decimal transferValue;
+        if (cost is null)
+        {
+            // Fail-closed: missing product cost → require approval (INV-041)
+            transferValue = TransferApprovalThresholdValue + 1m;
+        }
+        else
         {
             transferValue = Math.Abs(transfer.Qty) * cost.AvgCost;
         }
 
         bool isInterBranch = transfer.DestBranchId.HasValue && transfer.DestBranchId.Value != transfer.BranchId;
 
-        var currentUserId = _currentUser.UserId ?? Guid.Empty;
-        transfer.CreatedByUserId = currentUserId;
-
         // BRN-021: inter-branch transfers always require approval.
         // INV-041: same-branch transfers above threshold require approval.
+        var currentUserId = _currentUser.UserId ?? Guid.Empty;
         bool requiresApproval = isInterBranch || transferValue > TransferApprovalThresholdValue;
 
         if (requiresApproval)

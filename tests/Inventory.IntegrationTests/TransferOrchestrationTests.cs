@@ -169,10 +169,8 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         var location2 = new StorageLocation { Id = Guid.NewGuid(), Code = "LOC-002", Name = "Location 2", Type = "Storage", WarehouseId = warehouse2.Id, IsActive = true, CreatedAt = DateTimeOffset.UtcNow };
         var location3 = new StorageLocation { Id = Guid.NewGuid(), Code = "LOC-003", Name = "Location 3", Type = "Storage", WarehouseId = warehouse3.Id, IsActive = true, CreatedAt = DateTimeOffset.UtcNow };
         md.StorageLocations.AddRange(location1, location2, location3);
-
         await md.SaveChangesAsync();
 
-        await pc.SaveChangesAsync();
 
         _productId = product.Id;
         _warehouse1Id = warehouse1.Id;
@@ -1774,14 +1772,79 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         return IsDeadlock(ex.InnerException);
     }
 
+    private async Task<(IServiceScope Scope, TransferOrchestrator Orchestrator, InventoryDbContext InventoryDb, BranchScopeHolder Holder)> CreateApproverScopeAsync()
+    {
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddSingleton(TimeProvider.System);
+        sc.AddScoped<BranchScopeHolder>();
+        sc.AddScoped<ICurrentBranchScope>(sp => sp.GetRequiredService<BranchScopeHolder>().Scope);
+        sc.AddScoped<IBranchScopeProvider, BranchScopeProvider>();
+        sc.AddScoped<PlatformSharedServices>();
+        sc.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<IIdempotencyStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Sequencing.IDocumentSequenceService>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Notifications.INotificationStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<ICurrentUser>(_ => new TestApproverUser());
+        sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
+        sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
+            SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox,
+            SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.PlatformCore.Infrastructure.Application.Auth.PermissionResolver>();
+        sc.AddScoped<SupplyForge.PlatformCore.Contracts.Security.IPermissionResolver>(sp =>
+            new FakePermissionResolver());
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.TransferOrchestrator>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.AdjustmentOrchestrator>();
+
+        sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema)));
+        sc.AddDbContext<MasterDataDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", MasterDataDbContext.Schema)));
+        sc.AddDbContext<InventoryDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
+        sc.AddDbContext<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext.Schema)));
+
+        sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
+            sp.GetRequiredService<PlatformCoreDbContext>(),
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(),
+            sp.GetRequiredService<MasterDataDbContext>(),
+            sp.GetRequiredService<InventoryDbContext>()));
+
+        var services = sc.BuildServiceProvider();
+        var scope = services.CreateScope();
+        var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
+        holder.Scope = SystemBranchScope.Create();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+        var inventoryDb = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        return (scope, orchestrator, inventoryDb, holder);
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
-        public Guid? UserId => null;
-        public bool IsAuthenticated => false;
+        private static readonly Guid FixedUserId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+        public Guid? UserId => FixedUserId;
+        public bool IsAuthenticated => true;
+    }
+
+    private sealed class TestApproverUser : ICurrentUser
+    {
+        private static readonly Guid ApproverUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        public Guid? UserId => ApproverUserId;
+        public bool IsAuthenticated => true;
     }
 
     private sealed class FakePermissionResolver : IPermissionResolver
     {
+        private static readonly Guid ApproverUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
         private static readonly HashSet<string> ApproverPermissions = new(StringComparer.OrdinalIgnoreCase)
         {
             "perm:approval.approve",
@@ -1790,7 +1853,200 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         };
 
         public Task<bool> HasPermissionAsync(Guid userId, string permissionCode, CancellationToken cancellationToken = default)
-            => Task.FromResult(ApproverPermissions.Contains(permissionCode));
+        {
+            if (userId == ApproverUserId && ApproverPermissions.Contains(permissionCode))
+            {
+                return Task.FromResult(true);
+            }
+            return Task.FromResult(false);
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Transfer_PLt032_CannotApproveOwn()
+    {
+        // Arrange - User A (1111...) creates a transfer
+        Guid transferId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            transferId = await createOrchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id,
+                _warehouse2Id, _location2Id,
+                _productId, 50m);
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        // User B (2222..., approver) submits for approval
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(transferId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A (creator) cannot approve their own transfer (PLT-032)
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Transfer_PLt032_CannotRejectOwn()
+    {
+        // Arrange - User A creates, User B submits
+        Guid transferId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            transferId = await createOrchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id,
+                _warehouse2Id, _location2Id,
+                _productId, 50m);
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(transferId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A cannot reject their own transfer (PLT-032)
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.RejectTransferAsync(transferId, NextKey("reject"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Transfer_PLt032_CannotReturnOwn()
+    {
+        // Arrange - User A creates, User B submits
+        Guid transferId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            transferId = await createOrchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id,
+                _warehouse2Id, _location2Id,
+                _productId, 50m);
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(transferId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A cannot return their own transfer for change (PLT-032)
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.ReturnForChangeAsync(transferId, NextKey("return"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Transfer_MissingCost_RequiresApproval()
+    {
+        // Arrange - create a product WITHOUT ProductCost (fail-closed scenario)
+        Guid noCostProductId;
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            var uom = await md.UnitsOfMeasure.FirstAsync();
+            var product = new Product
+            {
+                Id = Guid.NewGuid(),
+                Code = "PROD-NOCOST",
+                Name = "No Cost Product",
+                Status = "Active",
+                BaseUnitOfMeasureId = uom.Id,
+                CategoryId = null,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            md.Products.Add(product);
+            await md.SaveChangesAsync();
+            noCostProductId = product.Id;
+        }
+
+        // User A creates transfer with the no-cost product
+        Guid transferId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            transferId = await createOrchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id,
+                _warehouse2Id, _location2Id,
+                noCostProductId, 50m);
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        // Act - submit for approval (no ProductCost → fail-closed → PendingApproval)
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(transferId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Assert - transfer is PendingApproval, not auto-approved
+        var (assertScope, _, assertInventoryDb, _) = CreateSystemScope();
+        try
+        {
+            Transfer? transfer = await assertInventoryDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(Transfer.Statuses.PendingApproval, transfer.Status);
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
     }
 
     private sealed class TestCorrelationIdProvider : ICorrelationIdProvider
