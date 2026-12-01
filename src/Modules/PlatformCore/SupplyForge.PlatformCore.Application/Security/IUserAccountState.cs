@@ -1,3 +1,5 @@
+using SupplyForge.PlatformCore.Contracts.Security;
+
 namespace SupplyForge.PlatformCore.Application.Security;
 
 /// <summary>

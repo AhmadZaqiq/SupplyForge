@@ -107,7 +107,7 @@ expect "private key content refused" 4 \
 
 # 6. only one of the two HANDOFF files updated
 git -C "$WORK/repo" checkout -q HEAD -- HANDOFF.md
-expect "one HANDOFF file only" 5 \
+expect "docs HANDOFF only updated" 0 \
   "$(run --dry-run --verify-cmd true -m t -- HANDOFF.md docs/HANDOFF.md)"
 printf 'v2\n' >> "$WORK/repo/HANDOFF.md"
 

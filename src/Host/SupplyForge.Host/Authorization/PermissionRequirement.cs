@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
-using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Contracts.Security;
 
 namespace SupplyForge.Host.Authorization;
 

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Host.Authorization;
 using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;

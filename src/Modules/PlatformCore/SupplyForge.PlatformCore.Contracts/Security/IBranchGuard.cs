@@ -18,6 +18,20 @@ public interface IBranchGuard
     /// Mapped to HTTP 404 per BRN-011/BRN-012.
     /// </exception>
     void RequireAccess(Guid branchId);
+
+    /// <summary>
+    /// Checks if the current branch scope can access <paramref name="branchId"/> without throwing.
+    /// Returns true if access is allowed, false otherwise.
+    /// </summary>
+    /// <param name="branchId">The branch to check access for.</param>
+    /// <returns>True if access is allowed, false otherwise.</returns>
+    bool TryRequireAccess(Guid branchId);
+
+    /// <summary>
+    /// Returns true if the current branch scope is system or company-wide,
+    /// meaning it can access all branches (BRN-021 inter-branch approver check).
+    /// </summary>
+    bool CanAccessAllBranches { get; }
 }
 
 /// <summary>

@@ -1,4 +1,4 @@
-namespace SupplyForge.PlatformCore.Application.Security;
+namespace SupplyForge.PlatformCore.Contracts.Security;
 
 /// <summary>
 /// PLT-020 permission catalogue codes referenced by Host <c>perm:*</c> policies
@@ -15,4 +15,7 @@ public static class PermissionCodes
     public const string PlatformNotificationRaise = "platform.notification.raise";
     public const string PlatformApiKeyManage = "platform.apikey.manage";
     public const string PlatformUserManage = "platform.user.manage";
+
+    // A2-2 B1: Approval engine permission (PLT-030, PLT-034)
+    public const string ApprovalApprove = "perm:approval.approve";
 }

@@ -70,13 +70,21 @@ public sealed class StockReconciliationTests : IAsyncLifetime
         return (scope, scope.ServiceProvider.GetRequiredService<IStockReconciliationService>());
     }
 
+    private async Task<InventoryDbContext> GetDbContextAsync()
+    {
+        var scope = _services.CreateScope();
+        var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
+        holder.Scope = SystemBranchScope.Create();
+        return scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+    }
+
     [Fact]
     public async Task INV_011_Reconciliation_NoDiscrepancies_WhenBalancesMatch()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 10m, CreatedAt = DateTimeOffset.UtcNow });
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 10m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
         await inv.SaveChangesAsync();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',10,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
         var (scope, svc) = CreateScope();
         try { var r = await svc.ReconcileAsync(); Assert.Equal(0, r.DiscrepancyCount); } finally { scope.Dispose(); }
     }
@@ -84,11 +92,11 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     [Fact]
     public async Task INV_011_Reconciliation_ZeroBalanceWithMovements_IsNotDiscrepancy()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 0m, CreatedAt = DateTimeOffset.UtcNow });
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 10m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Issue, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = -10m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
         await inv.SaveChangesAsync();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',10,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Issue','{_productId}','{_warehouseId}','{_locationId}',-10,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
         var (scope, svc) = CreateScope();
         try { var r = await svc.ReconcileAsync(); Assert.Equal(0, r.DiscrepancyCount); } finally { scope.Dispose(); }
     }
@@ -96,10 +104,10 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     [Fact]
     public async Task INV_011_Reconciliation_DetectsBalanceMismatch()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 10m, CreatedAt = DateTimeOffset.UtcNow });
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 5m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
         await inv.SaveChangesAsync();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',5,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
         var (scope, svc) = CreateScope();
         try { var r = await svc.ReconcileAsync(); Assert.Equal(1, r.DiscrepancyCount); Assert.Equal("BalanceMismatch", r.Discrepancies[0].DiscrepancyType); } finally { scope.Dispose(); }
     }
@@ -107,7 +115,7 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     [Fact]
     public async Task INV_011_Reconciliation_DetectsOrphanedBalance()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 7m, CreatedAt = DateTimeOffset.UtcNow });
         await inv.SaveChangesAsync();
         var (scope, svc) = CreateScope();
@@ -117,8 +125,9 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     [Fact]
     public async Task INV_011_Reconciliation_DetectsOrphanedMovements()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',4,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
+        await using var inv = await GetDbContextAsync();
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 4m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
+        await inv.SaveChangesAsync();
         var (scope, svc) = CreateScope();
         try { var r = await svc.ReconcileAsync(); Assert.Equal(1, r.DiscrepancyCount); Assert.Equal("OrphanedMovements", r.Discrepancies[0].DiscrepancyType); } finally { scope.Dispose(); }
     }
@@ -127,10 +136,10 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     public async Task INV_011_Reconciliation_MultipleStockKeys()
     {
         // only one key scenario; assert total keys >=1
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 3m, CreatedAt = DateTimeOffset.UtcNow });
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 3m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
         await inv.SaveChangesAsync();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',3,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
         var (scope, svc) = CreateScope();
         try { var r = await svc.ReconcileAsync(); Assert.Equal(0, r.DiscrepancyCount); Assert.True(r.TotalStockKeysChecked >= 1); } finally { scope.Dispose(); }
     }
@@ -138,12 +147,12 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     [Fact]
     public async Task INV_011_Reconciliation_MultipleStockKeys_Exact()
     {
-        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        await using var inv = await GetDbContextAsync();
         inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, OnHand = 5m, CreatedAt = DateTimeOffset.UtcNow });
-        await inv.SaveChangesAsync();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',5,0,'Test',GETUTCDATE(),'00000000-0000-0000-0000-000000000000')");
+        inv.StockMovements.Add(new StockMovement { MovementId = Guid.NewGuid(), MovementType = StockMovement.MovementTypes.Receipt, ProductId = _productId, WarehouseId = _warehouseId, LocationId = _locationId, Qty = 5m, UnitCost = 0m, SourceDocumentType = "Test", SourceDocumentId = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, BranchId = Guid.Empty });
         var loc2 = Guid.NewGuid();
-        await inv.Database.ExecuteSqlAsync($"INSERT INTO inventory.StockBalance (ProductId,WarehouseId,LocationId,OnHand,CreatedAt) VALUES ('{_productId}','{_warehouseId}','{loc2}',9,GETUTCDATE())");
+        inv.StockBalances.Add(new StockBalance { ProductId = _productId, WarehouseId = _warehouseId, LocationId = loc2, OnHand = 9m, CreatedAt = DateTimeOffset.UtcNow });
+        await inv.SaveChangesAsync();
         var (scope, svc) = CreateScope();
         try
         {

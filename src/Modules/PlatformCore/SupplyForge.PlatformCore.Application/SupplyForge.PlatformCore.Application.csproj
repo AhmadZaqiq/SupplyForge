@@ -7,7 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\SupplyForge.PlatformCore\SupplyForge.PlatformCore.csproj" />
     <ProjectReference Include="..\SupplyForge.PlatformCore.Contracts\SupplyForge.PlatformCore.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Domain;
 
 namespace SupplyForge.PlatformCore.Infrastructure.Data;
@@ -7,6 +7,7 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data;
 /// <summary>
 /// A0-3 Step 3 (PLT-020, PLT-ROLE-1): idempotent runtime seed of the permission
 /// catalogue and the eleven system role bundles from PRD 02b §2.6.1.
+/// A2-2 B1: also seeds approval permission and two demo policies (D-10, Q-9).
 ///
 /// Runs at Host startup instead of EF <c>HasData</c> so no migration is needed
 /// (migrations require owner approval). Every row is get-or-insert against the
@@ -29,6 +30,8 @@ public sealed class PlatformCatalogueSeed
         (PermissionCodes.PlatformNotificationRaise, "Raise notifications"),
         (PermissionCodes.PlatformApiKeyManage, "Manage API keys"),
         (PermissionCodes.PlatformUserManage, "Manage user accounts"),
+        // A2-2 B1: Approval engine permission (PLT-030, PLT-034)
+        (PermissionCodes.ApprovalApprove, "Approve documents"),
     ];
 
     private static readonly (string Code, string Name)[] SystemRoles =
@@ -56,9 +59,9 @@ public sealed class PlatformCatalogueSeed
     }
 
     /// <summary>
-    /// Creates any missing catalogue/system-role rows. Existing rows are left
-    /// alone except for completing the seed's own permission rows when their
-    /// module metadata is absent (see <see cref="EnsurePermissionAsync"/>).
+    /// Creates any missing catalogue/system-role rows and seeds two approval policies.
+    /// Existing rows are left alone except for completing the seed's own permission rows
+    /// when their module metadata is absent (see <see cref="EnsurePermissionAsync"/>).
     /// </summary>
     public async Task EnsureSeededAsync(CancellationToken cancellationToken = default)
     {

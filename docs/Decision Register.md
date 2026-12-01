@@ -16,7 +16,7 @@
 | ADR-004 | Identity: KDF, tokens, lockout, scope freshness | **Not named in PRD**; topic inferred from unassigned “(ADR)” pointers (PLT-010, SEC-02, PLT-ROLE-5) | Accepted 2026-11-16 | **Accepted — topic = Identity** |
 | ADR-005 | Document numbering / sequences | **DONE** in NFR-043(9) | Accepted 2026-11-16 | **Accepted** |
 | ADR-006 | API surface (version/routes/paging/errors/concurrency/idempotency/auth HTTP) | **Decided** NFR-044/045 | Accepted 2026-11-16 | **Accepted — `X-Api-Key` frozen** |
-| ADR-007 | Approval engine | Required A1 (`11`) | **Not drafted** (out of this batch) | Not started |
+| ADR-007 | Approval engine | Required A1 (`11`) | **Proposed** (ADR/ADR-007.md exists; owner decision required) | In progress |
 | ADR-008 | Notifications + email fake | Required A0 (`11`, PLT-050…052) | Accepted 2026-11-16 | **Accepted** |
 | ADR-009 | API keys with scopes | Required A0 (`11`, INT-050) | Accepted 2026-11-16 | **Accepted — `X-Api-Key` frozen** |
 | ADR-010 | (Not specified in PRD reads) | Unknown | — | — |

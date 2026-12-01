@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SupplyForge.Host.Authorization;
 using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Contracts.Security;
 
 namespace SupplyForge.PlatformCore.UnitTests;
 

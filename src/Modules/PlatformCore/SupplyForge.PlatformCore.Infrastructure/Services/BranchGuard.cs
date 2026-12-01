@@ -31,4 +31,20 @@ public sealed class BranchGuard : IBranchGuard
             throw new BranchNotFoundException($"Branch {branchId} not found or not accessible (BRN-012).");
         }
     }
+
+    /// <inheritdoc />
+    public bool TryRequireAccess(Guid branchId)
+    {
+        // System scope and company-wide scope can access every branch.
+        if (_branchScope.IsSystem || _branchScope.IsCompanyWide)
+        {
+            return true;
+        }
+
+        // Branch-scoped callers can only access branches in their scope.
+        return _branchScope.CanAccess(branchId);
+    }
+
+    /// <inheritdoc />
+    public bool CanAccessAllBranches => _branchScope.IsSystem || _branchScope.IsCompanyWide;
 }

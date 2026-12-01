@@ -12,6 +12,8 @@ using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Domain;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
@@ -44,6 +46,9 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
     private Guid _branch1Id;
     private Guid _branch2Id;
     private Guid _branch3Id;
+    private int _keyCounter;
+
+    private string NextKey(string prefix) => $"{prefix}-{++_keyCounter}";
 
     public async Task InitializeAsync()
     {
@@ -85,6 +90,10 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
         sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
             SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox,
+            SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.PlatformCore.Contracts.Security.IPermissionResolver,
+            FakePermissionResolver>();
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.TransferOrchestrator>();
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.AdjustmentOrchestrator>();
 
@@ -162,6 +171,8 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         md.StorageLocations.AddRange(location1, location2, location3);
 
         await md.SaveChangesAsync();
+
+        await pc.SaveChangesAsync();
 
         _productId = product.Id;
         _warehouse1Id = warehouse1.Id;
@@ -250,24 +261,24 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             Guid transferId = await orchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id,
-                _warehouse1Id, sameWarehouseDestId,
-                _productId, 30m);
-            await orchestrator.ApproveTransferAsync(transferId);
+                _warehouse1Id, sameWarehouseDestId,  // Same warehouse, different location
+                _productId, 100m);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - transfer is Closed, both legs posted
             Transfer? transfer = await inventoryDb.Transfers.FindAsync([transferId]);
             Assert.NotNull(transfer);
             Assert.Equal(Transfer.Statuses.Closed, transfer.Status);
-            Assert.Equal(30m, transfer.ShippedQty);
-            Assert.Equal(30m, transfer.ReceivedQty);
+            Assert.Equal(100m, transfer.ShippedQty);
+            Assert.Equal(100m, transfer.ReceivedQty);
             Assert.Equal(0m, transfer.RemainingQty);
 
             // Assert - TransferOut posted at source location
             var transferOut = await inventoryDb.StockMovements
                 .FirstOrDefaultAsync(m => m.SourceDocumentId == transferId && m.MovementType == StockMovement.MovementTypes.TransferOut);
             Assert.NotNull(transferOut);
-            Assert.Equal(-30m, transferOut.Qty);
+            Assert.Equal(-100m, transferOut.Qty);
             Assert.Equal(_warehouse1Id, transferOut.WarehouseId);
             Assert.Equal(_location1Id, transferOut.LocationId);
 
@@ -275,7 +286,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             var transferIn = await inventoryDb.StockMovements
                 .FirstOrDefaultAsync(m => m.SourceDocumentId == transferId && m.MovementType == StockMovement.MovementTypes.TransferIn);
             Assert.NotNull(transferIn);
-            Assert.Equal(30m, transferIn.Qty);
+            Assert.Equal(100m, transferIn.Qty);
             Assert.Equal(_warehouse1Id, transferIn.WarehouseId);
             Assert.Equal(sameWarehouseDestId, transferIn.LocationId);
         }
@@ -324,7 +335,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 30m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - transfer is In Transit
@@ -407,7 +418,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             // Receive 30
@@ -485,7 +496,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             Guid receiveId = Guid.NewGuid();
@@ -552,7 +563,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             // Act & Assert - try to receive 60 (exceeds shipped 50)
@@ -609,7 +620,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 30m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             // Assert - source stock deducted (TransferOut posted)
@@ -671,10 +682,8 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
-
-            // Receive only 70 of 100 (shortfall of 30)
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
             // Assert - Close rejected because shortfall not reconciled
@@ -684,7 +693,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             // Assert - create transfer-shortfall adjustment (audit-only, no movements)
             var adjOrchestrator = scope.ServiceProvider.GetRequiredService<AdjustmentOrchestrator>();
             Guid adjustmentId = await adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                transferId, "DAMAGED", "30 units lost in transit", _branch1Id);
+                transferId, "DAMAGED", "30 units lost in transit", _branch1Id, NextKey("create-shortfall"));
 
             // Assert - adjustment is Posted, SourceDocumentType = Transfer
             Adjustment? adjustment = await inventoryDb.Adjustments.FindAsync([adjustmentId]);
@@ -749,7 +758,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -757,12 +766,12 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
 
             // First shortfall adjustment
             await adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                transferId, "DAMAGED", "30 units lost", _branch1Id);
+                transferId, "DAMAGED", "30 units lost", _branch1Id, NextKey("create-shortfall-1"));
 
             // Act & Assert - duplicate shortfall adjustment rejected
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                    transferId, "DAMAGED", "duplicate", _branch1Id));
+                    transferId, "DAMAGED", "duplicate", _branch1Id, NextKey("create-shortfall-dupe")));
         }
         finally
         {
@@ -808,7 +817,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -848,18 +857,24 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task BRN_021_Transfer_InterBranch_Rejected_UntilB1()
+    public async Task BRN_021_Transfer_InterBranch_CreatedInDraft_RequiresApproval()
     {
-        // Arrange - system scope can access all branches, but inter-branch still rejected
-        var (scope, orchestrator, _, _) = CreateSystemScope();
+        // Arrange - system scope can access all branches
+        var (scope, orchestrator, inventoryDb, _) = CreateSystemScope();
         try
         {
-            // Act & Assert - source branch1, dest branch3 = inter-branch, rejected even with system scope
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                orchestrator.CreateTransferAsync(
-                    _warehouse1Id, _location1Id,
-                    _warehouse3Id, _location3Id,
-                    _productId, 10m));
+            // Act - Create inter-branch transfer (branch1 to branch3)
+            Guid transferId = await orchestrator.CreateTransferAsync(
+                _warehouse1Id, _location1Id,
+                _warehouse3Id, _location3Id,
+                _productId, 10m);
+
+            // Assert - Transfer created in Draft status, requires approval when submitted
+            var transfer = await inventoryDb.Transfers.FindAsync([transferId]);
+            Assert.NotNull(transfer);
+            Assert.Equal(Transfer.Statuses.Draft, transfer.Status);
+            Assert.Equal(_branch1Id, transfer.BranchId);
+            Assert.Equal(_branch3Id, transfer.DestBranchId);
         }
         finally
         {
@@ -905,7 +920,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
 
             Guid receiveId = Guid.NewGuid();
@@ -971,7 +986,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.CancelTransferAsync(transferId);
 
             // Act & Assert - cannot close a Cancelled transfer
@@ -1027,7 +1042,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 50m);
 
@@ -1086,7 +1101,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             // Act & Assert - shortfall adjustment for non-existent transfer
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                    nonExistentTransferId, "DAMAGED", "No such transfer", _branch1Id));
+                    nonExistentTransferId, "DAMAGED", "No such transfer", _branch1Id, NextKey("create-shortfall-nonexistent")));
         }
         finally
         {
@@ -1133,14 +1148,14 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 50m);
 
             // Act & Assert - no shortfall exists (fully received)
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                    transferId, "DAMAGED", "No shortfall", _branch1Id));
+                    transferId, "DAMAGED", "No shortfall", _branch1Id, NextKey("create-shortfall-full")));
         }
         finally
         {
@@ -1164,7 +1179,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             // Act & Assert - shortfall adjustment requires InTransit/Received
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 adjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                    transferId, "DAMAGED", "Wrong status", _branch1Id));
+                    transferId, "DAMAGED", "Wrong status", _branch1Id, NextKey("create-shortfall-wrongstatus")));
         }
         finally
         {
@@ -1210,7 +1225,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 100m);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             await orchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 70m);
 
@@ -1223,12 +1238,12 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 var adjOrchestrator2 = scope2.ServiceProvider.GetRequiredService<AdjustmentOrchestrator>();
                 var task1 = Task.Run<Guid?>(async () =>
                 {
-                    try { return await adjOrchestrator1.CreateTransferShortfallAdjustmentAsync(transferId, "DAMAGED", "First", _branch1Id); }
+                    try { return await adjOrchestrator1.CreateTransferShortfallAdjustmentAsync(transferId, "DAMAGED", "First", _branch1Id, NextKey("create-shortfall-concurrent-1")); }
                     catch { return null; }
                 });
                 var task2 = Task.Run<Guid?>(async () =>
                 {
-                    try { return await adjOrchestrator2.CreateTransferShortfallAdjustmentAsync(transferId, "DAMAGED", "Second", _branch1Id); }
+                    try { return await adjOrchestrator2.CreateTransferShortfallAdjustmentAsync(transferId, "DAMAGED", "Second", _branch1Id, NextKey("create-shortfall-concurrent-2")); }
                     catch { return null; }
                 });
 
@@ -1280,7 +1295,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         try
         {
             await Assert.ThrowsAsync<BranchNotFoundException>(() =>
-                branch2Orchestrator.ApproveTransferAsync(transferId));
+                branch2Orchestrator.ApproveTransferAsync(transferId, NextKey("approve-wrong"), "Test approval"));
         }
         finally
         {
@@ -1359,7 +1374,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 10m);
-            await createOrchestrator.ApproveTransferAsync(transferId);
+            await createOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await createOrchestrator.ShipTransferAsync(transferId);
             await createOrchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 10m);
             createInventoryDb.SaveChanges();
@@ -1421,7 +1436,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
                 _warehouse1Id, _location1Id,
                 _warehouse2Id, _location2Id,
                 _productId, 50m);
-            await createOrchestrator.ApproveTransferAsync(transferId);
+            await createOrchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await createOrchestrator.ShipTransferAsync(transferId);
             await createOrchestrator.ReceiveTransferAsync(transferId, Guid.NewGuid(), 30m);
             createInventoryDb.SaveChanges();
@@ -1438,7 +1453,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
             var branch2AdjOrchestrator = branch2Scope.ServiceProvider.GetRequiredService<AdjustmentOrchestrator>();
             await Assert.ThrowsAsync<BranchNotFoundException>(() =>
                 branch2AdjOrchestrator.CreateTransferShortfallAdjustmentAsync(
-                    transferId, "DAMAGED", "Wrong branch", _branch2Id));
+                    transferId, "DAMAGED", "Wrong branch", _branch2Id, NextKey("create-shortfall-wrongbranch")));
         }
         finally
         {
@@ -1460,10 +1475,10 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             transferAB = await createOrchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, 30m);
-            await createOrchestrator.ApproveTransferAsync(transferAB);
+            await createOrchestrator.ApproveTransferAsync(transferAB, NextKey("approve-ab"), "Test approval");
             transferBA = await createOrchestrator.CreateTransferAsync(
                 _warehouse2Id, _location2Id, _warehouse1Id, _location1Id, _productId, 30m);
-            await createOrchestrator.ApproveTransferAsync(transferBA);
+            await createOrchestrator.ApproveTransferAsync(transferBA, NextKey("approve-ba"), "Test approval");
         }
         finally
         {
@@ -1700,7 +1715,7 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             Guid transferId = await orchestrator.CreateTransferAsync(
                 _warehouse1Id, _location1Id, _warehouse2Id, _location2Id, _productId, qty);
-            await orchestrator.ApproveTransferAsync(transferId);
+            await orchestrator.ApproveTransferAsync(transferId, NextKey("approve"), "Test approval");
             await orchestrator.ShipTransferAsync(transferId);
             return transferId;
         }
@@ -1763,6 +1778,19 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
     {
         public Guid? UserId => null;
         public bool IsAuthenticated => false;
+    }
+
+    private sealed class FakePermissionResolver : IPermissionResolver
+    {
+        private static readonly HashSet<string> ApproverPermissions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "perm:approval.approve",
+            "perm:approval.reject",
+            "perm:approval.return-for-change"
+        };
+
+        public Task<bool> HasPermissionAsync(Guid userId, string permissionCode, CancellationToken cancellationToken = default)
+            => Task.FromResult(ApproverPermissions.Contains(permissionCode));
     }
 
     private sealed class TestCorrelationIdProvider : ICorrelationIdProvider

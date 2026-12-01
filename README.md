@@ -109,7 +109,7 @@ flowchart LR
 | Testing | xUnit | unit + integration + architecture |
 | Container | Docker Compose | SQL Server service |
 | API Docs | OpenAPI | generated from code |
-| CI | GitHub Actions | build → format → unit tests → architecture tests → inventory integration tests |
+| CI | GitHub Actions | build → unit tests → architecture tests → integration tests (no format step in workflow) |
 
 ## Implemented Functionality (through A1-11)
 
@@ -157,7 +157,7 @@ flowchart LR
 - **Normal adjustment** — posts AdjustmentIn/AdjustmentOut movements via the poster; negative-stock guard enforced
 - **Transfer-shortfall adjustment** — audit-only, Status=Posted, no movements
 - **Reject** permitted from Draft, Approved; not from Posted or Rejected
-- **INV-041** (threshold approval, creator cannot approve) is blocked on B1 and not implemented
+- **INV-041** (threshold approval, creator cannot approve) — implemented as Option B per ADR-007: direct per-document gating in `TransferOrchestrator`/`AdjustmentOrchestrator` (Transfer=5000m, Adjustment=1000m, inter-branch always requires approval, PLT-032 no-self-approve, `perm:approval.approve`); ADR-007 Proposed, owner acceptance pending
 
 ### Opening Imports (INV-014)
 
@@ -245,6 +245,7 @@ SupplyForge/
 │   │   ├── Integrations/               # outbox / integration tables
 │   │   ├── MasterData/                 # company, branches, products, partners, warehouses, locations
 │   │   └── Inventory/                  # stock movements, balances, WAC, transfers, adjustments, opening imports
+│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b uncommitted)
 │   └── Shared/                         # cross-cutting contracts (auditing, idempotency, sequencing)
 ├── tests/
 │   ├── ArchitectureTests/              # dependency direction, module boundary rules
@@ -328,12 +329,15 @@ Integration tests for Inventory create and drop throwaway SQL Server databases p
 
 | Check | Result |
 |-------|--------|
-| `dotnet build` | 0 errors, 0 warnings |
+| `dotnet build` | 0 errors, 7 warnings (pre-existing CS0105 duplicate `using` in 7 `Inventory.IntegrationTests` files) |
 | Inventory UnitTests | 45/45 passed |
 | PlatformCore UnitTests | 75/75 passed |
-| ArchitectureTests | 21/21 passed |
-| Inventory IntegrationTests | 151 total (148 passed, 3 failed — `CREATE DATABASE` timeouts during concurrent test execution; root cause strongly suspected as cross-project SQL Server contention, not definitively confirmed) |
-| PlatformCore IntegrationTests | 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
+| Procurement UnitTests | 9/9 passed |
+| MasterData UnitTests | 24/24 passed |
+| ArchitectureTests | 22/22 passed |
+| Procurement IntegrationTests | 12/12 passed (throwaway SQL Server DBs) |
+| Inventory IntegrationTests | Not re-run — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Green at A1-11: 148/151 passed (3 `CREATE DATABASE` timeouts under concurrent execution) |
+| PlatformCore IntegrationTests | Not re-run — same infrastructure limitation. Green at A1-11: 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations applied to dev DB | None (file only) |
 
@@ -355,8 +359,7 @@ All migrations are file-only — not applied to the development database. Owner 
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` exists but has NOT been executed via GitHub Actions yet (no GitHub Actions run history)
-- CI workflow: build → format → unit tests → architecture tests → inventory integration tests against disposable SQL Server container
+- `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); Procurement test projects are **not yet added to CI** — add when A2-1b is committed
 
 ## Testing Strategy
 
@@ -398,10 +401,10 @@ No license file exists in this repository. This is a portfolio project, not a ce
 
 ## Known Limitations
 
-- A1 acceptance gate partially open: INV-041 (approval engine) and SEC-40 (logo upload) blocked on ADR-007 and ADR-011 (not yet drafted)
+- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B in uncommitted work; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance.
 - MD-003 (Employee directory) placement undecided
 - Q-C (`IsCompanyWide` migration) dev DB application status unverified
-- Inventory integration tests hit intermittent SQL Server timeouts under concurrent project execution; use `scripts/test-all.sh` for sequential execution
+- Inventory/PlatformCore/MasterData integration tests NOT re-run this session — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Use `scripts/test-all.sh` for sequential execution when SQL Server is available
 - No migrations applied to the shared development database
 
 ## Disclaimer

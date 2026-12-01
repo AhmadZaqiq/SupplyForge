@@ -5,6 +5,7 @@ using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
+using SupplyForge.PlatformCore.Infrastructure.Security;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
 
@@ -64,7 +65,7 @@ internal static class ThrowawayDatabase
     /// <summary>
     /// The ONE reusable migrate+seed helper: creates <paramref name="dbName"/>,
     /// applies every migration the PlatformCore integration tests rely on
-    /// (PlatformCore + Integrations, each with its own
+    /// (PlatformCore + Integrations + MasterData, each with its own
     /// <c>__EFMigrationsHistory</c> schema) and seeds the platform catalogue
     /// (permissions + system roles) that Host startup would seed — roles are
     /// not part of any migration. Used to build the per-run template and by
@@ -82,6 +83,9 @@ internal static class ThrowawayDatabase
 
         await using var integrations = new IntegrationsDbContext(Integrations(dbName));
         await integrations.Database.MigrateAsync();
+
+        await using var masterData = new MasterDataDbContext(MasterData(dbName), SystemBranchScope.Create());
+        await masterData.Database.MigrateAsync();
     }
 
     /// <summary>

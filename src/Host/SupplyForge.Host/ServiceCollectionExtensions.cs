@@ -72,6 +72,14 @@ public static class ServiceCollectionExtensions
                     "__EFMigrationsHistory",
                     SupplyForge.Inventory.Infrastructure.Data.InventoryDbContext.Schema)));
 
+        // A2-1b: Procurement module DbContext (requisitions). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext.Schema)));
+
         services.AddScoped<PlatformSharedServices>();
         services.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
         services.AddScoped<SupplyForge.Shared.Idempotency.IIdempotencyStore>(sp =>
@@ -203,6 +211,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SupplyForge.Inventory.Infrastructure.TransferOrchestrator>();
         services.AddScoped<SupplyForge.Inventory.Infrastructure.AdjustmentOrchestrator>();
         services.AddScoped<SupplyForge.Inventory.Infrastructure.OpeningImportOrchestrator>();
+
+        // A2-1b: purchase requisition command service (PRC-001, PRC-002).
+        services.AddScoped<SupplyForge.Procurement.Infrastructure.RequisitionCommandService>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();
@@ -259,7 +270,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<PlatformCoreDbContext>(),
             sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(),
             sp.GetRequiredService<SupplyForge.MasterData.Infrastructure.Data.MasterDataDbContext>(),
-            sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.Data.InventoryDbContext>()));
+            sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.Data.InventoryDbContext>(),
+            sp.GetRequiredService<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>()));
 
         // SEC-10 / ADR-004 / ADR-006: standard JWT Bearer handler, HS256 only,
         // explicit 2-minute clock skew.

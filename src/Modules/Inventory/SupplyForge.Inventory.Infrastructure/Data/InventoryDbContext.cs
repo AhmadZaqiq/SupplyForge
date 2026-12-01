@@ -131,6 +131,9 @@ public class InventoryDbContext : DbContext
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.SourceWarehouseId, x.Status });
             e.HasIndex(x => new { x.DestWarehouseId, x.Status });
+            e.Property(x => x.ApprovedByUserId);
+            e.Property(x => x.CreatedByUserId);
+            e.Property(x => x.DestBranchId);
         });
 
         // A1-7: Adjustment
@@ -145,6 +148,8 @@ public class InventoryDbContext : DbContext
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.SourceDocumentType, x.SourceDocumentId });
             e.HasIndex(x => x.Status);
+            e.Property(x => x.CreatedByUserId).IsRequired();
+            e.Property(x => x.ApprovedByUserId);
         });
 
         // A1-7: AdjustmentLine

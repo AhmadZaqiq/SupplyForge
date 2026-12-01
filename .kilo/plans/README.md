@@ -57,7 +57,7 @@ HANDOFF.md §2 explicitly references plan files by path (e.g., superseded plan).
 
 ## Git Tracking
 
-Plans are **tracked in Git** (not gitignored) to preserve handoff context in fresh clones. No staging or commit without explicit owner approval.
+Only `.kilo/plans/README.md` is tracked in Git; individual plan files are gitignored (`.gitignore` ignores `.kilo/`). Archived plans live under `docs/_archive/plans/` and are tracked. Fresh clones receive the README and archived plans but not active plan files. No staging or commit without explicit owner approval.
 
 ## Archival Process
 

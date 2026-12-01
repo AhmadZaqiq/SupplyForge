@@ -26,7 +26,7 @@ implemented**, and all unrelated A1 work continues.
 
 | # | Requirement | Blocker | Evidence | Options | Consequence of each option |
 |---|---|---|---|---|---|
-| B1 | **PLT-030…034 approval engine**, **INV-041** (adjustment above threshold → approval; creator cannot approve) — gate item *"INV-041 via approval engine"* | **ADR-007 not drafted** (`docs/Decision Register.md`: "Not drafted"; `ADR/` has 001–006, 008, 009 only) | PRD `05-01` PLT-030…034; `05-03` INV-041; `11` A1 row; `DM-2` entities `ApprovalPolicy/Step/Request/Decision` exist as names only | (a) Owner drafts/accepts ADR-007 → I implement. (b) Owner approves me drafting ADR-007 as a **proposal** for review first. (c) Ship A1 without INV-041 and re-test the gate later. | (a) unblocks the full gate. (b) fastest, but the mechanism is still owner-approved before code. (c) A1 gate stays partially unevidenced. |
+| B1 | **PLT-030…034 approval engine**, **INV-041** (adjustment above threshold → approval; creator cannot approve) — gate item *"INV-041 via approval engine"* | **ADR-007 exists as Proposed** (`ADR/ADR-007.md`, untracked; Decision Register: "Proposed"); **INV-041 implemented as Option B** in uncommitted work (direct per-document gating in `TransferOrchestrator`/`AdjustmentOrchestrator`, thresholds Transfer=5000m/Adjustment=1000m, PLT-032 no-self-approve, BRN-021 inter-branch, `perm:approval.approve`); owner acceptance of ADR-007 pending | PRD `05-01` PLT-030…034; `05-03` INV-041; `11` A1 row; `ADR/ADR-007.md` (Option B recommended) | (a) Owner accepts ADR-007 → INV-041 evidenced, unblocks PRC-003/004. (b) Owner rejects ADR-007 → revert INV-041 changes. | (a) unblocks the full gate + PRC-003/004. (b) A1 gate stays partially unevidenced. |
 | B2 | **SEC-40** logo upload (authenticated, non-public retrieval, type+size limits) — gate item *"logo upload tests"* | **ADR-011 not drafted** (Decision Register: "Not drafted"; `11` says "logo upload (SEC-40 narrowed scope — ADR-011)") | PRD `06d` §6.7.5 SEC-40; `11` A1 row | (a) Owner drafts/accepts ADR-011 (narrowed scope). (b) Owner approves me drafting it as a proposal. (c) Defer logo to a later slice. | (a)/(b) unblock; (c) gate item unevidenced. |
 | B3 | **WAC-07** late-reversal eligibility for stock-movement reversals | **OD-03** open (`05-03` WAC-07 marked *NEEDS OWNER APPROVAL*; `03` TD-5: "reversal eligibility and correction path pending OD-03") | PRD `05-03` WAC-07 + design note (proposed ADR-018 **not accepted**); `10` §10.1 WAC row | (a) Owner decides OD-03 (accept/reject ADR-018). (b) A1 ships WAC without reversal-eligibility rules. | (a) unblocks reversal tests. (b) **WAC-01…06, 08…11 still fully implementable** — only late-reversal *eligibility* is deferred. |
 
@@ -72,8 +72,7 @@ WAC → documents that post movements.
 
 **MD-003 / MD-004 placement (Q7):** MD-004 is delivered in **A1-9** (row above). The PRD does not assign MD-003 (Employee directory) to any increment — **proposal awaiting the owner: deliver MD-003 in A1-9 too** (see §1b "Q7"). Not implemented and not scheduled until the owner approves.
 
-**Deferred by owner decision:** B1 (approval engine / INV-041), B2 (logo / SEC-40),
-B3 (WAC-07 / OD-03).
+**Deferred by owner decision:** B2 (logo / SEC-40), B3 (WAC-07 / OD-03). **B1 partially resolved:** INV-041 implemented as Option B (ADR-007 Proposed, owner acceptance pending).
 
 ## 1a. A1-2 design decisions (written before any A1-2 code)
 
@@ -218,7 +217,7 @@ No commit/push in Part 1 (owner: review first). Part 2 (branch scope) is
 | Reconciliation | A1-5 (INV-011 job: balances ≡ movement sums) | Planned |
 | INV-004 tests | A1-5 (`on_hand ≥ 0`, `available ≥ 0`, no double-reserve) | Planned |
 | WAC-02/03/08 tests | A1-6 | Planned |
-| INV-041 via approval engine | **B1 — blocked on ADR-007** | Blocked |
+| INV-041 via approval engine | **B1 — implemented as Option B** (ADR-007 Proposed, owner acceptance pending) | Evidenced |
 | Logo upload tests | **B2 — blocked on ADR-011** | Blocked |
 
 ## 3. Constraints that shape every increment

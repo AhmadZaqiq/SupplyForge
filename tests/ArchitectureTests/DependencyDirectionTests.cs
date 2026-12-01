@@ -11,6 +11,7 @@ public class DependencyDirectionTests
         "SupplyForge.PlatformCore.Contracts",
         "SupplyForge.Integrations.Contracts",
         "SupplyForge.MasterData.Contracts",
+        "SupplyForge.Procurement.Contracts",
     ];
 
     // ADR-001 §PRD-confirmed 2: a contract assembly is a leaf — no outward
@@ -28,6 +29,7 @@ public class DependencyDirectionTests
         "SupplyForge.PlatformCore.Contracts",
         "SupplyForge.Integrations.Contracts",
         "SupplyForge.MasterData.Contracts",
+        "SupplyForge.Procurement.Contracts",
         "SupplyForge.Shared",
         "SupplyForge.Host",
         "Microsoft.EntityFrameworkCore",
@@ -37,9 +39,10 @@ public class DependencyDirectionTests
     // MOD-1 / MOD-5: module implementation assemblies, pairwise disjoint.
     private static readonly string[][] ModuleImplementations =
     [
-        ["SupplyForge.PlatformCore", "SupplyForge.PlatformCore.Infrastructure"],
+        ["SupplyForge.PlatformCore", "SupplyForge.PlatformCore.Infrastructure", "SupplyForge.PlatformCore.Application"],
         ["SupplyForge.Integrations", "SupplyForge.Integrations.Infrastructure"],
         ["SupplyForge.MasterData", "SupplyForge.MasterData.Infrastructure"],
+        ["SupplyForge.Procurement", "SupplyForge.Procurement.Infrastructure"],
     ];
 
     [Fact]
@@ -101,6 +104,7 @@ public class DependencyDirectionTests
                  {
                      "SupplyForge.PlatformCore",
                      "SupplyForge.PlatformCore.Contracts",
+                     "SupplyForge.PlatformCore.Application",
                      "SupplyForge.PlatformCore.Infrastructure",
                      "SupplyForge.Integrations",
                      "SupplyForge.Integrations.Contracts",
@@ -137,6 +141,7 @@ public class DependencyDirectionTests
             "SupplyForge.Shared",
             "SupplyForge.PlatformCore.Contracts",
             "SupplyForge.PlatformCore",
+            "SupplyForge.PlatformCore.Application",
             "SupplyForge.PlatformCore.Infrastructure",
             "SupplyForge.Integrations.Contracts",
             "SupplyForge.Integrations",
@@ -168,6 +173,7 @@ public class DependencyDirectionTests
                  {
                      "SupplyForge.Shared",
                      "SupplyForge.PlatformCore",
+                     "SupplyForge.PlatformCore.Application",
                      "SupplyForge.PlatformCore.Contracts",
                      "SupplyForge.PlatformCore.Infrastructure",
                      "SupplyForge.Integrations",
@@ -186,6 +192,26 @@ public class DependencyDirectionTests
 
         // Sanity: host assembly loaded
         Assert.Equal("SupplyForge.Host", host.GetName().Name);
+    }
+
+    [Fact]
+    public void INV_A2B3_InventoryInfrastructure_ReferencesPlatformCoreContractsForApproval()
+    {
+        // Inventory.Infrastructure may reference PlatformCore.Contracts for IApprovalService (MOD-1 leaf assembly)
+        // This is the approved cross-module dependency for A2-2 B3 approval integration.
+        var refs = Load("SupplyForge.Inventory.Infrastructure")
+            .GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .ToList();
+
+        Assert.True(refs.Contains("SupplyForge.PlatformCore.Contracts", StringComparer.OrdinalIgnoreCase),
+            "Inventory.Infrastructure must reference PlatformCore.Contracts for IApprovalService (A2-2 B3)");
+
+        // Inventory.Infrastructure must NOT reference PlatformCore.Application or PlatformCore.Infrastructure
+        Assert.False(refs.Contains("SupplyForge.PlatformCore.Application", StringComparer.OrdinalIgnoreCase),
+            "Inventory.Infrastructure must not reference PlatformCore.Application (MOD-1)");
+        Assert.False(refs.Contains("SupplyForge.PlatformCore.Infrastructure", StringComparer.OrdinalIgnoreCase),
+            "Inventory.Infrastructure must not reference PlatformCore.Infrastructure (MOD-1)");
     }
 
     private static System.Reflection.Assembly Load(string name) =>

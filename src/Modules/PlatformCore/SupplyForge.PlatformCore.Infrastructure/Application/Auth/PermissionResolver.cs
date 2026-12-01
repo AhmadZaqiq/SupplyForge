@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using SupplyForge.PlatformCore.Application.Security;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.Infrastructure.Application.Auth;

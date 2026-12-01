@@ -1,4 +1,4 @@
-namespace SupplyForge.PlatformCore.Application.Security;
+namespace SupplyForge.PlatformCore.Contracts.Security;
 
 /// <summary>
 /// Answers whether an interactive user currently holds a permission code from

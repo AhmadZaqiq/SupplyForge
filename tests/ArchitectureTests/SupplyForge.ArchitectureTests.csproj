@@ -29,6 +29,9 @@
     <ProjectReference Include="..\..\src\Modules\MasterData\SupplyForge.MasterData.Contracts\SupplyForge.MasterData.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\MasterData\SupplyForge.MasterData\SupplyForge.MasterData.csproj" />
     <ProjectReference Include="..\..\src\Modules\MasterData\SupplyForge.MasterData.Infrastructure\SupplyForge.MasterData.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Procurement\SupplyForge.Procurement.Contracts\SupplyForge.Procurement.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Procurement\SupplyForge.Procurement\SupplyForge.Procurement.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Procurement\SupplyForge.Procurement.Infrastructure\SupplyForge.Procurement.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Host\SupplyForge.Host\SupplyForge.Host.csproj" />
   </ItemGroup>
 

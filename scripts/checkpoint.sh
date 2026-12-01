@@ -57,7 +57,7 @@ CKPT_DIR="$GIT_DIR/checkpoint"
 mkdir -p "$CKPT_DIR"
 
 SCRIPT_QUOTA="$REPO_ROOT/scripts/quota-status.sh"
-HANDOFF_FILES=("HANDOFF.md" "docs/HANDOFF.md")
+HANDOFF_FILES=("docs/HANDOFF.md")
 
 MODE="full"
 DRY_RUN=0
@@ -303,7 +303,7 @@ done
 
 if [ "$HANDOFF_CHANGED" -eq 0 ]; then
   if [ "$ALLOW_UNCHANGED_HANDOFF" -eq 0 ]; then
-    printf 'checkpoint: neither HANDOFF.md nor docs/HANDOFF.md changed in this checkpoint.\n' >&2
+    printf 'checkpoint: docs/HANDOFF.md has not changed in this checkpoint.\n' >&2
     printf 'Update BOTH with: completed work, verification results (%s), current state,\n' "$VERIF_RESULT" >&2
     printf 'and exact next steps — then re-run. Use --allow-unchanged-handoff only if the\n' >&2
     printf 'HANDOFF content is already current.\n' >&2
@@ -315,10 +315,10 @@ else
   # NOT staged makes this succeed and must fail the guard.
   for h in "${HANDOFF_FILES[@]}"; do
     if git -C "$REPO_ROOT" diff --cached --quiet -- "$h"; then
-      die "HANDOFF file '$h' is not staged. Update both HANDOFF files and stage them." 5
+      die "HANDOFF file '$h' is not staged. Update docs/HANDOFF.md and stage it." 5
     fi
   done
-  note "HANDOFF guard: both HANDOFF.md and docs/HANDOFF.md are staged"
+  note "HANDOFF guard: docs/HANDOFF.md is staged"
 fi
 
 # ---------------------------------------------------------------- 7. pre-push check

@@ -19,6 +19,11 @@
     <Project Path="src/Modules/MasterData/SupplyForge.MasterData.Infrastructure/SupplyForge.MasterData.Infrastructure.csproj" />
     <Project Path="src/Modules/MasterData/SupplyForge.MasterData/SupplyForge.MasterData.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Procurement/">
+    <Project Path="src/Modules/Procurement/SupplyForge.Procurement.Contracts/SupplyForge.Procurement.Contracts.csproj" />
+    <Project Path="src/Modules/Procurement/SupplyForge.Procurement/SupplyForge.Procurement.csproj" />
+    <Project Path="src/Modules/Procurement/SupplyForge.Procurement.Infrastructure/SupplyForge.Procurement.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/PlatformCore/">
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore.Application/SupplyForge.PlatformCore.Application.csproj" />
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore.Contracts/SupplyForge.PlatformCore.Contracts.csproj" />
@@ -43,6 +48,12 @@
   </Folder>
   <Folder Name="/tests/MasterData.UnitTests/">
     <Project Path="tests/MasterData.UnitTests/SupplyForge.MasterData.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Procurement.IntegrationTests/">
+    <Project Path="tests/Procurement.IntegrationTests/SupplyForge.Procurement.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Procurement.UnitTests/">
+    <Project Path="tests/Procurement.UnitTests/SupplyForge.Procurement.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tests/PlatformCore.IntegrationTests/">
     <Project Path="tests/PlatformCore.IntegrationTests/SupplyForge.PlatformCore.IntegrationTests.csproj" />
