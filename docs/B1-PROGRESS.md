@@ -1,0 +1,122 @@
+# B1 Progress — SupplyForge Invoice Generation
+
+Slice: **B1 Invoice generation** (PRD §11.2). Created: 2026-12-02.
+Authority: PRD v0.8 + accepted ADR-001…006, 008, 009. This file tracks increment
+status only; it is not a requirements source.
+**Active agent:** none · **Last handoff:** 2026-12-02T23:00:00Z
+
+---
+
+## 0. Blocked on the owner (not implemented, not guessed)
+
+Per PRD §0 rule 3 and project `AGENTS.md` ("do not invent the mechanism"), these
+are **documented, not implemented**. Unrelated B1 work continues where possible.
+
+| # | Requirement | Blocker | Evidence | Options | Consequence of each option |
+|---|---|---|---|---|---|
+| B1 | **HTTP endpoints** (all Finance controllers) | **B-12** permission matrix owner decision deferred | PRD `11` B1 row; `04a` MOD-1 | (a) Owner approves B-12 → implement endpoints. (b) Defer → domain services only, no HTTP API. | (a) complete B1 API surface. (b) B1 incomplete (no HTTP API). |
+| B2 | **FIN-036** Outbox consumer + background job retry | **OUT-03/OUT-07** — no outbox dispatcher owner | PRD `05-09` FIN-036; `04c` OUT-03/07 | (a) Owner assigns dispatcher → implement retry job. (b) Defer → manual retry only (FIN-038). | (a) automatic failed-generation retry. (b) failed generations need manual retry. |
+
+---
+
+## 1. Completed work
+
+### B1-1: Finance module foundation
+- **Finance.Contracts** project: marker + `ICreditExposureQuery`, `IReserveCredit`, `IReleaseCredit` interfaces; `PermissionCodes.FinanceInvoiceSkip`, `FinanceInvoiceGenerate`
+- **Finance.Domain** project: marker + `InvoiceGeneration` entity + `InvoiceGenerationAttempt` entity; `InvoiceGenerationStatus` enum; `SupplierInvoice` entity + `SupplierInvoiceLine` entity; `SupplierInvoiceStatus` enum; `ReconciliationReport` entity + `ReconciliationMismatch` entity
+- **Finance.Infrastructure** project: `FinanceDbContext` (finance schema, `InvoiceGeneration`/`InvoiceGenerationAttempt`/`SupplierInvoice`/`SupplierInvoiceLine`/`ReconciliationReport`/`ReconciliationMismatch` DbSets, branch-scope global query filter + write-scope enforcement BRN-010/Q-E, check constraints), `IDbSessionFactory`, `FinanceDbContextFactory`, migrations `20261202174242_B1B1InitialFinance` + `20261202215423_B1B2FinanceReconciliationReport` + `B2B1FinanceSupplierInvoices` (file-only)
+- **InvoiceGenerationService**: `CreateFromDispatchAsync` (idempotent IDEM-01), `ProcessGenerationAsync` (state machine + outbox events), `SkipGenerationAsync` (`finance.invoice.skip` permission check FIN-029a), `RetryGenerationAsync` (`finance.invoice.generate` permission check FIN-038, idempotency IDEM-07); branch-guarded; audit write per operation
+- **ReconciliationJobService**: `RunAsync()` — runs reconciliation sweep, writes `ReconciliationReport` + `ReconciliationMismatch` rows to `finance` schema (FIN-039 job)
+- **ReconciliationWorker** (Host.Integrations): `BackgroundService` wrapper — runs `ReconciliationJobService` on configurable interval (60 min default), sets system-wide branch scope for sweep duration
+- **ServiceCollectionExtensions.cs** (Host): registered `FinanceDbContext`, `InvoiceGenerationService`, `ShipmentDispatchedConsumer`, `IDbSessionFactory`, `IInvoiceGenerationQuery`, `IInvoiceReconciliationQuery`, `ReconciliationJobService`; `AddHostedService<ReconciliationWorker>()`
+- **Host.csproj**: added ProjectReference to Finance projects
+- **PermissionCodes.cs**: added `FinanceInvoiceSkip`, `FinanceInvoiceGenerate`
+- **SupplyForge.slnx**: added Finance projects
+- **ShipmentDispatchedConsumer**: moved to `Host.Integrations`, subscribes to `ShipmentDispatched` integration event, triggers `CreateFromDispatchAsync`
+
+### B1-2: Monitoring query (FIN-037)
+- **IInvoiceGenerationQuery** + `InvoiceGenerationSummaryDto` contract
+- **InvoiceGenerationQueryService**: lists Pending/Failed older than threshold or any Skipped generation; branch scope via DbContext global filter
+
+### B1-3: Reconciliation job (FIN-039)
+- **IInvoiceReconciliationQuery** + `ReconciliationReportDto`/`ReconciliationMismatchDto` contract
+- **InvoiceReconciliationQueryService**: identifies Pending/Failed/NotStarted/Skipped-without-reason mismatches within a time window; branch scope via DbContext global filter
+- **ReconciliationJobService**: writes `ReconciliationReport` + `ReconciliationMismatch` rows per sweep (job, not just query)
+- **ReconciliationWorker**: `BackgroundService` that runs the job on a schedule
+
+### B1-4: Permission checks (FIN-038, FIN-029a)
+- `RetryGenerationAsync`: checks `finance.invoice.generate` permission before processing
+- `SkipGenerationAsync`: checks `finance.invoice.skip` permission before processing
+- `IPermissionResolver` injected into `InvoiceGenerationService` constructor
+
+### B1-5: B2 start — Supplier invoice (FIN-001, FIN-002)
+- **SupplierInvoice** entity: SupplierId, InvoiceNumber, InvoiceDate, DueDate, TaxAmount, TotalAmount, BranchId, Status (Draft/Matched/Mismatch/Approved/PartiallyPaid/Paid/Disputed/Cancelled), PoId, ReceiptId
+- **SupplierInvoiceLine** entity: InvoiceId, ProductId, Qty, UnitPrice, Discount, Tax, LineTotal
+- **Unique index** on (SupplierId, InvoiceNumber) — FIN-002
+- **Check constraint** on valid statuses
+- DbSets + branch-scope filter + write enforcement in FinanceDbContext
+- Migration `B2B1FinanceSupplierInvoices` (file-only)
+
+### B1-6: Tests
+- **Unit tests**: 42 passing (Finance.UnitTests) — FIN-027/028/029a state machine + idempotency + branch guard; FIN-037 monitoring query (8 tests); FIN-038/FIN-029a permission checks (4 tests); FIN-039 reconciliation job (4 tests); FIN-001/002 SupplierInvoice entity (8 tests)
+- **Integration tests**: SQL Server unavailable (no Docker) — integration tests written but not run. Previously verified: 11/11 Finance integration tests passed when SQL Server was available.
+
+### Architecture test update
+- **BranchScopeArchitectureTests**: added `FinanceDbContext.cs` exemption for direct scope flag access (same as ProcurementDbContext/MasterDataDbContext/InboundDbContext) — for global query filter + write-scope enforcement only
+
+---
+
+## 2. Verification evidence (2026-12-02)
+
+| Check | Result |
+|---|---|
+| `dotnet build` | 0 errors, 0 warnings |
+| `dotnet format SupplyForge.slnx --verify-no-changes` | exit 0 (clean) |
+| Unit tests (307 total) | Finance 42/42, Procurement 57/57, Inbound 64/64, PlatformCore 75/75, Inventory 45/45, MasterData 24/24 — all passed |
+| ArchitectureTests | 22/22 passed |
+| Integration tests | Not run — SQL Server unavailable (no Docker daemon). Previously verified: 11/11 Finance, 19/19 Procurement, 56/56 MasterData, 142/142 PlatformCore, 32/32 Inbound, 159/159 Inventory |
+| Migrations | File-only; no migration applied to shared dev DB. 3 Finance migrations: `20261202174242_B1B1InitialFinance`, `20261202215423_B1B2FinanceReconciliationReport`, `B2B1FinanceSupplierInvoices` |
+
+---
+
+## 3. Remaining executable B1 requirements
+
+| Requirement | PRD ID | Notes |
+|---|---|---|
+| HTTP endpoints (POST /api/v1/finance/invoices/generate, /process, /skip) | FIN-027, FIN-028, FIN-029 | Blocked: B-12 permission matrix |
+
+---
+
+## 4. Partially implemented B1 requirements
+
+| Requirement | PRD ID | Status | Gap |
+|---|---|---|---|
+| `CustomerInvoiceId` set on Succeeded | FIN-037 (design note) | `CustomerInvoiceId` column exists but not populated | Customer invoice domain not yet built (B2); depends on A3 SO pricing data |
+| Outbox dispatch / background retry | FIN-036 | Events written to outbox table; no dispatcher | OUT-03/OUT-07, no dispatcher owner |
+| Invoice PDF generation | FIN-024 | Deferred (P2/PDF/email) | Not executable in B1 |
+| Three-way match | FIN-003 | SupplierInvoice entity exists; match logic not yet implemented | Needs PRC PO data + INB receipt data via contracts |
+| Supplier payments | FIN-010…014 | Not yet implemented | Next B2 priority after supplier invoice |
+
+---
+
+## 5. Completed B1 requirements (fully executable)
+
+| Requirement | PRD ID | Status |
+|---|---|---|
+| Invoice generation state machine | FIN-027 | Complete + tested |
+| Unique DispatchId constraint / idempotent replay | FIN-028 | Complete + tested |
+| Manual skip with permission + reason + comment | FIN-029a | Complete + tested |
+| Monitoring query | FIN-037 | Complete + tested |
+| Reconciliation job | FIN-039 | Complete + tested (job, not just query) |
+| Manual retry with permission check | FIN-038 | Complete + tested |
+| Supplier invoice record | FIN-001 | Entity + DbSet + migration + unit tests |
+| Same supplier + invoice number unique | FIN-002 | Unique index + unit tests (InMemory) + integration tests (SQL Server pending) |
+
+---
+
+## 6. Git safety
+
+- **Do not commit, push, merge, or apply migrations** without explicit owner approval.
+- All B1+B2 work is uncommitted on disk (branch `fix/plt-032-failclosed`).
+- Model snapshot: `FinanceDbContextModelSnapshot.cs` updated.
+- No migration applied to shared dev DB.

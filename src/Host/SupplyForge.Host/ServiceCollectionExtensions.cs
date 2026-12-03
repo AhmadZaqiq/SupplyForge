@@ -7,6 +7,9 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
+using SupplyForge.Finance.Contracts.InvoiceGeneration;
+using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Auth;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.Integrations;
@@ -79,6 +82,14 @@ public static class ServiceCollectionExtensions
                 sql.MigrationsHistoryTable(
                     "__EFMigrationsHistory",
                     SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext.Schema)));
+
+        // B1: Finance module DbContext (invoice generation). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Finance.Infrastructure.Data.FinanceDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Finance.Infrastructure.Data.FinanceDbContext.Schema)));
 
         services.AddScoped<PlatformSharedServices>();
         services.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
@@ -214,6 +225,30 @@ public static class ServiceCollectionExtensions
 
         // A2-1b: purchase requisition command service (PRC-001, PRC-002).
         services.AddScoped<SupplyForge.Procurement.Infrastructure.RequisitionCommandService>();
+
+        // B1: invoice generation service + ShipmentDispatched outbox consumer.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.InvoiceGenerationService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.InvoiceGeneration.IInvoiceGenerationQuery,
+            SupplyForge.Finance.Infrastructure.Services.InvoiceGenerationQueryService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.InvoiceGeneration.IInvoiceReconciliationQuery,
+            SupplyForge.Finance.Infrastructure.Services.InvoiceReconciliationQueryService>();
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.ReconciliationJobService>();
+        // B2 FIN-003: three-way matching service + cross-module query contracts.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.ThreeWayMatchService>();
+        services.AddScoped<SupplyForge.Procurement.Contracts.Receipt.IPurchaseOrderLineQuery,
+            SupplyForge.Procurement.Infrastructure.PurchaseOrderLineQueryService>();
+        services.AddScoped<SupplyForge.Inbound.Contracts.Receipt.IAcceptedQtyQuery,
+            SupplyForge.Inbound.Infrastructure.Services.AcceptedQtyQueryService>();
+        // B2 FIN-004: supplier invoice status lifecycle service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierInvoiceStatusService>();
+        // B2 FIN-040: supplier balance and aging query service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierBalanceQueryService>();
+        // B2 FIN-007: supplier credit/debit note service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CreditNoteService>();
+        // B2 FIN-010…014: supplier payment service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierPaymentService>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShipmentDispatchedConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();
@@ -239,6 +274,7 @@ public static class ServiceCollectionExtensions
         replenishmentOptions.Validate();
         services.AddSingleton(replenishmentOptions);
         services.AddHostedService<SupplyForge.Host.Integrations.ReplenishmentWorker>();
+        services.AddHostedService<SupplyForge.Host.Integrations.ReconciliationWorker>();
 
         // A1-4 Part 2 (BRN-010, Q-C/Q-D/Q-E): branch scope. The scoped holder
         // carries the per-request scope; ICurrentBranchScope resolves to
@@ -271,7 +307,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(),
             sp.GetRequiredService<SupplyForge.MasterData.Infrastructure.Data.MasterDataDbContext>(),
             sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.Data.InventoryDbContext>(),
-            sp.GetRequiredService<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>()));
+            sp.GetRequiredService<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>(),
+            sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Data.FinanceDbContext>()));
 
         // SEC-10 / ADR-004 / ADR-006: standard JWT Bearer handler, HS256 only,
         // explicit 2-minute clock skew.

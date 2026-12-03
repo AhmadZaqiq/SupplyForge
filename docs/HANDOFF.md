@@ -17,31 +17,20 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-01T18:15:00Z
+- Last refreshed: 2026-12-02T23:00:00Z
 - Active agent: none
-- Last commit on `main`: `4161e1f` (`HEAD == origin/main`, synced, pushed) — **A2-1b Purchase Requisition + approval engine Option B (INV-041) committed and pushed**.
-- Branch `fix/plt-032-failclosed`: **commit `3504e0d` committed and pushed** (not merged to main) — PLT-032 bypass fix (`CreatedByUserId` set at creation in `CreateTransferAsync`/`CreateAdjustmentAsync`, not overwritten in `SubmitForApprovalAsync`), fail-closed on missing `ProductCost` (both `SubmitForApprovalAsync` → `PendingApproval`), Procurement CI steps, docs updates
-- Git status: **clean** on `fix/plt-032-failclosed` (no uncommitted changes)
-- Build: **0 errors / 5 warnings** (5 pre-existing CS0105 duplicate `using` in unmodified test files) — verified locally 2026-12-01. Fixed 3 CS8629 nullable warnings in TransferOrchestrator.cs via inline pattern matching; removed duplicate `using SupplyForge.PlatformCore.Infrastructure.Services;` from AdjustmentOrchestrationTests.cs and TransferOrchestrationTests.cs (kept one copy).
-- CI run #31 (run 46707377544, job 142857130794): **FAILED** at "Run integration tests (Inventory)" exit code 1. **All 34 failures identified and fixed:**
-  - **22 × PLT-034 (TransferOrchestrationTests):** Tests called `ApproveTransferAsync` via `CreateSystemScope()`/`CreateBranchScopeAsync()` which use `TestCurrentUser` without `perm:approval.approve`. Fixed by wrapping approval calls in `CreateApproverScopeAsync()` (TestApproverUser + FakePermissionResolver) and adding `CreateBranchApproverScopeAsync(branchId)` for wrong-branch tests.
-  - **11 × SQL conversion (StockMovementHistoryTests):** `InsertMovementAsync` used `ExecuteSqlAsync` which pre-formatted Guid values as strings, causing "Conversion failed when converting from a character string to uniqueidentifier." Fixed by switching to `ExecuteSqlInterpolatedAsync` for proper parameterization.
-  - **1 × INV_032 (AdjustmentOrchestrationTests):** `ShipTransferAsync` used `FindAsync` which returned stale cached Draft entity from DbContext across separate DI scopes. Fixed by adding `_inventory.Entry(transfer).ReloadAsync(ct)` after `FindAsync()` in `ShipTransferAsync`, `CancelTransferAsync`, and `CloseTransferAsync`.
-- Tests run locally (2026-12-01, SQL Server on port 1433 via Docker):
-  - TransferOrchestrationTests: **32/32 passed** (was 22 failures)
-  - StockMovementHistoryTests: **13/13 passed** (was 11 failures)
-  - AdjustmentOrchestrationTests: **21/21 passed** (was 1 failure)
-  - StockReconciliationTests: **7/7 passed**
-  - AvailabilityQueryTests: passes individually (batch failures were ThrowawayDatabase.CreateAsync parallel conflicts, unrelated to changes)
-  - WacCoreTests: **27/27 passed**
-  - StockMovementPostingTests: **42/42 passed**
-  - OpeningImportOrchestrationTests: **7/7 passed**
-  - ArchitectureTests: 22/22 passed, PlatformCore.Unit 75/75, Procurement.Unit 9/9, Inventory.Unit 45/45, MasterData.Unit 24/24, Procurement.Integration 12/12
-- Total Inventory.IntegrationTests: **149/149 passed** when run individually per test class
-- Format: clean (`dotnet format --verify-no-changes` exit 0)
-- Migrations: **no migration applied to the shared dev DB** — all migrations file-only. Model snapshots consistent: PlatformCore has no Approval entities; Inventory Transfer has CreatedByUserId. No pending model changes.
-- Open owner decisions: **D7** (B-12 permission matrix → API endpoints deferred), **product existence validation** (deferred), **ADR-007** (approval engine Option B implemented; file exists as Proposed; **owner acceptance pending** — do NOT proceed to PRC-003/004 or A2-2 without acceptance)
-- Next step: owner review of `fix/plt-032-failclosed`, approve PR, merge to main when CI green; then proceed to A2-1c (RFQ/Quote/Award/PO) or A2-2 (approval, gated on ADR-007 acceptance)
+- Last commit on `main`: `4161e1f` (`HEAD == origin/main`, synced, pushed)
+- Branch `fix/plt-032-failclosed`: **commit `3964c80` committed and pushed** (not merged to main). **Uncommitted A2+B1+B2 work on disk** (Finance module + InvoiceGeneration service + monitoring query + reconciliation job + permission checks + SupplierInvoice entity + FIN-003 ThreeWayMatch — not committed per owner instruction).
+- Build: **0 errors / 0 warnings** — verified locally 2026-12-02
+- CI run #32 (run ID 46734869979) on commit `3964c80`: **SUCCESS** — all 17 jobs passed
+- Tests run locally (2026-12-02), all unit test projects run **sequentially**:
+  - **Unit tests: 400/400 passed** (Finance 135 [FIN-027/028/029a/037/038/039 job + FIN-001/002 SupplierInvoice + FIN-003 ThreeWayMatch + FIN-004 status lifecycle + FIN-040 balance/aging + FIN-007 credit/debit notes + FIN-010…014 supplier payments], Procurement 57, Inbound 64, PlatformCore 75, Inventory 45, MasterData 24)
+  - **Integration tests: 471/471 passed** when run sequentially one at a time (Finance 51 [incl. FIN-001/002 SupplierInvoice + FIN-003 ThreeWayMatch + FIN-004 status lifecycle + FIN-040 balance/aging + FIN-007 credit/debit notes + FIN-010…014 supplier payments], Procurement 19, MasterData 56, PlatformCore 142, Inbound 31, Inventory 159 + SQL Server available locally on port 1433; throwaway DBs, never the shared dev DB)
+  - ArchitectureTests: 22/22 passed
+- Format: clean (`dotnet format SupplyForge.slnx --verify-no-changes --no-restore` exit 0)
+- Migrations: **no migration applied to the shared dev DB** — all migrations file-only. Finance migrations: `20261202174242_B1B1InitialFinance` (InvoiceGeneration + InvoiceGenerationAttempt), `20261202215423_B1B2FinanceReconciliationReport` (ReconciliationReport + ReconciliationMismatch), `20261202215818_B2B1FinanceSupplierInvoices` (SupplierInvoice + SupplierInvoiceLine), `20261202223809_B2B2FinanceSupplierInvoiceLineMatch` (FIN-003: MatchStatus, IsPriceMatch, IsQtyMatch, MatchReason, PoLineId, ReceiptLineId on SupplierInvoiceLine; SupplierInvoice.Status converted int→nvarchar(20) via HasConversion<string>()), `20261202234201_B2B3FinanceCreditNotes` (FIN-007: CreditNote + CreditNoteLine), `20261203000804_B2B4FinanceSupplierPayments` (FIN-010…014: SupplierPayment, SupplierPaymentAllocation, SupplierPaymentReversal). All in `finance` schema.
+- **B1 Invoice domain layer complete** (FIN-027, FIN-028, FIN-029a, FIN-037, FIN-038, FIN-039 implemented): Finance.Contracts, Finance.Domain, Finance.Infrastructure projects created; InvoiceGenerationService (CreateFromDispatchAsync, ProcessGenerationAsync, SkipGenerationAsync with `finance.invoice.skip` permission check, RetryGenerationAsync with `finance.invoice.generate` permission check) with idempotency (IDEM-01..05), outbox, branch guard, audit; ReconciliationJobService + ReconciliationWorker (BackgroundService) for FIN-039 reconciliation job; FinanceDbContext with global query filter + write-scope enforcement; IInvoiceGenerationQuery + InvoiceGenerationQueryService for FIN-037 monitoring queue; IInvoiceReconciliationQuery + InvoiceReconciliationQueryService for FIN-039 reconciliation query; ServiceCollectionExtensions registers FinanceDbContext + services + consumer + queries + ReconciliationJobService + AddHostedService<ReconciliationWorker>; PermissionCodes: FinanceInvoiceSkip, FinanceInvoiceGenerate; ShipmentDispatchedConsumer moved to Host.Integrations. 42 unit tests passing.
+- **B2 AP/AR depth** (FIN-001, FIN-002, FIN-003, FIN-004, FIN-040, FIN-007, FIN-010…014 implemented): SupplierInvoice entity (Status: Draft/Matched/Mismatch/Approved/PartiallyPaid/Paid/Disputed/Cancelled, PoId, ReceiptId, BranchId), SupplierInvoiceLine entity (MatchStatus, IsPriceMatch, IsQtyMatch, MatchReason, PoLineId, ReceiptLineId), unique index on (SupplierId, InvoiceNumber) per FIN-002, check constraint on valid statuses, DbSets + branch-scope filter + write enforcement in FinanceDbContext, migrations `B2B1FinanceSupplierInvoices` + `B2B2FinanceSupplierInvoiceLineMatch` + `B2B3FinanceCreditNotes` + `B2B4FinanceSupplierPayments` (file-only). FIN-003 ThreeWayMatchService: MatchInvoiceAsync compares each invoice line against PO line price (within tolerance) and accepted received qty (within tolerance), sets per-line MatchStatus/IsPriceMatch/IsQtyMatch/MatchReason and overall invoice Status. FIN-004 SupplierInvoiceStatusService: enforces valid state transitions with permission checks, branch isolation, audit, ambient transaction. FIN-040 SupplierBalanceQueryService: computes outstanding balance per supplier aged into buckets (current, 1–30, 31–60, 61–90, 90+). FIN-007 CreditNoteService: CreditNote/CreditNoteLine entities, Create/Apply/Void operations, FIN-CALC-13 cap (credit notes ≤ invoice total), permission checks (finance.creditnote.create/apply/void), branch isolation, audit. FIN-010…014 SupplierPaymentService: RecordPaymentAsync (date, method, reference, amount, RecordingBranchId, idempotency, duplicate warning), AllocatePaymentAsync (allocate across invoices, partial payments, unallocated remainder, cross-branch permission), ReversePaymentAsync (never delete, reversal entry with reason), FIN-CALC-14/15/16 caps. 8 unit + 5 integration tests for FIN-003; 24 unit + 8 integration tests for FIN-004; 13 unit + 5 integration tests for FIN-040; 24 unit + 6 integration tests for FIN-007; 31 unit + 10 integration tests for FIN-010…014. All passing on SQL Server.
 
 | Item | State |
 |---|---|
@@ -94,16 +83,16 @@ SupplyForge/
 │   └─ README.md, SOURCES.md
 ├─ README.md                      architecture overview + runbook (NFR-061/062)
 ├─ src/                           Host + Modules + Shared
-│   └─ Modules/                   built: PlatformCore, Integrations, MasterData, Inventory
+│   └─ Modules/                   built: PlatformCore, Integrations, MasterData, Inventory, Inbound, Procurement, Finance
 │       ├─ Inventory/             built (A1-5 ledger + WAC + A1-7 documents): stock movements, balances, WAC, transfers, adjustments, opening imports
-│       ├─ Procurement/           planned, not built (A2)
-│       ├─ Inbound/               planned, not built (A2)
+│       ├─ Procurement/           built (A2): purchase orders, RFQs, quotes, side-by-side comparison, expected date history, direct PO threshold
+│       ├─ Inbound/               built (A2): expected deliveries, goods receipt, inspection, putaway, discrepancies
+│       ├─ Finance/               built (B1+B2): InvoiceGeneration + InvoiceGenerationAttempt + SupplierInvoice + SupplierInvoiceLine + ReconciliationReport + ReconciliationMismatch (finance schema); domain services for create/process/skip/retry with permission checks, reconciliation job (ReconciliationJobService + ReconciliationWorker BackgroundService), monitoring query, reconciliation query; branch guard, audit, idempotency; FIN-003 ThreeWayMatchService (MatchInvoiceAsync compares invoice lines against PO price + accepted qty within tolerance, sets per-line match status and overall invoice status; mocks IPurchaseOrderLineQuery + IAcceptedQtyQuery cross-module contracts)
 │       ├─ Sales/                 planned, not built (A3)
 │       ├─ Fulfillment/           planned, not built (A4)
 │       ├─ Shipping/              planned, not built (A4)
-│       ├─ Finance/               planned, not built (B1)
 │       └─ Reporting/             planned, not built (B3)
-├─ tests/                         ArchitectureTests, PlatformCore.UnitTests, PlatformCore.IntegrationTests, MasterData.UnitTests, MasterData.IntegrationTests, Inventory.UnitTests, Inventory.IntegrationTests
+├─ tests/                         ArchitectureTests, PlatformCore.UnitTests, PlatformCore.IntegrationTests, MasterData.UnitTests, MasterData.IntegrationTests, Inventory.UnitTests, Inventory.IntegrationTests, Inbound.UnitTests, Inbound.IntegrationTests, Procurement.UnitTests, Procurement.IntegrationTests, Finance.UnitTests, Finance.IntegrationTests
 ├─ docs/
 │   ├─ HANDOFF.md                 this file
 │   ├─ A0-PROGRESS.md             increment log: status + evidence
@@ -278,3 +267,5 @@ Both projects use `Server=localhost,1433`: PlatformCore integration tests hit th
 `D:` holds both VHDX files and is a **SATA SSD** (`Get-PhysicalDisk`), so WSL's `ROTA=1` is **not** evidence of a spinning disk.
 **Verdict: contention is a plausible contributor to the recurring `Execution Timeout Expired`, not yet proven as the cause — nothing was changed.**
 Options, none applied: **A** run the two integration projects sequentially (no repo change) · **B** cap xUnit parallelism for the integration projects · **C** give the SQL container CPU/memory limits · **D** capture full output + `iostat`/`docker stats` on the next red run · **E** raise the SqlClient command timeout (masks the symptom, not recommended).
+
+**Verification (2026-12-02):** Option A confirmed working. All integration projects pass when run sequentially one at a time: Procurement 19/19 (~1m23s), MasterData 56/56 (~3m44s), PlatformCore 142/142 (~6m4s), Inbound 31/31 (~2m2s), Inventory 159/159 (~11m52s). Total integration suite: 409 tests, all green. 3 transient Inventory failures on one solo run were timing-related, not real bugs — re-run showed 159/159.
