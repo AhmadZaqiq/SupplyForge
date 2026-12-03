@@ -69,6 +69,9 @@ jobs:
       - name: Run unit tests (MasterData)
         run: dotnet test tests/MasterData.UnitTests/
 
+      - name: Run unit tests (Procurement)
+        run: dotnet test tests/Procurement.UnitTests/
+
       - name: Run architecture tests
         run: dotnet test tests/ArchitectureTests/
 
@@ -80,6 +83,9 @@ jobs:
 
       - name: Run integration tests (MasterData)
         run: dotnet test tests/MasterData.IntegrationTests/
+
+      - name: Run integration tests (Procurement)
+        run: dotnet test tests/Procurement.IntegrationTests/
 
       - name: Stop and remove SQL Server container
         if: always()

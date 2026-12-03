@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\SupplyForge.Finance\SupplyForge.Finance.csproj" />
+    <ProjectReference Include="..\SupplyForge.Finance.Contracts\SupplyForge.Finance.Contracts.csproj" />
+    <ProjectReference Include="..\..\PlatformCore\SupplyForge.PlatformCore.Contracts\SupplyForge.PlatformCore.Contracts.csproj" />
+    <ProjectReference Include="..\..\MasterData\SupplyForge.MasterData.Contracts\SupplyForge.MasterData.Contracts.csproj" />
+    <ProjectReference Include="..\..\Procurement\SupplyForge.Procurement.Contracts\SupplyForge.Procurement.Contracts.csproj" />
+    <ProjectReference Include="..\..\Inbound\SupplyForge.Inbound.Contracts\SupplyForge.Inbound.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
+    <ProjectReference Include="..\..\Integrations\SupplyForge.Integrations.Contracts\SupplyForge.Integrations.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

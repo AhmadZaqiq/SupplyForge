@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\Modules\MasterData\SupplyForge.MasterData.Infrastructure\SupplyForge.MasterData.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Inventory\SupplyForge.Inventory.Infrastructure\SupplyForge.Inventory.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Procurement\SupplyForge.Procurement.Infrastructure\SupplyForge.Procurement.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Inbound\SupplyForge.Inbound.Infrastructure\SupplyForge.Inbound.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Finance\SupplyForge.Finance.Infrastructure\SupplyForge.Finance.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
     <ProjectReference Include="..\..\Modules\PlatformCore\SupplyForge.PlatformCore.Application\SupplyForge.PlatformCore.Application.csproj" />
   </ItemGroup>

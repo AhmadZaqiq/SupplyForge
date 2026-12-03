@@ -17,7 +17,6 @@ using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -1058,6 +1057,194 @@ public sealed class AdjustmentOrchestrationTests : IAsyncLifetime
         finally
         {
             branch2Scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Adjustment_PLt032_CannotApproveOwn()
+    {
+        // Arrange - User A (1111...) creates an adjustment
+        Guid adjustmentId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            adjustmentId = await createOrchestrator.CreateAdjustmentAsync(
+                "FOUND", "Found units", _branch1Id,
+                new[] { LineIn(_productId, _warehouse1Id, _location1Id, 5m) },
+                NextKey("create"));
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        // User B (2222..., approver) submits for approval
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(adjustmentId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A (creator, has perm:approval.approve via system scope) cannot approve their own adjustment (PLT-032)
+        // System scope user is 1111..., and FakePermissionResolver/TestPermissionResolver grants approve to all in system scope
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.ApproveAdjustmentAsync(adjustmentId, NextKey("approve"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Adjustment_PLt032_CannotRejectOwn()
+    {
+        // Arrange - User A creates, User B submits
+        Guid adjustmentId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            adjustmentId = await createOrchestrator.CreateAdjustmentAsync(
+                "FOUND", "Found units", _branch1Id,
+                new[] { LineIn(_productId, _warehouse1Id, _location1Id, 5m) },
+                NextKey("create"));
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(adjustmentId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A cannot reject their own adjustment (PLT-032)
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.RejectAdjustmentAsync(adjustmentId, NextKey("reject"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Adjustment_PLt032_CannotReturnOwn()
+    {
+        // Arrange - User A creates, User B submits
+        Guid adjustmentId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            adjustmentId = await createOrchestrator.CreateAdjustmentAsync(
+                "FOUND", "Found units", _branch1Id,
+                new[] { LineIn(_productId, _warehouse1Id, _location1Id, 5m) },
+                NextKey("create"));
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(adjustmentId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Act & Assert - User A cannot return their own adjustment for change (PLT-032)
+        var (assertScope, assertOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                assertOrchestrator.ReturnForChangeAsync(adjustmentId, NextKey("return"), "Should fail - PLT-032"));
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_041_Adjustment_MissingCost_RequiresApproval()
+    {
+        // Arrange - create a product WITHOUT ProductCost (fail-closed scenario)
+        Guid noCostProductId;
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            var uom = await md.UnitsOfMeasure.FirstAsync();
+            var product = new Product
+            {
+                Id = Guid.NewGuid(),
+                Code = "PROD-NOCOST",
+                Name = "No Cost Product",
+                Status = "Active",
+                BaseUnitOfMeasureId = uom.Id,
+                CategoryId = null,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            md.Products.Add(product);
+            await md.SaveChangesAsync();
+            noCostProductId = product.Id;
+        }
+
+        // User A creates adjustment with the no-cost product
+        Guid adjustmentId;
+        var (createScope, createOrchestrator, _, _) = CreateSystemScope();
+        try
+        {
+            adjustmentId = await createOrchestrator.CreateAdjustmentAsync(
+                "FOUND", "Found units no cost", _branch1Id,
+                new[] { LineIn(noCostProductId, _warehouse1Id, _location1Id, 5m) },
+                NextKey("create"));
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        // Act - submit for approval (no ProductCost → fail-closed → PendingApproval)
+        var (submitScope, submitOrchestrator, _, _) = await CreateApproverScopeAsync();
+        try
+        {
+            await submitOrchestrator.SubmitForApprovalAsync(adjustmentId, NextKey("submit"));
+        }
+        finally
+        {
+            submitScope.Dispose();
+        }
+
+        // Assert - adjustment is PendingApproval, not auto-approved
+        var (assertScope, _, assertInventoryDb, _) = CreateSystemScope();
+        try
+        {
+            Adjustment? adjustment = await assertInventoryDb.Adjustments.FindAsync([adjustmentId]);
+            Assert.NotNull(adjustment);
+            Assert.Equal(Adjustment.Statuses.PendingApproval, adjustment.Status);
+        }
+        finally
+        {
+            assertScope.Dispose();
         }
     }
 
