@@ -25,7 +25,7 @@ are **documented, not implemented**. Unrelated B1 work continues where possible.
 - **Finance.Contracts** project: marker + `ICreditExposureQuery`, `IReserveCredit`, `IReleaseCredit` interfaces; `PermissionCodes.FinanceInvoiceSkip`, `FinanceInvoiceGenerate`
 - **Finance.Domain** project: marker + `InvoiceGeneration` entity + `InvoiceGenerationAttempt` entity; `InvoiceGenerationStatus` enum; `SupplierInvoice` entity + `SupplierInvoiceLine` entity; `SupplierInvoiceStatus` enum; `ReconciliationReport` entity + `ReconciliationMismatch` entity
 - **Finance.Infrastructure** project: `FinanceDbContext` (finance schema, `InvoiceGeneration`/`InvoiceGenerationAttempt`/`SupplierInvoice`/`SupplierInvoiceLine`/`ReconciliationReport`/`ReconciliationMismatch` DbSets, branch-scope global query filter + write-scope enforcement BRN-010/Q-E, check constraints), `IDbSessionFactory`, `FinanceDbContextFactory`, migrations `20261202174242_B1B1InitialFinance` + `20261202215423_B1B2FinanceReconciliationReport` + `B2B1FinanceSupplierInvoices` (file-only)
-- **InvoiceGenerationService**: `CreateFromDispatchAsync` (idempotent IDEM-01), `ProcessGenerationAsync` (state machine + outbox events), `SkipGenerationAsync` (`finance.invoice.skip` permission check FIN-029a), `RetryGenerationAsync` (`finance.invoice.generate` permission check FIN-038, idempotency IDEM-07); branch-guarded; audit write per operation
+- **InvoiceGenerationService**: `CreateFromDispatchAsync` (idempotent IDEM-01), `ProcessGenerationAsync` (state machine + outbox events), `SkipGenerationAsync` (`finance.invoice.skip` permission check FIN-029a), `RetryGenerationAsync` (`finance.invoice.generate` permission check FIN-038, idempotency IDEM-07); branch-guarded; audit write per operation; `SkipGenerationAsync` rejects `Succeeded` rows (source-state guard, FIN-029a); generation status is `AwaitingInvoice` (not `Succeeded`) until FIN-020 links a `CustomerInvoiceId`.
 - **ReconciliationJobService**: `RunAsync()` — runs reconciliation sweep, writes `ReconciliationReport` + `ReconciliationMismatch` rows to `finance` schema (FIN-039 job)
 - **ReconciliationWorker** (Host.Integrations): `BackgroundService` wrapper — runs `ReconciliationJobService` on configurable interval (60 min default), sets system-wide branch scope for sweep duration
 - **ServiceCollectionExtensions.cs** (Host): registered `FinanceDbContext`, `InvoiceGenerationService`, `ShipmentDispatchedConsumer`, `IDbSessionFactory`, `IInvoiceGenerationQuery`, `IInvoiceReconciliationQuery`, `ReconciliationJobService`; `AddHostedService<ReconciliationWorker>()`
@@ -72,9 +72,9 @@ are **documented, not implemented**. Unrelated B1 work continues where possible.
 |---|---|
 | `dotnet build` | 0 errors, 0 warnings |
 | `dotnet format SupplyForge.slnx --verify-no-changes` | exit 0 (clean) |
-| Unit tests (307 total) | Finance 42/42, Procurement 57/57, Inbound 64/64, PlatformCore 75/75, Inventory 45/45, MasterData 24/24 — all passed |
+| Unit tests (307 total) | Finance 169/169, Procurement 57/57, Inbound 64/64, PlatformCore 75/75, Inventory 45/45, MasterData 24/24 — all passed |
 | ArchitectureTests | 22/22 passed |
-| Integration tests | Not run — SQL Server unavailable (no Docker daemon). Previously verified: 11/11 Finance, 19/19 Procurement, 56/56 MasterData, 142/142 PlatformCore, 32/32 Inbound, 159/159 Inventory |
+| Integration tests | Not run — SQL Server unavailable (no Docker daemon). Previously verified: 75/75 Finance, 19/19 Procurement, 56/56 MasterData, 142/142 PlatformCore, 32/32 Inbound, 159/159 Inventory |
 | Migrations | File-only; no migration applied to shared dev DB. 3 Finance migrations: `20261202174242_B1B1InitialFinance`, `20261202215423_B1B2FinanceReconciliationReport`, `B2B1FinanceSupplierInvoices` |
 
 ---

@@ -333,6 +333,12 @@ public sealed class InvoiceGenerationService
                 $"User {_currentUser.UserId} lacks permission {PermissionCodes.FinanceInvoiceSkip} (FIN-029a).");
         }
 
+        if (generation.Status == InvoiceGenerationStatus.Succeeded)
+        {
+            throw new InvalidOperationException(
+                "Cannot skip a Succeeded invoice generation; it already has a linked CustomerInvoice (FIN-029a).");
+        }
+
         generation.Status = InvoiceGenerationStatus.Skipped;
         generation.SkipReason = skipReason.Trim();
         generation.SkipComment = skipComment.Trim();

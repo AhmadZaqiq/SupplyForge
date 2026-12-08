@@ -210,6 +210,61 @@ public sealed class InvoiceGenerationServiceTests
             service.SkipGenerationAsync(dispatchId, "reason", ""));
     }
 
+    [Fact]
+    public async Task FIN_029a_SkipGeneration_Succeeded_Rejected()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            new FakePermissionResolver { GrantAll = true });
+
+        var dispatchId = Guid.NewGuid();
+        await service.CreateFromDispatchAsync(
+            dispatchId, Guid.NewGuid(), branchId, Guid.NewGuid());
+
+        var gen = await db.InvoiceGenerations.FirstAsync(g => g.DispatchId == dispatchId);
+        gen.Status = InvoiceGenerationStatus.Succeeded;
+        gen.CustomerInvoiceId = Guid.NewGuid();
+        gen.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SkipGenerationAsync(dispatchId, "non_billable", "comment"));
+
+        Assert.Contains("Cannot skip a Succeeded invoice generation", ex.Message);
+
+        var unchanged = await db.InvoiceGenerations.FirstAsync(g => g.DispatchId == dispatchId);
+        Assert.Equal(InvoiceGenerationStatus.Succeeded, unchanged.Status);
+        Assert.NotNull(unchanged.CustomerInvoiceId);
+        Assert.Null(unchanged.SkipReason);
+        Assert.Null(unchanged.SkipComment);
+    }
+
+    [Fact]
+    public async Task FIN_029a_SkipGeneration_FromAwaitingInvoice_Allowed()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            new FakePermissionResolver { GrantAll = true });
+
+        var dispatchId = Guid.NewGuid();
+        var genId = await service.CreateFromDispatchAsync(
+            dispatchId, Guid.NewGuid(), branchId, Guid.NewGuid());
+
+        await service.ProcessGenerationAsync(genId);
+
+        var gen = await db.InvoiceGenerations.FirstAsync(g => g.Id == genId);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+
+        await service.SkipGenerationAsync(dispatchId, "non_billable", "Tax-exempt customer");
+
+        var skipped = await db.InvoiceGenerations.FirstAsync(g => g.DispatchId == dispatchId);
+        Assert.Equal(InvoiceGenerationStatus.Skipped, skipped.Status);
+        Assert.Equal("non_billable", skipped.SkipReason);
+        Assert.Equal("Tax-exempt customer", skipped.SkipComment);
+    }
+
     #endregion
 
     #region Branch guard (BRN-010)
