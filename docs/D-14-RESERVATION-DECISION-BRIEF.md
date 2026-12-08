@@ -1,9 +1,10 @@
 # D-14 — Inventory Reservation Concurrency Strategy (Validation & Owner Decision Brief)
 
-**Status:** VALIDATED PROPOSAL — **CONDITIONAL GO**. Requires owner approval.
-**No reservation code, entity, migration, ADR, PRD, or test has been written.** This document only
-validates the strategy against the actual source and specifies the exact protocol and acceptance
-criteria.
+**Status:** DRAFT — **NOT approved, NOT accepted**. INV-020…026 remain Missing/Blocked. Draft code
+exists on disk but is inert behind `Inventory:Reservation:Enabled` default OFF
+(`src/Host/SupplyForge.Host/appsettings.json`). Acceptance requires owner sign-off on §13/§14 plus
+the remediation items in the "Known defects of the draft" section (§15). No production behavior
+change while the flag is OFF.
 
 Scope: PRD **INV-020…027** and the **A3 "Sell & reserve"** gate (§11.2: *no over-reserve; cancel
 releases reservation and credit*).
@@ -27,16 +28,16 @@ exception (§8), and deterministic acceptance scenarios (§12).
 
 | Fact | Evidence |
 |---|---|
-| `StockBalance` PK = (`ProductId`,`WarehouseId`,`LocationId`); **no `Reserved` column** | `Domain/StockBalance.cs:5-9`; `Data/InventoryDbContext.cs:97` |
-| Availability hardcodes `reserved = 0m`; `available = eligibleOnHand − reserved` | `AvailabilityCalculator.cs:67-69` |
+| `StockBalance` PK = (`ProductId`,`WarehouseId`,`LocationId`); **`Reserved` column exists** (decimal(18,4), default 0, CHECK `0 <= Reserved <= OnHand`) | `Domain/StockBalance.cs:5-15`; `Migrations/D14Reservation.cs:14-22` |
+| Availability subtracts `balance.Reserved`; `available = eligibleOnHand − reserved` | `AvailabilityCalculator.cs:60-71` |
 | **Single writer**: every stock mutation goes through `StockMovementPoster.PostAsync` | `AdjustmentOrchestrator.cs:619`, `InventoryReceiptCommand.cs:53`, `OpeningImportOrchestrator.cs:179`, `PutAwayCommand.cs:53/77`, `SupplierReturnCommand.cs:56`, `TransferOrchestrator.cs:676/698/731/847` |
 | Poster locks balance with **`UPDLOCK, ROWLOCK, HOLDLOCK`** (raw SQL) | `StockMovementPoster.cs:228` |
 | Poster locks `ProductCost` with **`UPDLOCK, ROWLOCK, HOLDLOCK`** (after balance) | `StockMovementPoster.cs:274` |
 | Poster **retries** on PK violation (2627/2601) + `DbUpdateConcurrencyException`, **keeps the claim** | `StockMovementPoster.cs:73-94, 340-347` |
 | Missing-row concurrency tested & documented "HOLDLOCK serializes inserts; retry handles edge cases" | `StockMovementPostingTests.cs:497-529` |
 | Ambient TXN: `BeginAsync` … `CommitAsync` (ADR-003) | `AdjustmentOrchestrator.cs:122,138` |
-| Outbound paths check only `newOnHand < 0` — **they do NOT check Reserved** (gap) | `StockMovementPoster.cs:251-255` |
-| No explicit deadlock (1205) retry anywhere (gap) | grep: none |
+| Outbound paths check `newOnHand - existing.Reserved < 0` for Issue/TransferOut/AdjustmentOut; reservation consumption (`consumeReservation: true`) skips this check | `StockMovementPoster.cs:297` |
+| `ReservationService` retries whole transaction on 1205 (`MaxDeadlockRetries = 5`); `StockMovementPoster` has **no** 1205 retry (gap) | `ReservationService.cs:50, 96`; grep: none in `StockMovementPoster.cs` |
 | No branch query filter on `StockBalance`; branch enforced at app layer via `WarehouseId` | `InventoryDbContext.cs:111-115` |
 
 ---
@@ -55,11 +56,10 @@ exception (§8), and deterministic acceptance scenarios (§12).
 
 1. Each reservation demand carries a **`Priority` = `SalesOrder.ConfirmedAt`** — the order's
    confirmation timestamp, set **exactly once at confirmation** and **immutable** thereafter. It is
-   the **sole** priority timestamp. **Draft orders never enter the reservation/backorder queue** —
-   there is no pre-confirmation proxy. (Verified: `SalesOrder` currently has **no** `ConfirmedAt`
-   field — it is introduced **at confirmation**, which is itself unblocked by this approval; until a
-   D-14-approved Confirm exists, no reservation demand can be created, so the field's absence is not a
-   gap in the reservation design.)
+   the **sole** priority timestamp. **Draft orders can enter the reservation/backorder queue** once
+   confirmed (`SalesOrder.ConfirmedAt` is set at `SalesOrderService.cs:364`); until a D-14-approved
+   Confirm exists, no reservation demand is created. (`SalesOrder.ConfirmedAt` exists:
+   `SalesOrder.cs:49`.)
 2. Allocation order is **`ORDER BY Priority ASC`**, with **stable tie-breakers**:
    `(Priority, SalesOrderId, SalesOrderLineId)` — all ascending. `SalesOrderId`/`SalesOrderLineId`
    are Guids, so the order is total and deterministic.
@@ -274,6 +274,21 @@ Use **two independent `DbContext`s** + a `TaskCompletionSource` gate to force or
     until dispatch or release; assert no unit is double-counted across unpicked/picked.
 
 ---
+
+## 15. Known defects of the draft (must be remediated before D-14 acceptance)
+
+| # | Defect | File:line | Impact |
+|---|--------|-----------|--------|
+| 1 | **Lock-ordering inversion → SQL 1205 deadlock.** The poster locks a single balance (`StockMovementPoster.cs:265-268`) then calls the allocator which locks ALL balances for `(ProductId, WarehouseId)` (`BackorderAllocator.cs:43-46`), including the one the poster already holds. Two concurrent posters for different locations of the same product+warehouse deadlock: TXN1 holds A wants B, TXN2 holds B wants A. D-14 §9's sorted-lock protocol does NOT cover this inversion. | `StockMovementPoster.cs:265-268`, `BackorderAllocator.cs:43-46`, `StockMovementPoster.cs:314-316` | Deadlock (1205) under concurrent inbound posting on the same product+warehouse. |
+| 2 | **Allocator runs on every stock increase even with zero Backorder rows.** Takes the wide all-balances lock unconditionally, contending with legacy posting for no benefit when `Reserved == 0` everywhere. | `StockMovementPoster.cs:314-316` | Unnecessary lock contention; deadlock risk (defect #1). |
+| 3 | **Outbound reserved-stock check correctness when Reserved > 0 is unverified.** The check `newOnHand - existing.Reserved < 0` (`StockMovementPoster.cs:297`) is correct when `Reserved == 0` (legacy-identical) but has no test coverage for `Reserved > 0` outbound refusal. | `StockMovementPoster.cs:297` | Potential over-issue of reserved stock when D-14 is ON. |
+| 4 | **`consumeReservation` path skips the poster's outbound check.** `ReservationService.ConsumeOnceAsync` decrements `Reserved` before posting the Issue movement with `consumeReservation: true`, which skips the `OnHand − Reserved ≥ 0` check. | `ReservationService.cs:ConsumeOnceAsync` (~344-376), `StockMovementPoster.cs:297` | Potential negative available stock if Reserved is misaligned. |
+
+Remediation required before D-14 acceptance:
+- Gate the allocator call behind `Inventory:Reservation:Enabled` (done — flag default OFF).
+- When ON, acquire the wide all-balances lock **before** the single-row balance lock, in sorted order, for all 8 poster callers.
+- Add 1205 whole-transaction retry to every `StockMovementPoster.PostAsync` caller path.
+- Add deterministic ON-mode deadlock repro test (un-skipped, green).
 
 ## 13. Owner approval required (design decisions only)
 

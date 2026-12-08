@@ -6,6 +6,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -81,6 +82,8 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
         sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
         sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        // D-14 flag default OFF in tests; reservation tests set Enabled=true via fixture.
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = false }));
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
         sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());

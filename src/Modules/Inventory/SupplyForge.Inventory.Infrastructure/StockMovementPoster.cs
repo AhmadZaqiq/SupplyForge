@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Contracts.Location;
@@ -18,7 +18,7 @@ public sealed class StockMovementPoster
     private readonly IWarehouseBranchResolver _warehouseBranchResolver;
     private readonly ILocationQuery _locationQuery;
     private readonly IBranchGuard _branchGuard;
-    private readonly IConfiguration _configuration;
+    private readonly InventoryReservationOptions _reservationOptions;
 
     public StockMovementPoster(
         InventoryDbContext db,
@@ -28,7 +28,7 @@ public sealed class StockMovementPoster
         IWarehouseBranchResolver warehouseBranchResolver,
         ILocationQuery locationQuery,
         IBranchGuard branchGuard,
-        IConfiguration configuration)
+        IOptions<InventoryReservationOptions> reservationOptions)
     {
         _db = db;
         _currentUser = currentUser;
@@ -37,7 +37,7 @@ public sealed class StockMovementPoster
         _warehouseBranchResolver = warehouseBranchResolver;
         _locationQuery = locationQuery;
         _branchGuard = branchGuard;
-        _configuration = configuration;
+        _reservationOptions = reservationOptions.Value;
     }
 
     public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, CancellationToken ct = default)
@@ -318,7 +318,7 @@ public sealed class StockMovementPoster
         // Gated behind Inventory:Reservation:Enabled (default OFF) so D-14 draft code
         // is inert until owner approval. When OFF, no wide balance lock is taken,
         // avoiding the poster→allocator lock-ordering inversion (SQL 1205 deadlock).
-        if (movement.Qty > 0m && bool.Parse(_configuration["Inventory:Reservation:Enabled"] ?? "false"))
+        if (movement.Qty > 0m && _reservationOptions.Enabled)
         {
             await BackorderAllocator.AllocateAsync(_db, _locationQuery, movement.ProductId, movement.WarehouseId, ct);
         }

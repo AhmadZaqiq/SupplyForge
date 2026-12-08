@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SupplyForge.Host.Data;
 using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.Inventory.Domain;
@@ -67,6 +68,8 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
         sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
         sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        // D-14 flag ON for reservation integration tests (exercises INV-020…026).
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = true }));
         sc.AddScoped<StockMovementPoster>();
         sc.AddScoped<ReservationService>();
         sc.AddScoped<IReservationCommand>(sp => sp.GetRequiredService<ReservationService>());

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Infrastructure.Data;
@@ -248,14 +249,28 @@ public static class ServiceCollectionExtensions
 
         // A1-5 Increment 2: atomic movement poster.
         services.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        // D-14: reservation options bound from "Inventory:Reservation" (default OFF).
+        var reservationOptions = new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions();
+        configuration.GetSection(SupplyForge.Inventory.Infrastructure.InventoryReservationOptions.SectionName)
+            .Bind(reservationOptions);
+        reservationOptions.Validate();
+        // Register IOptions<> so StockMovementPoster can inject it.
+        services.AddOptions<SupplyForge.Inventory.Infrastructure.InventoryReservationOptions>()
+            .Bind(configuration.GetSection(SupplyForge.Inventory.Infrastructure.InventoryReservationOptions.SectionName));
         // D-14: reservation command service + contract (INV-020…026).
         // Registered only when Inventory:Reservation:Enabled is true (default OFF).
-        bool reservationEnabled = configuration.GetValue<bool>("Inventory:Reservation:Enabled");
-        if (reservationEnabled)
+        // When OFF, IReservationCommand resolves to DisabledReservationCommand which
+        // throws ReservationDisabledException on every call.
+        if (reservationOptions.Enabled)
         {
             services.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
             services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
                 SupplyForge.Inventory.Infrastructure.ReservationService>();
+        }
+        else
+        {
+            services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
+                SupplyForge.Inventory.Infrastructure.DisabledReservationCommand>();
         }
         // A2: Inbound → Inventory command contracts (INB-025, INB-060).
         services.AddScoped<SupplyForge.Inventory.Contracts.Receipt.IInventoryReceiptCommand,
