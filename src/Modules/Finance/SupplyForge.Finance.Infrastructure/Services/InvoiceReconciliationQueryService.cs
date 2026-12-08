@@ -64,7 +64,18 @@ public sealed class InvoiceReconciliationQueryService : IInvoiceReconciliationQu
                     }
                     break;
                 case InvoiceGenerationStatus.Succeeded:
-                    // Valid end state — not a mismatch
+                    if (g.CustomerInvoiceId is null)
+                    {
+                        // False success: generation marked Succeeded but no
+                        // CustomerInvoice was linked (FIN-020 not yet available).
+                        mismatches.Add(new ReconciliationMismatchDto(
+                            g.DispatchId, g.BranchId, "Succeeded", "missing_customer_invoice", g.UpdatedAt, "High"));
+                    }
+                    // Valid end state (CustomerInvoiceId != null) — not a mismatch
+                    break;
+                case InvoiceGenerationStatus.AwaitingInvoice:
+                    mismatches.Add(new ReconciliationMismatchDto(
+                        g.DispatchId, g.BranchId, "AwaitingInvoice", "awaiting_fin_020", g.UpdatedAt, "High"));
                     break;
             }
         }

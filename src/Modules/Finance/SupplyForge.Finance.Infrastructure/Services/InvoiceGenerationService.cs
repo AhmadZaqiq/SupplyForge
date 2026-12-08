@@ -186,19 +186,28 @@ public sealed class InvoiceGenerationService
             Id = Guid.NewGuid(),
             InvoiceGenerationId = generation.Id,
             AttemptNumber = 1,
-            Status = "Succeeded",
+            Status = "Processed",
             OccurredAt = DateTimeOffset.UtcNow,
         };
         _db.InvoiceGenerationAttempts.Add(attempt);
         await _db.SaveChangesAsync(ct);
 
-        // TODO: Create CustomerInvoice + lines here when CustomerInvoice entity
-        // and pricing data are available (B1 core, depends on A3 SO pricing).
-        // For now: mark Succeeded with CustomerInvoiceId null — the invoice
-        // record is created in the same TXN when pricing data is available.
-
-        generation.Status = InvoiceGenerationStatus.Succeeded;
+        // TODO: Create CustomerInvoice + lines here when FIN-020 exists (blocked
+        // on the D-14 → Fulfillment → Dispatch → Shipping chain). Until then no
+        // CustomerInvoice can be linked, so the generation is processed but not
+        // terminal: mark AwaitingInvoice, not Succeeded. Succeeded requires
+        // CustomerInvoiceId != null (domain guard below).
+        generation.Status = InvoiceGenerationStatus.AwaitingInvoice;
         generation.UpdatedAt = DateTimeOffset.UtcNow;
+
+        // Domain guard: Succeeded is terminal and requires a linked CustomerInvoice.
+        if (generation.Status == InvoiceGenerationStatus.Succeeded &&
+            generation.CustomerInvoiceId is null)
+        {
+            throw new InvalidOperationException(
+                "InvoiceGeneration cannot transition to Succeeded without a CustomerInvoiceId (FIN-027).");
+        }
+
         await _db.SaveChangesAsync(ct);
 
         await _audit.WriteAsync(

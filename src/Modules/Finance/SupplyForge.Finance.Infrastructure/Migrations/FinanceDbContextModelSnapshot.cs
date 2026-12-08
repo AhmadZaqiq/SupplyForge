@@ -409,7 +409,7 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason", "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
 
-                            t.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid", "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped')");
+                            t.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid", "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped', 'AwaitingInvoice')");
                         });
                 });
 
@@ -449,7 +449,7 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
 
                     b.ToTable("InvoiceGenerationAttempt", "finance", t =>
                         {
-                            t.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid", "[Status] IN ('Succeeded', 'Failed')");
+                            t.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid", "[Status] IN ('Succeeded', 'Failed', 'Processed')");
                         });
                 });
 

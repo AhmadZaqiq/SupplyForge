@@ -10,7 +10,8 @@ public enum InvoiceGenerationStatus
     Pending,
     Succeeded,
     Failed,
-    Skipped
+    Skipped,
+    AwaitingInvoice
 }
 
 /// <summary>

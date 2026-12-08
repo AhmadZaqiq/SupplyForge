@@ -66,7 +66,7 @@ public sealed class InvoiceGenerationServiceTests
     }
 
     [Fact]
-    public async Task FIN_027_ProcessGeneration_NotStartedToSucceeded()
+    public async Task FIN_027_ProcessGeneration_NotStartedToAwaitingInvoice()
     {
         await using var db = NewContext();
         var branchId = Guid.NewGuid();
@@ -79,7 +79,8 @@ public sealed class InvoiceGenerationServiceTests
         await service.ProcessGenerationAsync(genId);
 
         var gen = await db.InvoiceGenerations.FirstAsync(g => g.Id == genId);
-        Assert.Equal(InvoiceGenerationStatus.Succeeded, gen.Status);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+        Assert.Null(gen.CustomerInvoiceId);
     }
 
     [Fact]
@@ -96,9 +97,12 @@ public sealed class InvoiceGenerationServiceTests
         await service.ProcessGenerationAsync(genId); // same idempotency key → no-op
 
         var gen = await db.InvoiceGenerations.FirstAsync(g => g.Id == genId);
-        Assert.Equal(InvoiceGenerationStatus.Succeeded, gen.Status);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+        Assert.Null(gen.CustomerInvoiceId);
         int attempts = await db.InvoiceGenerationAttempts.CountAsync(a => a.InvoiceGenerationId == genId);
         Assert.Equal(1, attempts); // only one attempt recorded
+        var attempt = await db.InvoiceGenerationAttempts.SingleAsync(a => a.InvoiceGenerationId == genId);
+        Assert.Equal("Processed", attempt.Status); // not "Succeeded" — CustomerInvoice not linked
     }
 
     [Fact]
@@ -260,7 +264,7 @@ public sealed class InvoiceGenerationServiceTests
     }
 
     [Fact]
-    public async Task FIN_038_RetryGeneration_WithPermission_Succeeds()
+    public async Task FIN_038_RetryGeneration_WithPermission_ResultsInAwaitingInvoice()
     {
         await using var db = NewContext();
         var branchId = Guid.NewGuid();
@@ -280,7 +284,8 @@ public sealed class InvoiceGenerationServiceTests
         await service.RetryGenerationAsync(dispatchId);
 
         var retried = await db.InvoiceGenerations.FirstAsync(g => g.DispatchId == dispatchId);
-        Assert.Equal(InvoiceGenerationStatus.Succeeded, retried.Status);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, retried.Status);
+        Assert.Null(retried.CustomerInvoiceId);
     }
 
     #endregion

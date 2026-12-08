@@ -8,9 +8,10 @@ namespace SupplyForge.Finance.Infrastructure.Services;
 /// <summary>
 /// FIN-037 (P1B): Monitoring query over Finance's own InvoiceGeneration table.
 /// Lists dispatches whose invoice generation is Pending/Failed older than a
-/// threshold, or any Skipped generation (carries a skip reason per FIN-029a).
-/// Branch scope applied via the DbContext global query filter (BRN-010).
-/// No C/R dependency on other modules (MOD-5).
+/// threshold, any Skipped generation (carries a skip reason per FIN-029a), or
+/// any AwaitingInvoice generation (processed but waiting for FIN-020 to link a
+/// CustomerInvoice). Branch scope applied via the DbContext global query filter
+/// (BRN-010). No C/R dependency on other modules (MOD-5).
 /// </summary>
 public sealed class InvoiceGenerationQueryService : IInvoiceGenerationQuery
 {
@@ -27,9 +28,10 @@ public sealed class InvoiceGenerationQueryService : IInvoiceGenerationQuery
     {
         return await _db.InvoiceGenerations
             .Where(g =>
-                (g.Status == InvoiceGenerationStatus.Pending ||
-                 g.Status == InvoiceGenerationStatus.Failed) && g.UpdatedAt < olderThan
-                || g.Status == InvoiceGenerationStatus.Skipped)
+                ((g.Status == InvoiceGenerationStatus.Pending ||
+                  g.Status == InvoiceGenerationStatus.Failed) && g.UpdatedAt < olderThan)
+                || g.Status == InvoiceGenerationStatus.Skipped
+                || g.Status == InvoiceGenerationStatus.AwaitingInvoice)
             .OrderBy(g => g.UpdatedAt)
             .Select(g => new InvoiceGenerationSummaryDto(
                 g.Id,

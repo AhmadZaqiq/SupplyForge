@@ -86,7 +86,47 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FIN_027_Integration_ProcessGeneration_NotStartedToSucceeded()
+    public async Task FIN_027_Integration_AllowsAwaitingInvoice_RejectsInvalidStatus()
+    {
+        var branchId = Guid.NewGuid();
+
+        // AwaitingInvoice is allowed by the widened CHECK constraint.
+        var awaiting = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.AwaitingInvoice,
+            CustomerInvoiceId = null,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        _db.InvoiceGenerations.Add(awaiting);
+        await _db.SaveChangesAsync();
+
+        // An invalid status is rejected by the CHECK constraint.
+        var invalid = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = (InvoiceGenerationStatus)999,
+            CustomerInvoiceId = null,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        _db.InvoiceGenerations.Add(invalid);
+        await Assert.ThrowsAsync<DbUpdateException>(() => _db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task FIN_027_ProcessGeneration_NotStartedToAwaitingInvoice()
     {
         var branchId = Guid.NewGuid();
         var service = new InvoiceGenerationService(
@@ -106,7 +146,8 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         await service.ProcessGenerationAsync(genId);
 
         var gen = await _db.InvoiceGenerations.FirstAsync(g => g.Id == genId);
-        Assert.Equal(InvoiceGenerationStatus.Succeeded, gen.Status);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+        Assert.Null(gen.CustomerInvoiceId);
     }
 
     [Fact]
@@ -428,6 +469,35 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         Assert.Empty(result);
     }
 
+    [Fact]
+    public async Task FIN_037_Integration_GetMonitoringQueue_IncludesAwaitingInvoice()
+    {
+        var branchId = Guid.NewGuid();
+        var awaiting = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.AwaitingInvoice,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+            UpdatedAt = DateTimeOffset.UtcNow.AddHours(-25),
+            RowVersion = new byte[8],
+        };
+        _db.InvoiceGenerations.Add(awaiting);
+        await _db.SaveChangesAsync();
+
+        var service = new InvoiceGenerationQueryService(_db);
+        var result = await service.GetMonitoringQueueAsync(
+            DateTimeOffset.UtcNow.AddHours(-23));
+
+        Assert.Single(result);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice.ToString(), result[0].Status);
+        Assert.Equal(awaiting.DispatchId, result[0].DispatchId);
+        Assert.Null(result[0].CustomerInvoiceId);
+    }
+
     #endregion
 
     #region FIN-039: Reconciliation query
@@ -539,6 +609,74 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(2, report.TotalChecked);
         Assert.Equal(0, report.MismatchCount);
         Assert.Empty(report.Mismatches);
+    }
+
+    [Fact]
+    public async Task FIN_039_Integration_Reconcile_SucceededWithoutCustomerInvoice_IsMismatch()
+    {
+        var branchId = Guid.NewGuid();
+        var falseSucceeded = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.Succeeded,
+            CustomerInvoiceId = null,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+            UpdatedAt = DateTimeOffset.UtcNow.AddHours(-5),
+            RowVersion = new byte[8],
+        };
+        _db.InvoiceGenerations.Add(falseSucceeded);
+        await _db.SaveChangesAsync();
+
+        var service = new InvoiceReconciliationQueryService(_db);
+        var report = await service.ReconcileAsync(
+            DateTimeOffset.UtcNow.AddHours(-24),
+            DateTimeOffset.UtcNow.AddHours(1));
+
+        Assert.Equal(1, report.TotalChecked);
+        Assert.Equal(1, report.MismatchCount);
+        Assert.Single(report.Mismatches);
+        Assert.Equal("Succeeded", report.Mismatches[0].Status);
+        Assert.Equal("missing_customer_invoice", report.Mismatches[0].SkipReason);
+        Assert.Equal("High", report.Mismatches[0].Severity);
+        Assert.Equal(falseSucceeded.DispatchId, report.Mismatches[0].DispatchId);
+    }
+
+    [Fact]
+    public async Task FIN_039_Integration_Reconcile_AwaitingInvoice_IsMismatchAwaitingFin020()
+    {
+        var branchId = Guid.NewGuid();
+        var awaiting = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.AwaitingInvoice,
+            CustomerInvoiceId = null,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+            UpdatedAt = DateTimeOffset.UtcNow.AddHours(-5),
+            RowVersion = new byte[8],
+        };
+        _db.InvoiceGenerations.Add(awaiting);
+        await _db.SaveChangesAsync();
+
+        var service = new InvoiceReconciliationQueryService(_db);
+        var report = await service.ReconcileAsync(
+            DateTimeOffset.UtcNow.AddHours(-24),
+            DateTimeOffset.UtcNow.AddHours(1));
+
+        Assert.Equal(1, report.TotalChecked);
+        Assert.Equal(1, report.MismatchCount);
+        Assert.Single(report.Mismatches);
+        Assert.Equal("AwaitingInvoice", report.Mismatches[0].Status);
+        Assert.Equal("awaiting_fin_020", report.Mismatches[0].SkipReason);
+        Assert.Equal("High", report.Mismatches[0].Severity);
+        Assert.Equal(awaiting.DispatchId, report.Mismatches[0].DispatchId);
     }
 
     [Fact]

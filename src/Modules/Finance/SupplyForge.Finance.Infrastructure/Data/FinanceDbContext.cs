@@ -230,7 +230,7 @@ public class FinanceDbContext : DbContext
             e.ToTable("InvoiceGeneration", t =>
             {
                 t.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid",
-                    "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped')");
+                    "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped', 'AwaitingInvoice')");
                 t.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason",
                     "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
             });
@@ -254,7 +254,7 @@ public class FinanceDbContext : DbContext
             e.ToTable("InvoiceGenerationAttempt", t =>
             {
                 t.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid",
-                    "[Status] IN ('Succeeded', 'Failed')");
+                    "[Status] IN ('Succeeded', 'Failed', 'Processed')");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasMaxLength(20).IsRequired();
