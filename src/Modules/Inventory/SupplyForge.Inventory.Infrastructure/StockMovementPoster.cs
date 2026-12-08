@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Contracts.Location;
@@ -17,6 +18,7 @@ public sealed class StockMovementPoster
     private readonly IWarehouseBranchResolver _warehouseBranchResolver;
     private readonly ILocationQuery _locationQuery;
     private readonly IBranchGuard _branchGuard;
+    private readonly IConfiguration _configuration;
 
     public StockMovementPoster(
         InventoryDbContext db,
@@ -25,7 +27,8 @@ public sealed class StockMovementPoster
         IIdempotencyStore idempotency,
         IWarehouseBranchResolver warehouseBranchResolver,
         ILocationQuery locationQuery,
-        IBranchGuard branchGuard)
+        IBranchGuard branchGuard,
+        IConfiguration configuration)
     {
         _db = db;
         _currentUser = currentUser;
@@ -34,6 +37,7 @@ public sealed class StockMovementPoster
         _warehouseBranchResolver = warehouseBranchResolver;
         _locationQuery = locationQuery;
         _branchGuard = branchGuard;
+        _configuration = configuration;
     }
 
     public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, CancellationToken ct = default)
@@ -311,7 +315,10 @@ public sealed class StockMovementPoster
         // (FIFO, INV-022) in the SAME ambient transaction and balance-lock protocol.
         // The allocator only mutates the context; the SaveChanges below persists the
         // movement, the balance change and the allocation atomically.
-        if (movement.Qty > 0m)
+        // Gated behind Inventory:Reservation:Enabled (default OFF) so D-14 draft code
+        // is inert until owner approval. When OFF, no wide balance lock is taken,
+        // avoiding the poster→allocator lock-ordering inversion (SQL 1205 deadlock).
+        if (movement.Qty > 0m && bool.Parse(_configuration["Inventory:Reservation:Enabled"] ?? "false"))
         {
             await BackorderAllocator.AllocateAsync(_db, _locationQuery, movement.ProductId, movement.WarehouseId, ct);
         }

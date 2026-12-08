@@ -249,9 +249,14 @@ public static class ServiceCollectionExtensions
         // A1-5 Increment 2: atomic movement poster.
         services.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
         // D-14: reservation command service + contract (INV-020…026).
-        services.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
-        services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
-            SupplyForge.Inventory.Infrastructure.ReservationService>();
+        // Registered only when Inventory:Reservation:Enabled is true (default OFF).
+        bool reservationEnabled = configuration.GetValue<bool>("Inventory:Reservation:Enabled");
+        if (reservationEnabled)
+        {
+            services.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
+            services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
+                SupplyForge.Inventory.Infrastructure.ReservationService>();
+        }
         // A2: Inbound → Inventory command contracts (INB-025, INB-060).
         services.AddScoped<SupplyForge.Inventory.Contracts.Receipt.IInventoryReceiptCommand,
             SupplyForge.Inventory.Infrastructure.InventoryReceiptCommand>();
