@@ -47,7 +47,7 @@ Goal: bring the existing repo to a verified, internally consistent state before 
 2. **28 build warnings → 0.** CS0105 duplicate usings (5 Inventory IT files), CS0618 obsolete `HasCheckConstraint` (moved into `ToTable` lambdas in `InboundDbContext` + `FinanceDbContext`), CS8767 nullability (FakeAuditWriter), CS8602/CS8629 nullable derefs (tests).
 3. **5 missing cross-module production providers implemented + registered** (were only fakes in tests): `IInventoryReceiptCommand` → `InventoryReceiptCommand`, `IPutAwayCommand` → `PutAwayCommand`, `IPurchaseOrderReceiptUpdate` → `PurchaseOrderReceiptUpdate`, `IProductQuery` → `ProductQuery`, `IIncomingProjectionQuery` → `IncomingProjectionQuery`. `IAcceptedQtyQuery` was already real. Inbound domain services (GoodsReceipt/Inspection/Putaway/Discrepancy/ExpectedDelivery) registered in the Host.
 4. **Migration coverage expanded** from 4 → 7 modules (added Procurement, Inbound, Finance) in `AllMigrationsApplyFromScratchTests`; verified all apply from scratch on an empty DB with no pending model changes.
-5. **`scripts/test-all.sh`** now covers all 15 projects (was 7; Shipping unit+integration missing — added in STEP 1 → 17); **`.github/workflows/ci.yml`** now includes Inbound + Finance unit and integration (was missing both; Shipping missing — added in STEP 1).
+5. **`scripts/test-all.sh`** now covers all **17 projects** (was 7; Shipping unit+integration added in STEP 1); **`.github/workflows/ci.yml`** now includes Inbound + Finance unit and integration (was missing both; Shipping added in STEP 1).
 
 **Verification:** build 0/0; `scripts/test-all.sh` 907/907 (440 unit + 467 integration); NFR-050 migration test passes for all 7 modules.
 

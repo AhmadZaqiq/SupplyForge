@@ -81,6 +81,9 @@ jobs:
       - name: Run unit tests (Sales)
         run: dotnet test tests/Sales.UnitTests/
 
+      - name: Run unit tests (Shipping)
+        run: dotnet test tests/Shipping.UnitTests/
+
       - name: Run architecture tests
         run: dotnet test tests/ArchitectureTests/
 
@@ -104,6 +107,9 @@ jobs:
 
       - name: Run integration tests (Sales)
         run: dotnet test tests/Sales.IntegrationTests/
+
+      - name: Run integration tests (Shipping)
+        run: dotnet test tests/Shipping.IntegrationTests/
 
       - name: Stop and remove SQL Server container
         if: always()
