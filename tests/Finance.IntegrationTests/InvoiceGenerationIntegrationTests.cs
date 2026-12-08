@@ -1,5 +1,9 @@
+using System.Data;
+using System.Data.Common;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
@@ -132,6 +136,158 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
 
         int count = await _db.InvoiceGenerations.CountAsync(g => g.DispatchId == dispatchId);
         Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task NFR_011_Integration_ConcurrentCreateFromDispatch_NoDoubleInvoice()
+    {
+        // NFR-011 / FIN-028: two overlapping CreateFromDispatchAsync calls for the
+        // SAME dispatch must never create two InvoiceGeneration rows (no double
+        // invoice). Each call runs in its OWN real SQL Server transaction on its OWN
+        // DbContext (the no-op session factory does not commit/rollback them), so the
+        // two inserts genuinely overlap at the unique DispatchId index (FIN-028).
+        //
+        // This test proves ACTUAL SQL Server blocking (not just task scheduling):
+        //   1. tx1 inserts the row and stays OPEN (uncommitted) — it holds the unique
+        //      DispatchId key lock. `await t1` is the gate: t1 only completes after its
+        //      SaveChangesAsync has written the row inside tx1.
+        //   2. t2 attempts the SAME DispatchId on tx2. A separate MONITOR connection
+        //      polls sys.dm_exec_requests until it observes a request whose
+        //      blocking_session_id == SPID(tx1) — i.e. t2 is genuinely WAITING on t1's
+        //      lock (bounded polling with a clear timeout, never a fixed sleep).
+        //   3. Committing tx1 releases the lock; t2's duplicate insert fails with the
+        //      unique-index violation (SQL 2601 for a unique index; 2627 for a unique
+        //      constraint — both accepted, the actual number is asserted and reported).
+        // Exactly one row exists for the dispatch afterwards.
+        var branchId = Guid.NewGuid();
+        var dispatchId = Guid.NewGuid();
+        var soId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+
+        var db1 = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        var db2 = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        await using var tx1 = await db1.Database.BeginTransactionAsync();
+        await using var tx2 = await db2.Database.BeginTransactionAsync();
+
+        try
+        {
+            var svc1 = new InvoiceGenerationService(
+                db1, new IntegrationFakeCurrentUser(Guid.NewGuid()),
+                new IntegrationFakePermissionResolver(),
+                new IntegrationFakeCorrelationIdProvider(),
+                new IntegrationFakeIdempotencyStore(),
+                new IntegrationFakeOutbox(),
+                new IntegrationFakeSessionFactory(),
+                new IntegrationFakeBranchGuard(branchId),
+                new IntegrationFakeAuditWriter());
+
+            // Gate: t1 inserts inside tx1 and completes; tx1 stays open holding the key.
+            var id1 = await svc1.CreateFromDispatchAsync(dispatchId, soId, branchId, customerId);
+            int spid1 = await GetSpidAsync(db1);
+
+            var svc2 = new InvoiceGenerationService(
+                db2, new IntegrationFakeCurrentUser(Guid.NewGuid()),
+                new IntegrationFakePermissionResolver(),
+                new IntegrationFakeCorrelationIdProvider(),
+                new IntegrationFakeIdempotencyStore(),
+                new IntegrationFakeOutbox(),
+                new IntegrationFakeSessionFactory(),
+                new IntegrationFakeBranchGuard(branchId),
+                new IntegrationFakeAuditWriter());
+
+            // t2 blocks on tx1's uncommitted DispatchId key.
+            Task<Guid> t2 = svc2.CreateFromDispatchAsync(dispatchId, soId, branchId, customerId);
+
+            // Prove the block at the SQL Server level via a monitor connection.
+            int spid2 = await WaitForBlockingSessionAsync(spid1);
+
+            // Release the lock: t2's duplicate insert now fails.
+            await tx1.CommitAsync();
+
+            SqlException? sqlError = await ExpectUniqueViolationAsync(t2);
+
+            // The loser is rejected by the intended DispatchId uniqueness rule.
+            Assert.NotNull(sqlError);
+            Assert.True(
+                sqlError!.Number is 2601 or 2627,
+                $"expected unique-index/constraint violation 2601/2627, got {sqlError.Number}: {sqlError.Message}");
+            Assert.Contains("DispatchId", sqlError.Message, StringComparison.OrdinalIgnoreCase);
+
+            // Exactly one row exists for the dispatch, with t1's id.
+            int count = await _db.InvoiceGenerations.CountAsync(g => g.DispatchId == dispatchId);
+            Assert.Equal(1, count);
+            Assert.Equal(id1, (await _db.InvoiceGenerations.SingleAsync(g => g.DispatchId == dispatchId)).Id);
+        }
+        finally
+        {
+            await tx2.RollbackAsync();
+            await db1.DisposeAsync();
+            await db2.DisposeAsync();
+        }
+    }
+
+    private static async Task<int> GetSpidAsync(FinanceDbContext db)
+    {
+        DbConnection connection = db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+        {
+            await connection.OpenAsync();
+        }
+
+        await using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT @@SPID";
+        IDbContextTransaction? current = db.Database.CurrentTransaction;
+        if (current is not null)
+        {
+            command.Transaction = (DbTransaction)current.GetDbTransaction();
+        }
+
+        return Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private async Task<int> WaitForBlockingSessionAsync(int blockingSpid)
+    {
+        // Bounded polling (NOT a fixed sleep): the synchronisation signal is the
+        // observed DMV state, the delay only bounds how often we look. 15s timeout.
+        const int timeoutMs = 15_000;
+        const int pollMs = 25;
+        string connectionString = ThrowawayDatabase.For(_dbName);
+        int waited = 0;
+        while (waited < timeoutMs)
+        {
+            await using SqlConnection monitor = new(connectionString);
+            await monitor.OpenAsync();
+            await using SqlCommand command = monitor.CreateCommand();
+            command.CommandText =
+                "SELECT TOP 1 session_id FROM sys.dm_exec_requests " +
+                "WHERE blocking_session_id = @blockingSpid AND wait_type LIKE 'LCK%'";
+            command.Parameters.AddWithValue("@blockingSpid", blockingSpid);
+            object? result = await command.ExecuteScalarAsync();
+            if (result is not null)
+            {
+                return Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            await Task.Delay(pollMs);
+            waited += pollMs;
+        }
+
+        throw new InvalidOperationException(
+            $"NFR-011: no request was observed blocked by SPID {blockingSpid} within {timeoutMs}ms " +
+            "(sys.dm_exec_requests). The second insert did not reach SQL Server or is not lock-blocked.");
+    }
+
+    private static async Task<SqlException?> ExpectUniqueViolationAsync(Task<Guid> task)
+    {
+        try
+        {
+            await task;
+            return null;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException sql)
+        {
+            return sql;
+        }
     }
 
     [Fact]

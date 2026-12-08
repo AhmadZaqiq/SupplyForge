@@ -1,9 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Inbound.Infrastructure.Data;
 using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
+using SupplyForge.Procurement.Infrastructure.Data;
+using SupplyForge.Sales.Infrastructure.Data;
+using SupplyForge.Shipping.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
 
@@ -16,7 +21,9 @@ public class AllMigrationsApplyFromScratchTests
         await ThrowawayDatabase.CreateAsync(dbName);
         try
         {
-            // Dependency order: PlatformCore -> MasterData -> Inventory -> Integrations.
+            // Dependency order: PlatformCore -> MasterData -> Inventory ->
+            // Integrations -> Procurement -> Inbound -> Finance. Each module
+            // owns its schema and its own __EFMigrationsHistory table (ADR-003).
             await using (var db = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(dbName)))
             {
                 await db.Database.MigrateAsync();
@@ -36,6 +43,36 @@ public class AllMigrationsApplyFromScratchTests
             }
 
             await using (var db = new IntegrationsDbContext(ThrowawayDatabase.Integrations(dbName)))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
+            await using (var db = new ProcurementDbContext(ThrowawayDatabase.Procurement(dbName), SystemBranchScope.Create()))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
+            await using (var db = new InboundDbContext(ThrowawayDatabase.Inbound(dbName), SystemBranchScope.Create()))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
+            await using (var db = new FinanceDbContext(ThrowawayDatabase.Finance(dbName), SystemBranchScope.Create()))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
+            await using (var db = new SalesDbContext(ThrowawayDatabase.Sales(dbName), SystemBranchScope.Create()))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
+            await using (var db = new ShippingDbContext(ThrowawayDatabase.Shipping(dbName)))
             {
                 await db.Database.MigrateAsync();
                 Assert.False(db.Database.HasPendingModelChanges());

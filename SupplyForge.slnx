@@ -40,6 +40,16 @@
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore.Infrastructure/SupplyForge.PlatformCore.Infrastructure.csproj" />
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore/SupplyForge.PlatformCore.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Sales/">
+    <Project Path="src/Modules/Sales/SupplyForge.Sales.Contracts/SupplyForge.Sales.Contracts.csproj" />
+    <Project Path="src/Modules/Sales/SupplyForge.Sales/SupplyForge.Sales.csproj" />
+    <Project Path="src/Modules/Sales/SupplyForge.Sales.Infrastructure/SupplyForge.Sales.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Shipping/">
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping.Contracts/SupplyForge.Shipping.Contracts.csproj" />
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping/SupplyForge.Shipping.csproj" />
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping.Infrastructure/SupplyForge.Shipping.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
   </Folder>
@@ -82,5 +92,17 @@
   </Folder>
   <Folder Name="/tests/PlatformCore.UnitTests/">
     <Project Path="tests/PlatformCore.UnitTests/SupplyForge.PlatformCore.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Sales.IntegrationTests/">
+    <Project Path="tests/Sales.IntegrationTests/SupplyForge.Sales.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Sales.UnitTests/">
+    <Project Path="tests/Sales.UnitTests/SupplyForge.Sales.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Shipping.IntegrationTests/">
+    <Project Path="tests/Shipping.IntegrationTests/SupplyForge.Shipping.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Shipping.UnitTests/">
+    <Project Path="tests/Shipping.UnitTests/SupplyForge.Shipping.UnitTests.csproj" />
   </Folder>
 </Solution>

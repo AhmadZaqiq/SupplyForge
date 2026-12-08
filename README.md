@@ -325,24 +325,18 @@ dotnet format --verify-no-changes     # formatting check
 
 Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database (requires the `IsCompanyWide` migration to be applied).
 
-## Verification Results (A1-10, 2026-11-27)
+## Verification Results (full suite, 2026-12-03)
+
+All 15 test projects run **sequentially** via `scripts/test-all.sh` on real SQL Server throwaway DBs. Total **976/976 passed**.
 
 | Check | Result |
 |-------|--------|
 | `dotnet build` | 0 errors, 0 warnings |
-| Inventory UnitTests | 45/45 passed |
-| PlatformCore UnitTests | 75/75 passed |
-| Procurement UnitTests | 9/9 passed |
-| MasterData UnitTests | 24/24 passed |
+| Unit tests (all 8 projects) | 479/479 passed (Finance 167, Procurement 57, Inbound 75, PlatformCore 77, Inventory 45, MasterData 24, Architecture 22, Sales 12) |
 | ArchitectureTests | 22/22 passed |
-| Procurement IntegrationTests | 12/12 passed (throwaway SQL Server DBs) |
-| Inventory.IntegrationTests (TransferOrchestrationTests) | 28/28 passed |
-| Inventory.IntegrationTests (AdjustmentOrchestrationTests) | 20/21 passed (1 INV_032 failure — see Known Limitations) |
-| Inventory.IntegrationTests (new INV_041 tests) | 8/8 passed (PLT-032 Approve/Reject/ReturnForChange for Transfer + Adjustment; fail-closed missing cost for Transfer + Adjustment) |
-| Inventory.IntegrationTests (full suite) | NOT run — SQL Server unavailable (Docker daemon not running, port 1433 not listening) |
-| PlatformCore IntegrationTests | NOT run — SQL Server unavailable |
-| MasterData IntegrationTests | NOT run — SQL Server unavailable |
+| Integration tests (all 7 projects) | 497/497 passed (Finance 70, Procurement 19, MasterData 56, PlatformCore 150, Inbound 36, Inventory 159, Sales 7) |
 | `dotnet format --verify-no-changes` | Clean |
+| Migrations from scratch (NFR-050) | All 7 modules apply on an empty DB, no pending model changes |
 | Migrations applied to dev DB | None (file only) |
 
 ## Migration Status
@@ -363,7 +357,7 @@ All migrations are file-only — not applied to the development database. Owner 
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); **Procurement unit + integration test steps added**; CI will run all integration tests (Inventory, PlatformCore, MasterData) against real SQL Server
+- `.github/workflows/ci.yml` runs all 13 test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance)
 
 ## Testing Strategy
 

@@ -147,6 +147,12 @@ public sealed class CreditNoteService
                 throw new InvalidOperationException($"Missing permission {PermissionCodes.FinanceCreditNoteApply}.");
             }
 
+            // Priority 2: acquire the per-invoice UPDLOCK BEFORE reading the invoice,
+            // so the RowVersion read here is the fresh post-lock value (otherwise the
+            // invoice would be loaded before the lock and the later UPDATE would hit a
+            // stale concurrency token). Held until the ambient transaction ends.
+            await AcquireInvoiceLockAsync(supplierInvoiceId, cancellationToken);
+
             var invoice = await _db.SupplierInvoices
                 .FirstOrDefaultAsync(i => i.Id == supplierInvoiceId, cancellationToken);
 
@@ -177,6 +183,11 @@ public sealed class CreditNoteService
             note.SupplierInvoiceId = supplierInvoiceId;
             note.Status = CreditNoteStatus.Issued;
             note.UpdatedAt = DateTimeOffset.UtcNow;
+
+            // Advance the invoice RowVersion too — a credit note changes the open
+            // payable balance, so the invoice's optimistic concurrency token must move
+            // (the UPDLOCK is the primary serializer; this is the backstop).
+            invoice.UpdatedAt = DateTimeOffset.UtcNow;
 
             await _audit.WriteAsync(
                 "User", _currentUser.UserId?.ToString(), "CreditNoteApplied",
@@ -233,6 +244,19 @@ public sealed class CreditNoteService
                 throw new InvalidOperationException($"Missing permission {PermissionCodes.FinanceCreditNoteVoid}.");
             }
 
+            // Priority 2: voiding a credit note restores the invoice's open payable
+            // balance — serialize with concurrent allocations / credit-note applies.
+            if (note.SupplierInvoiceId is { } invoiceId)
+            {
+                await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
+
+                // Advance the invoice RowVersion backstop (voiding changes open balance).
+                var invoice = await _db.SupplierInvoices
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+                if (invoice != null)
+                    invoice.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+
             note.Status = CreditNoteStatus.Voided;
             note.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -251,5 +275,23 @@ public sealed class CreditNoteService
             await session.RollbackAsync(cancellationToken);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Priority 2: pessimistic per-invoice serialization shared with payment
+    /// allocation/reversal. Takes a UPDLOCK+ROWLOCK on the invoice row so a
+    /// credit-note apply/void cannot interleave with a concurrent allocation that
+    /// changes the same open payable balance. Held until the ambient transaction ends.
+    /// </summary>
+    private async Task AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        // The InMemory provider (unit tests) has no row locks; only a relational
+        // provider supports UPDLOCK.
+        if (!_db.Database.IsRelational())
+            return;
+
+        await _db.Database.ExecuteSqlRawAsync(
+            "SELECT Id FROM [finance].[SupplierInvoice] WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}",
+            invoiceId);
     }
 }

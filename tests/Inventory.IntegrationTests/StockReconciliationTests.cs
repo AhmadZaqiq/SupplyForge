@@ -8,7 +8,6 @@ using SupplyForge.MasterData.Domain;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.Shared.Data;
 using SupplyForge.Host.Data;
 using Xunit;

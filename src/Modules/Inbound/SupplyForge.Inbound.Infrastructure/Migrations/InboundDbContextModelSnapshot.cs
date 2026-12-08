@@ -405,6 +405,111 @@ namespace SupplyForge.Inbound.Infrastructure.Migrations
                     b.ToTable("InspectionSession", "inbound");
                 });
 
+            modelBuilder.Entity("SupplyForge.Inbound.Domain.SupplierReturn", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ConfirmedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ReturnNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset?>("ShippedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("SupplierId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "Status");
+
+                    b.HasIndex("SupplierId", "Status");
+
+                    b.ToTable("SupplierReturn", "inbound", t =>
+                        {
+                            t.HasCheckConstraint("CK_SupplierReturn_Status_Valid", "[Status] IN ('Draft', 'Approved', 'Shipped', 'Confirmed by Supplier', 'Closed', 'Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("SupplyForge.Inbound.Domain.SupplierReturnLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("GoodsReceiptLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SupplierReturnId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("decimal(18,8)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GoodsReceiptLineId");
+
+                    b.HasIndex("SupplierReturnId");
+
+                    b.ToTable("SupplierReturnLine", "inbound", t =>
+                        {
+                            t.HasCheckConstraint("CK_SupplierReturnLine_Quantity_Positive", "[Quantity] > 0");
+
+                            t.HasCheckConstraint("CK_SupplierReturnLine_UnitCost_NonNegative", "[UnitCost] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("SupplyForge.Inbound.Domain.ExpectedDeliveryLine", b =>
                 {
                     b.HasOne("SupplyForge.Inbound.Domain.ExpectedDelivery", null)
@@ -443,6 +548,17 @@ namespace SupplyForge.Inbound.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SupplyForge.Inbound.Domain.SupplierReturnLine", b =>
+                {
+                    b.HasOne("SupplyForge.Inbound.Domain.SupplierReturn", "SupplierReturn")
+                        .WithMany("Lines")
+                        .HasForeignKey("SupplierReturnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SupplierReturn");
+                });
+
             modelBuilder.Entity("SupplyForge.Inbound.Domain.ExpectedDelivery", b =>
                 {
                     b.Navigation("Lines");
@@ -454,6 +570,11 @@ namespace SupplyForge.Inbound.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("SupplyForge.Inbound.Domain.InspectionSession", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("SupplyForge.Inbound.Domain.SupplierReturn", b =>
                 {
                     b.Navigation("Lines");
                 });

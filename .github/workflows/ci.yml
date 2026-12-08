@@ -72,6 +72,15 @@ jobs:
       - name: Run unit tests (Procurement)
         run: dotnet test tests/Procurement.UnitTests/
 
+      - name: Run unit tests (Inbound)
+        run: dotnet test tests/Inbound.UnitTests/
+
+      - name: Run unit tests (Finance)
+        run: dotnet test tests/Finance.UnitTests/
+
+      - name: Run unit tests (Sales)
+        run: dotnet test tests/Sales.UnitTests/
+
       - name: Run architecture tests
         run: dotnet test tests/ArchitectureTests/
 
@@ -86,6 +95,15 @@ jobs:
 
       - name: Run integration tests (Procurement)
         run: dotnet test tests/Procurement.IntegrationTests/
+
+      - name: Run integration tests (Inbound)
+        run: dotnet test tests/Inbound.IntegrationTests/
+
+      - name: Run integration tests (Finance)
+        run: dotnet test tests/Finance.IntegrationTests/
+
+      - name: Run integration tests (Sales)
+        run: dotnet test tests/Sales.IntegrationTests/
 
       - name: Stop and remove SQL Server container
         if: always()

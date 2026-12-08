@@ -35,6 +35,8 @@ public class InboundDbContext : DbContext
     public DbSet<InspectionSession> InspectionSessions => Set<InspectionSession>();
     public DbSet<InspectionLine> InspectionLines => Set<InspectionLine>();
     public DbSet<Discrepancy> Discrepancies => Set<Discrepancy>();
+    public DbSet<SupplierReturn> SupplierReturns => Set<SupplierReturn>();
+    public DbSet<SupplierReturnLine> SupplierReturnLines => Set<SupplierReturnLine>();
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -57,6 +59,8 @@ public class InboundDbContext : DbContext
             || ChangeTracker.Entries<InspectionSession>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<Discrepancy>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<SupplierReturn>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
         if (!hasBranchOwned)
         {
@@ -95,6 +99,16 @@ public class InboundDbContext : DbContext
             {
                 throw new InvalidOperationException(
                     "Branch scope rejected: creating or modifying a Discrepancy outside the caller's scope (BRN-010).");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<SupplierReturn>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!_branchScope.CanAccess(entry.Entity.BranchId))
+            {
+                throw new InvalidOperationException(
+                    "Branch scope rejected: creating or modifying a SupplierReturn outside the caller's scope (BRN-010).");
             }
         }
     }
@@ -158,6 +172,11 @@ public class InboundDbContext : DbContext
                 t.HasCheckConstraint("CK_GoodsReceiptLine_ReceivedQty_Positive", "[ReceivedQty] > 0");
                 t.HasCheckConstraint("CK_GoodsReceiptLine_RejectedQty_NonNegative", "[RejectedQty] >= 0");
                 t.HasCheckConstraint("CK_GoodsReceiptLine_UnitCost_NonNegative", "[UnitCost] >= 0");
+                t.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_NonNegative", "[InspectedQty] >= 0");
+                t.HasCheckConstraint("CK_GoodsReceiptLine_AcceptedQty_NonNegative", "[AcceptedQty] >= 0");
+                t.HasCheckConstraint("CK_GoodsReceiptLine_PutawayQty_NonNegative", "[PutawayQty] >= 0");
+                t.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_NotExceedReceived", "[InspectedQty] <= [ReceivedQty]");
+                t.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_Equals_AcceptedPlusRejected", "[InspectedQty] = [AcceptedQty] + [RejectedQty]");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.ReceivedQty).HasPrecision(18, 4); // DM-2 qty scale 4
@@ -180,11 +199,6 @@ public class InboundDbContext : DbContext
             e.Property(x => x.InspectedQty).HasPrecision(18, 4); // DM-2 qty scale 4
             e.Property(x => x.AcceptedQty).HasPrecision(18, 4);
             e.Property(x => x.PutawayQty).HasPrecision(18, 4); // DM-2 qty scale 4 (INB-060)
-            e.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_NonNegative", "[InspectedQty] >= 0");
-            e.HasCheckConstraint("CK_GoodsReceiptLine_AcceptedQty_NonNegative", "[AcceptedQty] >= 0");
-            e.HasCheckConstraint("CK_GoodsReceiptLine_PutawayQty_NonNegative", "[PutawayQty] >= 0");
-            e.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_NotExceedReceived", "[InspectedQty] <= [ReceivedQty]");
-            e.HasCheckConstraint("CK_GoodsReceiptLine_InspectedQty_Equals_AcceptedPlusRejected", "[InspectedQty] = [AcceptedQty] + [RejectedQty]");
         });
 
         modelBuilder.Entity<InspectionSession>(e =>
@@ -202,13 +216,15 @@ public class InboundDbContext : DbContext
 
         modelBuilder.Entity<InspectionLine>(e =>
         {
-            e.ToTable("InspectionLine");
+            e.ToTable("InspectionLine", t =>
+            {
+                t.HasCheckConstraint("CK_InspectionLine_AcceptedQtyDelta_NonNegative", "[AcceptedQtyDelta] >= 0");
+                t.HasCheckConstraint("CK_InspectionLine_RejectedQtyDelta_NonNegative", "[RejectedQtyDelta] >= 0");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.AcceptedQtyDelta).HasPrecision(18, 4);
             e.Property(x => x.RejectedQtyDelta).HasPrecision(18, 4);
             e.Property(x => x.RowVersion).IsRowVersion();
-            e.HasCheckConstraint("CK_InspectionLine_AcceptedQtyDelta_NonNegative", "[AcceptedQtyDelta] >= 0");
-            e.HasCheckConstraint("CK_InspectionLine_RejectedQtyDelta_NonNegative", "[RejectedQtyDelta] >= 0");
             e.HasIndex(x => x.InspectionSessionId);
             e.HasIndex(x => x.GoodsReceiptLineId);
             e.HasOne<InspectionSession>()
@@ -219,21 +235,62 @@ public class InboundDbContext : DbContext
 
         modelBuilder.Entity<Discrepancy>(e =>
         {
-            e.ToTable("Discrepancy");
+            e.ToTable("Discrepancy", t =>
+            {
+                t.HasCheckConstraint("CK_Discrepancy_Quantity_Positive", "[Quantity] > 0");
+                t.HasCheckConstraint("CK_Discrepancy_Type_Valid",
+                    "[DiscrepancyType] IN ('shortage', 'excess', 'wrong_item', 'damage', 'missing_docs')");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.DiscrepancyType).HasMaxLength(20).IsRequired(); // DM-5
             e.Property(x => x.Evidence).HasMaxLength(1000).IsRequired();
             e.Property(x => x.Quantity).HasPrecision(18, 4); // DM-2 qty scale 4
             e.Property(x => x.RowVersion).IsRowVersion();
-            e.HasCheckConstraint("CK_Discrepancy_Quantity_Positive", "[Quantity] > 0");
-            e.HasCheckConstraint("CK_Discrepancy_Type_Valid",
-                "[DiscrepancyType] IN ('shortage', 'excess', 'wrong_item', 'damage', 'missing_docs')");
             e.HasIndex(x => x.GoodsReceiptLineId);
             e.HasIndex(x => x.BranchId);
             e.HasQueryFilter(x =>
                 _branchScope.IsSystem ||
                 _branchScope.IsCompanyWide ||
                 (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.BranchId)));
+        });
+
+        modelBuilder.Entity<SupplierReturn>(e =>
+        {
+            e.ToTable("SupplierReturn", t =>
+            {
+                t.HasCheckConstraint("CK_SupplierReturn_Status_Valid",
+                    "[Status] IN ('Draft', 'Approved', 'Shipped', 'Confirmed by Supplier', 'Closed', 'Cancelled')");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired(); // DM-5
+            e.Property(x => x.ReturnNumber).HasMaxLength(50);
+            e.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.BranchId, x.Status });
+            e.HasIndex(x => new { x.SupplierId, x.Status });
+            e.HasQueryFilter(x =>
+                _branchScope.IsSystem ||
+                _branchScope.IsCompanyWide ||
+                (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.BranchId)));
+        });
+
+        modelBuilder.Entity<SupplierReturnLine>(e =>
+        {
+            e.ToTable("SupplierReturnLine", t =>
+            {
+                t.HasCheckConstraint("CK_SupplierReturnLine_Quantity_Positive", "[Quantity] > 0");
+                t.HasCheckConstraint("CK_SupplierReturnLine_UnitCost_NonNegative", "[UnitCost] >= 0");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Quantity).HasPrecision(18, 4); // DM-2 qty scale 4
+            e.Property(x => x.UnitCost).HasPrecision(18, 8); // WAC-09 scale 8
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.SupplierReturn)
+                .WithMany(x => x.Lines)
+                .HasForeignKey(x => x.SupplierReturnId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => x.SupplierReturnId);
+            e.HasIndex(x => x.GoodsReceiptLineId);
         });
     }
 }

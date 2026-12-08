@@ -1,11 +1,14 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Inbound.Infrastructure.Data;
 using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
+using SupplyForge.Procurement.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
 
@@ -168,6 +171,36 @@ internal static class ThrowawayDatabase
         new DbContextOptionsBuilder<InventoryDbContext>()
             .UseSqlServer(For(dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema))
+            .Options;
+
+    public static DbContextOptions<ProcurementDbContext> Procurement(string dbName) =>
+        new DbContextOptionsBuilder<ProcurementDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", ProcurementDbContext.Schema))
+            .Options;
+
+    public static DbContextOptions<InboundDbContext> Inbound(string dbName) =>
+        new DbContextOptionsBuilder<InboundDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", InboundDbContext.Schema))
+            .Options;
+
+    public static DbContextOptions<FinanceDbContext> Finance(string dbName) =>
+        new DbContextOptionsBuilder<FinanceDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema))
+            .Options;
+
+    public static DbContextOptions<SupplyForge.Sales.Infrastructure.Data.SalesDbContext> Sales(string dbName) =>
+        new DbContextOptionsBuilder<SupplyForge.Sales.Infrastructure.Data.SalesDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Sales.Infrastructure.Data.SalesDbContext.Schema))
+            .Options;
+
+    public static DbContextOptions<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext> Shipping(string dbName) =>
+        new DbContextOptionsBuilder<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext.Schema))
             .Options;
 
     private static string MasterConnectionString() =>

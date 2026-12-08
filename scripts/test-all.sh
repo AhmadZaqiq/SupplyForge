@@ -2,13 +2,14 @@
 #
 # test-all.sh — run all SupplyForge test projects sequentially.
 #
-# Runs the seven test projects one at a time (never in parallel) to avoid
+# Runs every test project one at a time (never in parallel) to avoid
 # SQL Server CPU contention when multiple integration test projects create
 # and drop throwaway databases concurrently.
 #
 # Usage:
-#   scripts/test-all.sh                  # run all test projects
-#   scripts/test-all.sh --integration-only  # run only the three SQL Server integration projects
+#   scripts/test-all.sh                     # run all 13 test projects
+#   scripts/test-all.sh --integration-only  # run only the six SQL Server integration projects
+#   scripts/test-all.sh --unit-only         # run only the six unit projects + architecture
 #
 # Exit codes:
 #   0   all projects passed
@@ -20,22 +21,30 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 INTEGRATION_ONLY=false
+UNIT_ONLY=false
 
 for arg in "$@"; do
   case "$arg" in
     --integration-only) INTEGRATION_ONLY=true ;;
+    --unit-only) UNIT_ONLY=true ;;
     --help|-h)
-      echo "Usage: $0 [--integration-only]"
-      echo "  --integration-only  Run only the three SQL Server integration test projects."
+      echo "Usage: $0 [--integration-only | --unit-only]"
+      echo "  --integration-only  Run only the six SQL Server integration test projects."
+      echo "  --unit-only         Run only the six unit test projects + ArchitectureTests."
       exit 0
       ;;
     *)
       echo "Unknown argument: $arg" >&2
-      echo "Usage: $0 [--integration-only]" >&2
+      echo "Usage: $0 [--integration-only | --unit-only]" >&2
       exit 1
       ;;
   esac
 done
+
+if [ "$INTEGRATION_ONLY" = true ] && [ "$UNIT_ONLY" = true ]; then
+  echo "Cannot combine --integration-only and --unit-only" >&2
+  exit 1
+fi
 
 run_test() {
   local project="$1"
@@ -46,18 +55,42 @@ run_test() {
   dotnet test "$ROOT/$project"
 }
 
+UNIT_PROJECTS=(
+  "tests/Inventory.UnitTests"
+  "tests/PlatformCore.UnitTests"
+  "tests/MasterData.UnitTests"
+  "tests/Procurement.UnitTests"
+  "tests/Inbound.UnitTests"
+  "tests/Finance.UnitTests"
+  "tests/Sales.UnitTests"
+  "tests/ArchitectureTests"
+)
+
+INTEGRATION_PROJECTS=(
+  "tests/Inventory.IntegrationTests"
+  "tests/PlatformCore.IntegrationTests"
+  "tests/MasterData.IntegrationTests"
+  "tests/Procurement.IntegrationTests"
+  "tests/Inbound.IntegrationTests"
+  "tests/Finance.IntegrationTests"
+  "tests/Sales.IntegrationTests"
+)
+
 if [ "$INTEGRATION_ONLY" = true ]; then
-  run_test "tests/Inventory.IntegrationTests"
-  run_test "tests/PlatformCore.IntegrationTests"
-  run_test "tests/MasterData.IntegrationTests"
+  for project in "${INTEGRATION_PROJECTS[@]}"; do
+    run_test "$project"
+  done
+elif [ "$UNIT_ONLY" = true ]; then
+  for project in "${UNIT_PROJECTS[@]}"; do
+    run_test "$project"
+  done
 else
-  run_test "tests/Inventory.UnitTests"
-  run_test "tests/PlatformCore.UnitTests"
-  run_test "tests/MasterData.UnitTests"
-  run_test "tests/ArchitectureTests"
-  run_test "tests/Inventory.IntegrationTests"
-  run_test "tests/PlatformCore.IntegrationTests"
-  run_test "tests/MasterData.IntegrationTests"
+  for project in "${UNIT_PROJECTS[@]}"; do
+    run_test "$project"
+  done
+  for project in "${INTEGRATION_PROJECTS[@]}"; do
+    run_test "$project"
+  done
 fi
 
 echo ""

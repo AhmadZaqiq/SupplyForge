@@ -191,7 +191,7 @@ always-on rules.
 
 - **Q-A** non-filtered `Warehouse.Code` unique.
 - **Q-B** entity/table name **`StorageLocation`** (DM-9.2).
-- **Q-C** `IsCompanyWide` on `platform.User` in **Part 2**, migration **file only**. BRN-010 text (`02b:67`): "Users assigned one+ branches or company-wide scope flag." **Proposal, owner approval required: add `platform.User.IsCompanyWide bit NOT NULL DEFAULT 0` as a migration file only (`dotnet ef migrations add`); do NOT create or apply it until the owner approves. Until then `isCompanyWide` stays `false` (fail closed).**
+- **Q-C** `IsCompanyWide` on `platform.User` in **Part 2**, migration **file only**. BRN-010 text (`02b:67`): "Users assigned one+ branches or company-wide scope flag." **Accepted by the owner 2026-11-24 (Decision Register §8).** The `platform.User.IsCompanyWide` column is a Part-2 migration file only; until that column exists `isCompanyWide` stays `false` (fail closed). (Superseded the earlier "proposal, approval required" note.)
 - **Q-D** `ICurrentBranchScope` = `BranchIds` + `IsCompanyWide` + `CanAccess(Guid)`.
 - **Q-E** **decided 2026-11-25 (option a)**: explicit system scope for seed, migration and later background jobs; fail closed by default; never reachable from HTTP. Part 2 implemented 2026-11-25 — no static mutable scope state; scoped `IBranchScopeHolder` + `ICurrentBranchScope` per request; `MasterDataDbContext` takes `ICurrentBranchScope` in its ctor.
 

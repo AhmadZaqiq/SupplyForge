@@ -255,9 +255,9 @@ public sealed class ExpectedDeliveryServiceTests
             string actorType,
             string? actorId,
             string action,
-            string entityType,
-            string entityId,
-            string branchId,
+            string? entityType,
+            string? entityId,
+            string? branchId,
             string? detailsJson,
             CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

@@ -860,7 +860,7 @@ public sealed class ProcurementDomainTests
         Assert.Equal(1, po.RevisionNumber);
 
         var history = await db.PurchaseOrderExpectedDateHistories.FirstAsync(h => h.PurchaseOrderId == id);
-        Assert.Equal(originalDate.Date, history.OldExpectedDate.Value.Date);
+        Assert.Equal(originalDate.Date, history.OldExpectedDate!.Value.Date);
         Assert.Equal(newDate.Date, history.NewExpectedDate.Date);
         Assert.Equal("Supplier delay", history.Reason);
         Assert.NotNull(history.ChangedByUserId);

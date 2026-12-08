@@ -167,6 +167,9 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("PayloadHash")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -186,6 +189,8 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data.Migrations
                     b.HasKey("Key");
 
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("Status", "ExpiresAt");
 
                     b.ToTable("IdempotencyKey", "platform");
                 });

@@ -120,21 +120,40 @@ are **documented, not implemented**. Unrelated A2 work continues where possible.
 - **Unit tests** (3 new): `tests/Procurement.UnitTests/ProcurementDomainTests.cs` — PRC-023 below threshold allowed, above threshold rejected, at-threshold boundary allowed
 - **Integration tests** (2 new): `tests/Procurement.IntegrationTests/PurchaseOrderExpectedDateIntegrationTests.cs` — PRC-023 below threshold allowed on throwaway DB, above threshold rejected on throwaway DB
 
+### Supplier returns (INB-039, INB-040, INB-041, INB-042) — completed 2026-12-03
+- **SupplierReturn + SupplierReturnLine entities** (`src/Modules/Inbound/SupplyForge.Inbound/Domain/SupplierReturn.cs`): document with statuses Draft/Approved/Shipped/Confirmed by Supplier/Closed/Cancelled (INB-040); lines reference the source GoodsReceiptLine, product, qty, source location, unit cost. Separate document from inspection rejection (INB-037); never auto-created from inspection (INB-039).
+- **ISupplierReturnCommand** (`src/Modules/Inventory/SupplyForge.Inventory.Contracts/Receipt/ISupplierReturnCommand.cs`) + **SupplierReturnCommand** (`src/Modules/Inventory/SupplyForge.Inventory.Infrastructure/SupplierReturnCommand.cs`): Inbound→Inventory R contract — posts an outbound (Issue) movement from the source location via StockMovementPoster (INB-041, MOD-4).
+- **SupplierReturnService** (`src/Modules/Inbound/SupplyForge.Infrastructure/Services/SupplierReturnService.cs`): CreateReturnAsync (Draft), ShipReturnAsync (posts return movement per line + publishes `SupplierReturnPosted` outbox event so Finance expects a credit/debit note — INB-042), ConfirmBySupplierAsync, CloseReturnAsync, CancelReturnAsync. Idempotent (IDEM-01…05), branch-guarded (BRN-010), ambient transaction (MOD-TXN-01), audit per operation.
+- **InboundDbContext**: SupplierReturns + SupplierReturnLines DbSets, branch-scope global query filter + write-scope enforcement, check constraints (status valid, qty positive, unit cost non-negative, DM-2 scale 4, WAC scale 8).
+- **Migration** `20261203174019_A2B11InboundSupplierReturns` (SupplierReturn + SupplierReturnLine tables in `inbound` schema) — file-only, not applied to shared dev DB. Verified applies from scratch (NFR-050).
+- **Registered in Host** `ServiceCollectionExtensions`: ISupplierReturnCommand + SupplierReturnService.
+- **Unit tests** (11): `tests/Inbound.UnitTests/SupplierReturnServiceTests.cs` — INB-040 create draft, idempotent replay, reject empty reason/non-positive qty; INB-041 ship posts movement + publishes event, idempotent replay no double post, reject already-shipped; INB-040 confirm/close/cancel lifecycle + reject cancel shipped.
+- **Integration tests** (4): `tests/Inbound.IntegrationTests/SupplierReturnIntegrationTests.cs` — create persists draft, ship posts movement + persists shipped, confirm+close lifecycle, cancel draft — on throwaway SQL Server DB.
+
+### INB-042 Finance consumption — completed 2026-12-03
+- **SupplierReturnPostedConsumer** (`src/Host/SupplyForge.Host/Integrations/SupplierReturnPostedConsumer.cs`): outbox consumer for `SupplierReturnPosted`; sets a system branch scope (background context, Q-E option a) and calls the Finance service. Deserializes the publisher payload case-insensitively (the publisher emits camelCase; a contract test caught the default case-sensitive binding would have produced empty Guids).
+- **SupplierReturnExpectationService** (`src/Modules/Finance/SupplyForge.Finance.Infrastructure/Services/SupplierReturnExpectationService.cs`): records exactly one `SupplierReturnExpectation` per supplier return (INB-042). Idempotent (IDEM-03, unique `SupplierReturnId` + idempotency store), audited (`SupplierReturnExpected`), branch-guarded (BRN-010), ambient transaction (MOD-TXN-01). Duplicate delivery is a no-op.
+- **SupplierReturnExpectation entity** (`src/Modules/Finance/SupplyForge.Finance/Domain/SupplierReturnExpectation.cs`): status `Expected`/`Noted` (DM-5); branch-owned; unique `SupplierReturnId`. This is the notification/expectation contract INB-042 states — **not** an auto-created `CreditNote` (the event carries no amount/note number/invoice linkage; manual FIN-007 remains the default — owner brief in `docs/OWNER-DECISIONS-REVIEW.md` §6).
+- **FinanceDbContext**: `SupplierReturnExpectations` DbSet, branch filter + write-scope enforcement, check constraint + unique index on `SupplierReturnId`.
+- **Migration** `20261203190820_B2B5FinanceSupplierReturnExpectation` (`finance` schema) — file-only, not applied to shared dev DB.
+- **Registered in Host** `ServiceCollectionExtensions`: `SupplierReturnExpectationService` + `SupplierReturnPostedConsumer` (as `IOutboxConsumer`).
+- **Tests** (11): 5 Finance unit (`SupplierReturnExpectationServiceTests`) — create, duplicate no-op, payload mismatch, retry, branch reject; 4 Finance integration (`SupplierReturnExpectationIntegrationTests`, real SQL Server) — persist, duplicate, branch isolation, unique-constraint; 2 consumer-contract (`SupplierReturnPostedConsumerContractTests`) — publisher payload binds, event type matches.
+
 ### Architecture test update
 - **BranchScopeArchitectureTests**: added `InboundDbContext.cs` exemption for direct scope flag access (same as ProcurementDbContext/MasterDataDbContext)
 
 ---
 
-## 2. Verification evidence (2026-12-02)
+## 2. Verification evidence (2026-12-03, full suite)
 
 | Check | Result |
 |---|---|
 | `dotnet build` | 0 errors, 0 warnings |
 | `dotnet format SupplyForge.slnx --verify-no-changes` | exit 0 (clean) |
-| Unit tests (265 total) | Procurement 57/57 (54 original + 3 PRC-023), Inbound 64/64 (58 original + 6 INB-002), PlatformCore 75/75, Inventory 45/45, MasterData 24/24 — all passed |
-| Integration tests (410 total) | Inbound 32/32 (31 original + 1 INB-002), Procurement 19/19 (17 original + 2 PRC-023), MasterData 56/56, PlatformCore 142/142, Inventory 159/159 — all passed when run **sequentially** |
-| ArchitectureTests | 22/22 passed |
-| Migrations | File-only; no migration applied to shared dev DB |
+| Unit tests (467 total) | Inbound 75/75 (64 + 11 INB-039…042), Procurement 57/57, Finance 167/167 (135 + 5 INB-042 + 9 FIN-041 + 18 FIN-030/045…052), PlatformCore 77/77 (75 + 2 INB-042 contract), Inventory 45/45, MasterData 24/24, Architecture 22/22 — all passed |
+| Integration tests (482 total) | Inbound 36/36 (32 + 4 INB-039…042), Procurement 19/19, Finance 70/70 (51 + 4 INB-042 + 6 FIN-041 + 9 FIN-030/045…052), MasterData 56/56, PlatformCore 142/142, Inventory 159/159 — all passed on throwaway SQL Server DBs (sequential) |
+| Migrations | File-only; no migration applied to shared dev DB. All 7 modules apply from scratch (NFR-050). |
+| **Total** | **976/976 passed** (479 unit + 497 integration, 15 projects) |
 
 ---
 
@@ -142,7 +161,9 @@ are **documented, not implemented**. Unrelated A2 work continues where possible.
 
 | Requirement | PRD ID | Notes |
 |---|---|---|
-| Promised vs actual dates/qty/price for reporting | PRC-060 | Reporting-only (MOD-6, event-only, no operational writes) |
+| Promised vs actual dates/qty/price for reporting | PRC-060 | Reporting-only (MOD-6, event-only, deferred to B3) |
+
+**Supplier returns INB-039…042 are now implemented and INB-042 Finance consumption is complete** — see §1. INB-043 (rejection rates feed supplier reporting) is a Reporting concern deferred to B3. No other unblocked A2 requirement remains.
 
 ---
 
@@ -174,6 +195,7 @@ are **documented, not implemented**. Unrelated A2 work continues where possible.
 ## 6. Git safety
 
 - **Do not commit, push, merge, or apply migrations** without explicit owner approval.
-- All A2 work is uncommitted on disk (branch `fix/plt-032-failclosed`).
+- A2 work is **committed** on branch `fix/plt-032-failclosed` at `1c4656d` (the earlier "uncommitted" note is obsolete). Stabilization edits on top of `1c4656d` are uncommitted on disk.
 - Model snapshots: `InboundDbContextModelSnapshot.cs` (GoodsReceipt), `ProcurementDbContextModelSnapshot.cs` (ExpectedDateHistory) updated.
 - No migration applied to shared dev DB.
+- 2026-12-03: the 5 missing cross-module command/query providers (Inventory receipt/putaway, Procurement PO receipt update, MasterData product query, Inbound incoming projection) are now implemented and registered; Inbound services registered in the Host. Inbound still has no HTTP endpoints (B-12).

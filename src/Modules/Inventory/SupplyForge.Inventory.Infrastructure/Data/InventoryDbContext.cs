@@ -31,6 +31,10 @@ public class InventoryDbContext : DbContext
     public DbSet<ReorderPoint> ReorderPoints => Set<ReorderPoint>();
     public DbSet<IncomingProjection> IncomingProjections => Set<IncomingProjection>();
 
+    // D-14: reservation ledger (INV-020…026)
+    public DbSet<Reservation> Reservations => Set<Reservation>();
+    public DbSet<Backorder> Backorders => Set<Backorder>();
+
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         RejectStockMovementMutations();
@@ -93,10 +97,53 @@ public class InventoryDbContext : DbContext
             e.ToTable("StockBalance", t =>
             {
                 t.HasCheckConstraint("CK_StockBalance_OnHand_NonNegative", "[OnHand] >= 0");
+                // D-14: the reserved cache is a non-negative subset of on-hand.
+                t.HasCheckConstraint("CK_StockBalance_Reserved_NonNegative", "[Reserved] >= 0");
+                t.HasCheckConstraint("CK_StockBalance_Reserved_Lte_OnHand", "[Reserved] <= [OnHand]");
             });
             e.HasKey(x => new { x.ProductId, x.WarehouseId, x.LocationId });
             e.Property(x => x.OnHand).HasPrecision(18, 4);
+            e.Property(x => x.Reserved).HasPrecision(18, 4);
             e.Property(x => x.RowVersion).IsRowVersion();
+        });
+
+        // D-14: Reservation ledger (INV-020…026)
+        modelBuilder.Entity<Reservation>(e =>
+        {
+            e.ToTable("Reservation", t =>
+            {
+                t.HasCheckConstraint("CK_Reservation_Qty_Positive", "[Qty] > 0");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Qty).HasPrecision(18, 4);
+            e.Property(x => x.Status).HasConversion<int>().IsRequired();
+            e.Property(x => x.Priority).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            // FIFO allocation: oldest pending demand first (INV-022).
+            e.HasIndex(x => new { x.ProductId, x.WarehouseId, x.Status, x.Priority });
+            e.HasIndex(x => new { x.SalesOrderId, x.Status });
+            e.HasIndex(x => new { x.SalesOrderLineId, x.Status });
+        });
+
+        // D-14: persistent pending-demand (backorder) ledger (INV-023, §3a)
+        modelBuilder.Entity<Backorder>(e =>
+        {
+            e.ToTable("Backorder", t =>
+            {
+                t.HasCheckConstraint("CK_Backorder_Qty_Positive", "[Qty] > 0");
+                t.HasCheckConstraint("CK_Backorder_Allocated_NonNegative", "[AllocatedQty] >= 0");
+                t.HasCheckConstraint("CK_Backorder_Allocated_Lte_Qty", "[AllocatedQty] <= [Qty]");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Qty).HasPrecision(18, 4);
+            e.Property(x => x.AllocatedQty).HasPrecision(18, 4);
+            e.Property(x => x.Status).HasConversion<int>().IsRequired();
+            e.Property(x => x.Priority).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            // FIFO allocation: oldest pending demand first (INV-022, §3a).
+            e.HasIndex(x => new { x.ProductId, x.WarehouseId, x.Status, x.Priority });
+            e.HasIndex(x => new { x.SalesOrderId, x.Status });
+            e.HasIndex(x => new { x.SalesOrderLineId, x.Status });
         });
 
         modelBuilder.Entity<ProductCost>(e =>

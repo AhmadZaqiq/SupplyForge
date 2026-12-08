@@ -1290,7 +1290,7 @@ public sealed class GoodsReceiptServiceTests
             .FirstAsync(g => g.Id == grId);
         GoodsReceiptLine? line = gr?.Lines.FirstOrDefault();
         Assert.NotNull(line);
-        Assert.Equal(GoodsReceiptStatus.Received, gr.Status);
+        Assert.Equal(GoodsReceiptStatus.Received, gr!.Status);
 
         await putAwayService.PutawayAsync(line.Id, storageLocationId, "key-putaway-1");
 
@@ -1339,7 +1339,7 @@ public sealed class GoodsReceiptServiceTests
             .FirstAsync(g => g.Id == grId);
         GoodsReceiptLine? line = gr?.Lines.FirstOrDefault();
         Assert.NotNull(line);
-        Assert.Equal(GoodsReceiptStatus.Completed, gr.Status);
+        Assert.Equal(GoodsReceiptStatus.Completed, gr!.Status);
         Assert.Equal(10m, line.AcceptedQty);
 
         await putAwayService.PutawayAsync(line.Id, storageLocationId, "key-putaway-insp-1");

@@ -37,6 +37,10 @@ appsettings.*.local.json
 .DS_Store
 Thumbs.db
 
+# External review artifacts (never commit)
+SupplyForge_review.zip
+project_dump.txt
+
 # Publish
 publish/
 out/

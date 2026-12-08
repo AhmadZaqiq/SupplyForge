@@ -37,6 +37,15 @@ public sealed class StockMovementPoster
     }
 
     public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, CancellationToken ct = default)
+        => await PostAsync(movement, idempotencyKey, payloadHash, consumeReservation: false, ct);
+
+    /// <summary>
+    /// Posts a stock movement. When <paramref name="consumeReservation"/> is true the
+    /// outbound reserved-stock check is skipped: the caller (reservation consumption,
+    /// INV-026) has already decremented <c>StockBalance.Reserved</c> in this same
+    /// transaction, so the movement legitimately consumes reserved stock.
+    /// </summary>
+    public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, bool consumeReservation, CancellationToken ct = default)
     {
         ValidateMovementTypeAndSign(movement);
 
@@ -75,7 +84,7 @@ public sealed class StockMovementPoster
         {
             try
             {
-                await PostInternalAsync(movement, ct);
+                await PostInternalAsync(movement, consumeReservation, ct);
             }
             catch (Exception ex) when (
                 attempt < MaxRetries - 1
@@ -98,7 +107,23 @@ public sealed class StockMovementPoster
                 // was persisted. Release the claim so a corrected retry can
                 // claim the key anew (IDEM-03 / IDEM_03 test). CompleteAsync is
                 // deliberately NOT reachable from here.
-                await _idempotency.ReleaseAsync(idempotencyKey, ct);
+                //
+                // A 1205 (deadlock) victim's transaction is already rolled back by
+                // SQL Server, so ReleaseAsync (same ambient TXN) would itself fail;
+                // swallow that so the ORIGINAL exception propagates and the caller
+                // can retry the whole operation in a fresh ambient transaction
+                // (D-14 §6). For a non-deadlock terminal failure the TXN is alive
+                // and the release succeeds exactly as before.
+                try
+                {
+                    await _idempotency.ReleaseAsync(idempotencyKey, ct);
+                }
+                catch
+                {
+                    // Swallowed: either the release succeeded, or the ambient TXN
+                    // is dead (1205) and the claim row is already rolled back.
+                }
+
                 throw;
             }
 
@@ -220,9 +245,22 @@ public sealed class StockMovementPoster
         {
             costEntry.State = EntityState.Detached;
         }
+
+        // D-14: the inbound path runs the BackorderAllocator, which adds Reservation
+        // rows and updates Backorder rows. Nothing was committed (SaveChanges threw),
+        // so detach every tracked Reservation/Backorder before the retry re-reads them
+        // fresh from the database — otherwise the retry would re-add duplicates.
+        foreach (var reservationEntry in _db.ChangeTracker.Entries<Reservation>().ToList())
+        {
+            reservationEntry.State = EntityState.Detached;
+        }
+        foreach (var backorderEntry in _db.ChangeTracker.Entries<Backorder>().ToList())
+        {
+            backorderEntry.State = EntityState.Detached;
+        }
     }
 
-    private async Task PostInternalAsync(StockMovement movement, CancellationToken ct)
+    private async Task PostInternalAsync(StockMovement movement, bool consumeReservation, CancellationToken ct)
     {
         StockBalance? existing = await _db.StockBalances
             .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {movement.ProductId} AND WarehouseId = {movement.WarehouseId} AND LocationId = {movement.LocationId}")
@@ -253,6 +291,14 @@ public sealed class StockMovementPoster
             {
                 throw new InvalidOperationException("Negative stock not allowed (INV-NEG).");
             }
+            // D-14: outbound movements (Issue/TransferOut/AdjustmentOut) may not
+            // consume stock that is reserved. Reservation consumption (INV-026) is
+            // the only exception — the caller already decremented Reserved.
+            if (!consumeReservation && movement.Qty < 0 && newOnHand - existing.Reserved < 0)
+            {
+                throw new InvalidOperationException(
+                    "Cannot issue/transfer/adjust reserved stock; available = OnHand - Reserved (INV-020, D-14).");
+            }
             existing.OnHand = newOnHand;
             existing.UpdatedAt = movement.CreatedAt;
         }
@@ -260,6 +306,15 @@ public sealed class StockMovementPoster
         ProductCost productCost = await GetOrCreateProductCostAsync(movement, ct);
         ApplyWacLogic(movement, productCost);
         productCost.UpdatedAt = movement.CreatedAt;
+
+        // D-14 §3a: any stock increase must re-allocate to the oldest pending demand
+        // (FIFO, INV-022) in the SAME ambient transaction and balance-lock protocol.
+        // The allocator only mutates the context; the SaveChanges below persists the
+        // movement, the balance change and the allocation atomically.
+        if (movement.Qty > 0m)
+        {
+            await BackorderAllocator.AllocateAsync(_db, _locationQuery, movement.ProductId, movement.WarehouseId, ct);
+        }
 
         _db.StockMovements.Add(movement);
         await _db.SaveChangesAsync(ct);

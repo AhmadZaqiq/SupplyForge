@@ -118,6 +118,74 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                     b.ToTable("AdjustmentLine", "inventory");
                 });
 
+            modelBuilder.Entity("SupplyForge.Inventory.Domain.Backorder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("AllocatedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("LocationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("Priority")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Qty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SalesOrderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SalesOrderLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SellingBranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SalesOrderId", "Status");
+
+                    b.HasIndex("SalesOrderLineId", "Status");
+
+                    b.HasIndex("ProductId", "WarehouseId", "Status", "Priority");
+
+                    b.ToTable("Backorder", "inventory", t =>
+                        {
+                            t.HasCheckConstraint("CK_Backorder_Allocated_Lte_Qty", "[AllocatedQty] <= [Qty]");
+
+                            t.HasCheckConstraint("CK_Backorder_Allocated_NonNegative", "[AllocatedQty] >= 0");
+
+                            t.HasCheckConstraint("CK_Backorder_Qty_Positive", "[Qty] > 0");
+                        });
+                });
+
             modelBuilder.Entity("SupplyForge.Inventory.Domain.IncomingProjection", b =>
                 {
                     b.Property<Guid>("IncomingProjectionId")
@@ -311,6 +379,66 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                     b.ToTable("ReorderPoint", "inventory");
                 });
 
+            modelBuilder.Entity("SupplyForge.Inventory.Domain.Reservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("Priority")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Qty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SalesOrderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SalesOrderLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SellingBranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SalesOrderId", "Status");
+
+                    b.HasIndex("SalesOrderLineId", "Status");
+
+                    b.HasIndex("ProductId", "WarehouseId", "Status", "Priority");
+
+                    b.ToTable("Reservation", "inventory", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservation_Qty_Positive", "[Qty] > 0");
+                        });
+                });
+
             modelBuilder.Entity("SupplyForge.Inventory.Domain.StockBalance", b =>
                 {
                     b.Property<Guid>("ProductId")
@@ -329,6 +457,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<decimal>("Reserved")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -343,6 +475,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                     b.ToTable("StockBalance", "inventory", t =>
                         {
                             t.HasCheckConstraint("CK_StockBalance_OnHand_NonNegative", "[OnHand] >= 0");
+
+                            t.HasCheckConstraint("CK_StockBalance_Reserved_Lte_OnHand", "[Reserved] <= [OnHand]");
+
+                            t.HasCheckConstraint("CK_StockBalance_Reserved_NonNegative", "[Reserved] >= 0");
                         });
                 });
 
@@ -426,14 +562,14 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                     b.Property<Guid?>("ApprovedByUserId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<Guid?>("CreatedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<Guid>("BranchId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid?>("DestBranchId")
                         .HasColumnType("uniqueidentifier");

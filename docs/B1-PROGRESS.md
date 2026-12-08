@@ -117,6 +117,6 @@ are **documented, not implemented**. Unrelated B1 work continues where possible.
 ## 6. Git safety
 
 - **Do not commit, push, merge, or apply migrations** without explicit owner approval.
-- All B1+B2 work is uncommitted on disk (branch `fix/plt-032-failclosed`).
+- B1+B2 work is **committed** on branch `fix/plt-032-failclosed` at `1c4656d` (the earlier "uncommitted" note is obsolete). Stabilization edits on top of `1c4656d` are uncommitted on disk.
 - Model snapshot: `FinanceDbContextModelSnapshot.cs` updated.
 - No migration applied to shared dev DB.

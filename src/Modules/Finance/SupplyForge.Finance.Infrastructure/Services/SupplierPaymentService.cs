@@ -168,10 +168,14 @@ public sealed class SupplierPaymentService
     /// FIN-047: Requires finance.payment.allocate + branch scope; cross-branch requires finance.payment.cross_branch.
     /// FIN-CALC-14: Allocation to an invoice ≤ invoice open balance.
     /// FIN-CALC-15: Σ allocations ≤ payment amount.
+    /// IDEM-01..06: scoped key, replay of the original result on completion, payload-mismatch reject.
+    /// Concurrency: a per-invoice UPDLOCK serializes every open-balance change; the invoice
+    /// RowVersion is also advanced on every allocation as an optimistic backstop.
     /// </summary>
     public async Task<IReadOnlyList<SupplierPaymentAllocation>> AllocatePaymentAsync(
         Guid paymentId,
         IEnumerable<(Guid SupplierInvoiceId, decimal Amount)> allocations,
+        string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
     {
         var allocationList = allocations.ToList();
@@ -181,74 +185,140 @@ public sealed class SupplierPaymentService
         if (allocationList.Any(a => a.Amount <= 0))
             throw new ArgumentException("Allocation amounts must be positive.", nameof(allocations));
 
-        await using var session = await _sessionFactory.BeginAsync(cancellationToken);
+        // ---- Authorization is validated BEFORE any idempotency replay, so a
+        // completed-key replay can never return allocation data to a caller that
+        // currently lacks recording-branch access, finance.payment.allocate, or the
+        // invoice-branch / cross-branch permission (FIN-047/049; review Priority 1). ----
+        var paymentAuth = await _db.SupplierPayments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken)
+            ?? throw new InvalidOperationException($"Supplier payment {paymentId} not found.");
+
+        _branchGuard.RequireAccess(paymentAuth.RecordingBranchId);
+
+        if (paymentAuth.Status == SupplierPaymentStatus.Reversed)
+            throw new InvalidOperationException($"Payment {paymentId} is reversed and cannot be allocated.");
+
+        if (!await _permissionResolver.HasPermissionAsync(
+                _currentUser.UserId ?? Guid.Empty,
+                PermissionCodes.FinancePaymentAllocate,
+                cancellationToken))
+        {
+            throw new InvalidOperationException($"Missing permission {PermissionCodes.FinancePaymentAllocate}.");
+        }
+
+        var seenInvoiceIds = new HashSet<Guid>();
+        foreach (var (invoiceId, _) in allocationList)
+        {
+            if (!seenInvoiceIds.Add(invoiceId))
+                throw new InvalidOperationException($"Duplicate invoice {invoiceId} in allocation list.");
+
+            var invoiceAuth = await _db.SupplierInvoices
+                .AsNoTracking()
+                .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
+                ?? throw new InvalidOperationException($"Supplier invoice {invoiceId} not found.");
+
+            _branchGuard.RequireAccess(invoiceAuth.BranchId);
+
+            // Cross-branch allocation needs the distinct cross_branch permission;
+            // access to both branches alone is not sufficient (FIN-047/050b, TD-8).
+            if (invoiceAuth.BranchId != paymentAuth.RecordingBranchId &&
+                !await _permissionResolver.HasPermissionAsync(
+                    _currentUser.UserId ?? Guid.Empty,
+                    PermissionCodes.FinancePaymentCrossBranch,
+                    cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    $"Missing permission {PermissionCodes.FinancePaymentCrossBranch} for cross-branch allocation " +
+                    $"from payment branch {paymentAuth.RecordingBranchId} to invoice branch {invoiceAuth.BranchId}.");
+            }
+
+            if (invoiceAuth.SupplierId != paymentAuth.SupplierId)
+                throw new InvalidOperationException(
+                    $"Invoice {invoiceId} belongs to supplier {invoiceAuth.SupplierId}, payment is for supplier {paymentAuth.SupplierId}.");
+
+            if (invoiceAuth.Status != SupplierInvoiceStatus.Approved &&
+                invoiceAuth.Status != SupplierInvoiceStatus.PartiallyPaid)
+            {
+                throw new InvalidOperationException(
+                    $"Invoice {invoiceId} is in {invoiceAuth.Status} status; only Approved or PartiallyPaid invoices can be allocated.");
+            }
+        }
+
+        // ---- IDEM-01..06: key scoped by operation + user + logical resource (IDEM-02).
+        // A completed claim replays the exact original allocation result (IDEM-03);
+        // a concurrent same-key request waits for the winner and replays (IDEM-05);
+        // a same-key different-payload request is rejected (IDEM-04). ----
+        string? claimKey = null;
+        var payloadHash = ComputeHash(
+            paymentId,
+            string.Join(";", allocationList.Select(a => $"{a.SupplierInvoiceId}:{a.Amount}")));
+        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            claimKey = BuildAllocationIdempotencyKey(_currentUser.UserId, paymentId, idempotencyKey);
+            var claim = await _idempotency.TryClaimOrReplayAsync(
+                claimKey, payloadHash, cancellationToken: cancellationToken);
+            switch (claim.Status)
+            {
+                case IdempotencyClaimStatus.AlreadyCompleted:
+                    return await ReplayAllocationsAsync(paymentId, claim.ResponseSnapshotJson, cancellationToken);
+                case IdempotencyClaimStatus.PayloadMismatch:
+                    throw new InvalidOperationException(
+                        "Idempotency payload mismatch on payment allocation (IDEM-04).");
+                case IdempotencyClaimStatus.InProgress:
+                    // The winner is still executing after the wait window (IDEM-05).
+                    throw new InvalidOperationException(
+                        "A concurrent request is still allocating this payment (IDEM-05); retry with the same key.");
+            }
+        }
+
+        // ---- Begin the transaction. A failure here must not leave a permanently
+        // stuck InProgress claim (review Priority 3). ----
+        IDbSession session;
+        try
+        {
+            session = await _sessionFactory.BeginAsync(cancellationToken);
+        }
+        catch
+        {
+            if (claimKey != null)
+                await _idempotency.ReleaseAsync(claimKey, cancellationToken);
+            throw;
+        }
 
         try
         {
+            // Priority 2: serialize every operation that changes an invoice's open
+            // payable balance by taking a pessimistic UPDLOCK on each invoice row in
+            // a stable (sorted) order — deadlock-free. The lock is held until the
+            // ambient transaction commits or rolls back.
+            await AcquireInvoiceLocksAsync(seenInvoiceIds, cancellationToken);
+
             var payment = await _db.SupplierPayments
-                .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+                .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken)
+                ?? throw new InvalidOperationException($"Supplier payment {paymentId} not found.");
 
-            if (payment == null)
-                throw new InvalidOperationException($"Supplier payment {paymentId} not found.");
-
-            _branchGuard.RequireAccess(payment.RecordingBranchId);
-
+            // Re-check under the lock: the payment may have been reversed between the
+            // authorization read and this transaction (TOCTOU). A reversed payment must
+            // never be allocated.
             if (payment.Status == SupplierPaymentStatus.Reversed)
                 throw new InvalidOperationException($"Payment {paymentId} is reversed and cannot be allocated.");
-
-            if (!await _permissionResolver.HasPermissionAsync(
-                    _currentUser.UserId ?? Guid.Empty,
-                    PermissionCodes.FinancePaymentAllocate,
-                    cancellationToken))
-            {
-                throw new InvalidOperationException($"Missing permission {PermissionCodes.FinancePaymentAllocate}.");
-            }
 
             var totalAllocated = allocationList.Sum(a => a.Amount);
             if (totalAllocated > payment.UnallocatedAmount)
                 throw new InvalidOperationException(
                     $"Total allocations {totalAllocated:C} exceed unallocated amount {payment.UnallocatedAmount:C} on payment {paymentId}.");
 
-            // FIN-CALC-15: Σ allocations ≤ payment amount (already implied by UnallocatedAmount check)
-            // FIN-CALC-14: each allocation ≤ invoice open balance
+            // FIN-CALC-14: each allocation ≤ invoice open balance (re-read under lock).
             var invoiceAllocations = new List<(Guid InvoiceId, decimal Amount, SupplierInvoice Invoice, decimal OpenBalance)>();
-            var seenInvoiceIds = new HashSet<Guid>();
-
             foreach (var (invoiceId, allocAmount) in allocationList)
             {
-                if (seenInvoiceIds.Contains(invoiceId))
-                    throw new InvalidOperationException($"Duplicate invoice {invoiceId} in allocation list.");
-
-                seenInvoiceIds.Add(invoiceId);
-
                 var invoice = await _db.SupplierInvoices
-                    .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
+                    ?? throw new InvalidOperationException($"Supplier invoice {invoiceId} not found.");
 
-                if (invoice == null)
-                    throw new InvalidOperationException($"Supplier invoice {invoiceId} not found.");
-
-                _branchGuard.RequireAccess(invoice.BranchId);
-
-                // Cross-branch check (FIN-047, FIN-052)
-                if (invoice.BranchId != payment.RecordingBranchId)
-                {
-                    if (!await _permissionResolver.HasPermissionAsync(
-                            _currentUser.UserId ?? Guid.Empty,
-                            PermissionCodes.FinancePaymentCrossBranch,
-                            cancellationToken))
-                    {
-                        throw new InvalidOperationException(
-                            $"Missing permission {PermissionCodes.FinancePaymentCrossBranch} for cross-branch allocation " +
-                            $"from payment branch {payment.RecordingBranchId} to invoice branch {invoice.BranchId}.");
-                    }
-                }
-
-                // Supplier must match (no cross-supplier allocation)
-                if (invoice.SupplierId != payment.SupplierId)
-                    throw new InvalidOperationException(
-                        $"Invoice {invoiceId} belongs to supplier {invoice.SupplierId}, payment is for supplier {payment.SupplierId}.");
-
-                // Invoice must be in a payable status
+                // Re-check status under the lock (TOCTOU): the invoice may have been
+                // paid, cancelled or disputed between the authorization read and here.
                 if (invoice.Status != SupplierInvoiceStatus.Approved &&
                     invoice.Status != SupplierInvoiceStatus.PartiallyPaid)
                 {
@@ -256,8 +326,7 @@ public sealed class SupplierPaymentService
                         $"Invoice {invoiceId} is in {invoice.Status} status; only Approved or PartiallyPaid invoices can be allocated.");
                 }
 
-                // FIN-CALC-14: allocation ≤ invoice open balance
-                var openBalance = await ComputeInvoiceOpenBalanceAsync(invoiceId, cancellationToken);
+                var openBalance = await ComputeOpenBalanceAsync(invoice, cancellationToken);
                 if (allocAmount > openBalance)
                     throw new InvalidOperationException(
                         $"Allocation {allocAmount:C} to invoice {invoiceId} exceeds open balance {openBalance:C}.");
@@ -265,7 +334,7 @@ public sealed class SupplierPaymentService
                 invoiceAllocations.Add((invoiceId, allocAmount, invoice, openBalance));
             }
 
-            // Apply allocations
+            var created = new List<SupplierPaymentAllocation>();
             foreach (var (invoiceId, allocAmount, invoice, openBalance) in invoiceAllocations)
             {
                 var allocation = new SupplierPaymentAllocation
@@ -277,17 +346,38 @@ public sealed class SupplierPaymentService
                     AllocatedAt = DateTimeOffset.UtcNow,
                 };
                 _db.SupplierPaymentAllocations.Add(allocation);
+                created.Add(allocation);
+
+                // FIN-047: audit every cross-branch allocation with full detail
+                // (PLT-040/043: actor, payment id, invoice id, both branches, correlation id).
+                if (invoice.BranchId != payment.RecordingBranchId)
+                {
+                    await _audit.WriteAsync(
+                        "User", _currentUser.UserId?.ToString(), "SupplierPaymentCrossBranchAllocated",
+                        "SupplierPaymentAllocation", allocation.Id.ToString(),
+                        payment.RecordingBranchId.ToString(),
+                        $"paymentId={paymentId}; invoiceId={invoiceId}; recordingBranchId={payment.RecordingBranchId}; " +
+                        $"invoiceBranchId={invoice.BranchId}; correlationId={_correlationIdProvider.GetCorrelationId()}; amount={allocAmount}",
+                        cancellationToken);
+                }
 
                 payment.UnallocatedAmount -= allocAmount;
 
-                // Update invoice status: Approved → PartiallyPaid → Paid
+                // Advance the invoice RowVersion on EVERY allocation (not only on a
+                // status change) — the optimistic backstop that closes the
+                // PartiallyPaid over-allocation race even without the UPDLOCK.
                 var newStatus = allocAmount >= openBalance
                     ? SupplierInvoiceStatus.Paid
                     : SupplierInvoiceStatus.PartiallyPaid;
-
-                if (invoice.Status != newStatus)
+                var oldStatus = invoice.Status;
+                invoice.Status = newStatus;
+                invoice.UpdatedAt = DateTimeOffset.UtcNow;
+                if (oldStatus != newStatus)
                 {
-                    await TransitionInvoiceStatusAsync(invoice.Id, newStatus, cancellationToken);
+                    await _audit.WriteAsync(
+                        "User", _currentUser.UserId?.ToString(), "SupplierInvoiceStatusTransition",
+                        "SupplierInvoice", invoiceId.ToString(), invoice.BranchId.ToString(),
+                        $"{oldStatus} → {newStatus}; reason: Payment allocation", cancellationToken);
                 }
             }
 
@@ -306,15 +396,25 @@ public sealed class SupplierPaymentService
                 cancellationToken);
 
             await _db.SaveChangesAsync(cancellationToken);
+            if (claimKey != null)
+                await _idempotency.CompleteAsync(claimKey, SerializeAllocations(created), cancellationToken);
             await session.CommitAsync(cancellationToken);
 
-            return _db.SupplierPaymentAllocations
-                .Where(a => a.PaymentId == paymentId)
-                .ToList();
+            return created;
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(cancellationToken);
+            if (claimKey != null)
+                await _idempotency.ReleaseAsync(claimKey, cancellationToken);
+            throw new InvalidOperationException(
+                $"Payment {paymentId} was modified concurrently; allocation rejected (concurrency conflict).", ex);
         }
         catch
         {
             await session.RollbackAsync(cancellationToken);
+            if (claimKey != null)
+                await _idempotency.ReleaseAsync(claimKey, cancellationToken);
             throw;
         }
     }
@@ -363,6 +463,10 @@ public sealed class SupplierPaymentService
                 .ToListAsync(cancellationToken);
 
             var affectedInvoiceIds = allocations.Select(a => a.SupplierInvoiceId).Distinct().ToList();
+
+            // Priority 2: serialize with concurrent allocations / credit notes that
+            // change the same invoice's open balance before restoring it here.
+            await AcquireInvoiceLocksAsync(affectedInvoiceIds, cancellationToken);
 
             // Calculate remaining allocations per invoice from OTHER payments (before removing this one)
             var remainingCounts = new Dictionary<Guid, int>();
@@ -426,53 +530,118 @@ public sealed class SupplierPaymentService
         }
     }
 
-    private async Task<decimal> ComputeInvoiceOpenBalanceAsync(
-        Guid invoiceId,
+    /// <summary>
+    /// Priority 2: pessimistic per-invoice serialization. Takes a UPDLOCK+ROWLOCK on
+    /// each invoice row in a stable (sorted) order so concurrent allocations,
+    /// reversals, and credit-note applications that change the same invoice's open
+    /// payable balance cannot interleave. The lock is held until the ambient
+    /// transaction ends. Raw SQL bypasses the branch query filter on purpose — the
+    /// caller has already been authorized above.
+    /// </summary>
+    private async Task AcquireInvoiceLocksAsync(
+        IEnumerable<Guid> invoiceIds,
         CancellationToken cancellationToken)
     {
-        var invoice = await _db.SupplierInvoices
-            .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+        // The InMemory provider (unit tests) has no row locks; the RowVersion
+        // backstop still applies. Only a relational provider supports UPDLOCK.
+        if (!_db.Database.IsRelational())
+            return;
 
-        if (invoice == null)
-            return 0m;
+        foreach (var id in invoiceIds.OrderBy(x => x))
+        {
+            await _db.Database.ExecuteSqlRawAsync(
+                "SELECT Id FROM [finance].[SupplierInvoice] WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}",
+                id);
+        }
+    }
 
+    /// <summary>
+    /// FIN-CALC-14 open balance for an already-loaded invoice: total − allocations −
+    /// net credits (credits reduce payable, debits increase it). Must be called while
+    /// holding the invoice lock.
+    /// </summary>
+    private async Task<decimal> ComputeOpenBalanceAsync(
+        SupplierInvoice invoice,
+        CancellationToken cancellationToken)
+    {
         var totalAllocated = await _db.SupplierPaymentAllocations
-            .Where(a => a.SupplierInvoiceId == invoiceId)
+            .Where(a => a.SupplierInvoiceId == invoice.Id)
             .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
 
-        // Net credits: credits reduce payable, debits increase payable
         var netCredits = await _db.CreditNotes
-            .Where(c => c.SupplierInvoiceId == invoiceId
+            .Where(c => c.SupplierInvoiceId == invoice.Id
                      && (c.Status == CreditNoteStatus.Issued || c.Status == CreditNoteStatus.Applied))
             .SumAsync(c => c.Type == CreditNoteType.Credit ? (decimal?)c.Amount : -(decimal?)c.Amount, cancellationToken) ?? 0m;
 
         return invoice.TotalAmount - totalAllocated - netCredits;
     }
 
-    private async Task TransitionInvoiceStatusAsync(
-        Guid invoiceId,
-        SupplierInvoiceStatus newStatus,
+    /// <summary>
+    /// IDEM-03: return the exact original allocation result. Prefers the persisted
+    /// response snapshot; falls back to the current rows if the snapshot is absent
+    /// (e.g. a claim written by an older build).
+    /// </summary>
+    private async Task<IReadOnlyList<SupplierPaymentAllocation>> ReplayAllocationsAsync(
+        Guid paymentId,
+        string? snapshotJson,
         CancellationToken cancellationToken)
     {
-        // Use the existing SupplierInvoiceStatusService pattern inline to avoid circular dependency
-        var invoice = await _db.SupplierInvoices
-            .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(snapshotJson))
+        {
+            try
+            {
+                var items = System.Text.Json.JsonSerializer
+                    .Deserialize<List<AllocationSnapshot>>(snapshotJson);
+                if (items is not null)
+                {
+                    return items
+                        .Select(i => new SupplierPaymentAllocation
+                        {
+                            Id = i.Id,
+                            PaymentId = i.PaymentId,
+                            SupplierInvoiceId = i.SupplierInvoiceId,
+                            Amount = i.Amount,
+                            AllocatedAt = i.AllocatedAt,
+                        })
+                        .ToList();
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Corrupt/legacy snapshot — fall through to the authoritative rows.
+            }
+        }
 
-        if (invoice == null)
-            throw new InvalidOperationException($"Supplier invoice {invoiceId} not found.");
-
-        var oldStatus = invoice.Status;
-        invoice.Status = newStatus;
-        invoice.UpdatedAt = DateTimeOffset.UtcNow;
-
-        await _audit.WriteAsync(
-            "User", _currentUser.UserId?.ToString(), "SupplierInvoiceStatusTransition",
-            "SupplierInvoice", invoiceId.ToString(), invoice.BranchId.ToString(),
-            $"{oldStatus} → {newStatus}; reason: Payment allocation", cancellationToken);
+        return await _db.SupplierPaymentAllocations
+            .Where(a => a.PaymentId == paymentId)
+            .ToListAsync(cancellationToken);
     }
+
+    private static string SerializeAllocations(IEnumerable<SupplierPaymentAllocation> allocations) =>
+        System.Text.Json.JsonSerializer.Serialize(
+            allocations
+                .Select(a => new AllocationSnapshot(a.Id, a.PaymentId, a.SupplierInvoiceId, a.Amount, a.AllocatedAt))
+                .ToList());
+
+    private sealed record AllocationSnapshot(
+        Guid Id,
+        Guid PaymentId,
+        Guid SupplierInvoiceId,
+        decimal Amount,
+        DateTimeOffset AllocatedAt);
 
     private static string BuildIdempotencyKey(string idempotencyKey) =>
         $"supplier-payment:{idempotencyKey}";
+
+    /// <summary>
+    /// IDEM-02: scope the key by operation type + user/client + logical resource
+    /// (the payment), so the same client key cannot collide across users or payments.
+    /// </summary>
+    private static string BuildAllocationIdempotencyKey(
+        Guid? userId,
+        Guid paymentId,
+        string idempotencyKey) =>
+        $"supplier-payment-allocation:{(userId?.ToString() ?? "anon")}:{paymentId}:{idempotencyKey}";
 
     private static string ComputeHash(params object?[] values)
     {

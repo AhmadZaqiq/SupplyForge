@@ -23,6 +23,63 @@ public interface IIdempotencyStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// IDEM-05: claim a key, and if another request is already executing it (InProgress),
+    /// wait for that execution to finish and replay its stored result instead of rejecting.
+    /// Exactly one execution happens; every concurrent same-key caller receives the original
+    /// result (IDEM-03/05) — no double post.
+    /// <para>
+    /// Default implementation polls <see cref="TryClaimAsync"/> until the claim leaves the
+    /// InProgress state or <paramref name="maxWait"/> elapses. If it is still InProgress at the
+    /// deadline the InProgress result is returned so the caller can decide (reject or retry).
+    /// Implementations that can wait natively may override this.
+    /// </para>
+    /// </summary>
+    async Task<IdempotencyClaimResult> TryClaimOrReplayAsync(
+        string key,
+        string payloadHash,
+        TimeSpan? maxWait = null,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + (maxWait ?? TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var result = await TryClaimAsync(key, payloadHash, cancellationToken);
+            if (result.Status != IdempotencyClaimStatus.InProgress)
+            {
+                return result;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return result;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// IDEM-06: claim a key with an explicit retention window. The completed key is
+    /// retained for at least <paramref name="retention"/> before it becomes eligible
+    /// for reclamation; the default <see cref="TryClaimAsync"/> path uses the
+    /// 72-hour default. Dispatch→invoice derived keys (IDEM-07) pass ≥ 7 days.
+    /// <para>
+    /// Default implementation delegates to <see cref="TryClaimAsync"/> — stores that
+    /// do not track expiry (e.g. in-memory fakes) inherit this and ignore retention.
+    /// The real Platform Core store overrides it to persist <c>ExpiresAt</c>.
+    /// </para>
+    /// </summary>
+    async Task<IdempotencyClaimResult> TryClaimWithRetentionAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        CancellationToken cancellationToken = default)
+    {
+        _ = retention;
+        return await TryClaimAsync(key, payloadHash, cancellationToken);
+    }
+
+    /// <summary>
     /// Mark the idempotency key as completed with the response snapshot.
     /// Called after the business operation succeeds.
     /// </summary>
@@ -43,4 +100,12 @@ public enum IdempotencyClaimStatus
     PayloadMismatch,
 }
 
-public sealed record IdempotencyClaimResult(IdempotencyClaimStatus Status);
+/// <summary>
+/// The outcome of an idempotency claim. <paramref name="ResponseSnapshotJson"/> carries the
+/// original response snapshot (IDEM-03) when <paramref name="Status"/> is
+/// <see cref="IdempotencyClaimStatus.AlreadyCompleted"/> so a replay returns the exact
+/// original result; it is null otherwise.
+/// </summary>
+public sealed record IdempotencyClaimResult(
+    IdempotencyClaimStatus Status,
+    string? ResponseSnapshotJson = null);

@@ -31,6 +31,9 @@ public sealed class AmbientDbSession : IDbSession
     private readonly DbConnection _shared;
     private readonly DbTransaction _transaction;
     private readonly IDbContextTransaction?[] _enlistments;
+    private readonly bool _nested;
+    private readonly AmbientDbSession? _owner;
+    private readonly Action? _onComplete;
     private bool _completed;
     private bool _cleaned;
 
@@ -38,16 +41,40 @@ public sealed class AmbientDbSession : IDbSession
         DbContext[] contexts,
         string[] connectionStrings,
         DbConnection shared,
-        DbTransaction transaction)
+        DbTransaction transaction,
+        Action? onComplete = null)
     {
         _contexts = contexts;
         _connectionStrings = connectionStrings;
         _shared = shared;
         _transaction = transaction;
         _enlistments = new IDbContextTransaction?[contexts.Length];
+        _nested = false;
+        _owner = null;
+        _onComplete = onComplete;
     }
 
-    public bool IsCompleted => _completed;
+    /// <summary>
+    /// A nested session joins an already-active owner session (reentrant ambient
+    /// transaction, MOD-TXN-01). It shares the owner's connection/transaction and
+    /// never commits, rolls back, or cleans up — the owner owns the transaction
+    /// lifecycle. This lets a module service (e.g. Finance credit) enlist in a
+    /// caller's ambient transaction (e.g. Sales confirm) without nesting a second
+    /// connection/transaction.
+    /// </summary>
+    internal AmbientDbSession(AmbientDbSession owner)
+    {
+        _nested = true;
+        _owner = owner;
+        _contexts = owner._contexts;
+        _connectionStrings = owner._connectionStrings;
+        _shared = owner._shared;
+        _transaction = owner._transaction;
+        _enlistments = Array.Empty<IDbContextTransaction?>();
+        _onComplete = null;
+    }
+
+    public bool IsCompleted => _nested ? (_owner?.IsCompleted ?? true) : _completed;
 
     /// <summary>
     /// Attaches every context to the shared connection and transaction
@@ -63,7 +90,18 @@ public sealed class AmbientDbSession : IDbSession
         }
     }
 
-    public async Task CommitAsync(CancellationToken cancellationToken = default)
+    public Task CommitAsync(CancellationToken cancellationToken = default)
+    {
+        // A nested session never commits — the owner controls the transaction.
+        if (_nested)
+        {
+            return Task.CompletedTask;
+        }
+
+        return CommitCoreAsync(cancellationToken);
+    }
+
+    private async Task CommitCoreAsync(CancellationToken cancellationToken)
     {
         if (_completed)
         {
@@ -73,9 +111,20 @@ public sealed class AmbientDbSession : IDbSession
         await _transaction.CommitAsync(cancellationToken);
         _completed = true;
         await CleanupAsync();
+        _onComplete?.Invoke();
     }
 
-    public async Task RollbackAsync(CancellationToken cancellationToken = default)
+    public Task RollbackAsync(CancellationToken cancellationToken = default)
+    {
+        if (_nested)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RollbackCoreAsync(cancellationToken);
+    }
+
+    private async Task RollbackCoreAsync(CancellationToken cancellationToken)
     {
         if (_completed)
         {
@@ -85,10 +134,19 @@ public sealed class AmbientDbSession : IDbSession
         await _transaction.RollbackAsync(cancellationToken);
         _completed = true;
         await CleanupAsync();
+        _onComplete?.Invoke();
     }
 
     public async ValueTask DisposeAsync()
     {
+        // A nested session's dispose is a no-op — the owner unwinds the shared
+        // connection/transaction exactly once.
+        if (_nested)
+        {
+            GC.SuppressFinalize(this);
+            return;
+        }
+
         if (!_completed)
         {
             try
@@ -102,6 +160,7 @@ public sealed class AmbientDbSession : IDbSession
             {
                 _completed = true;
                 await CleanupAsync();
+                _onComplete?.Invoke();
             }
         }
         else
@@ -164,6 +223,7 @@ public sealed class AmbientDbSessionFactory : IDbSessionFactory
 {
     private readonly DbContext[] _contexts;
     private readonly string[] _connectionStrings;
+    private AmbientDbSession? _active;
 
     /// <param name="contexts">
     /// Every module DbContext to enlist, in any order. The Host declares the
@@ -190,6 +250,17 @@ public sealed class AmbientDbSessionFactory : IDbSessionFactory
 
     public async Task<IDbSession> BeginAsync(CancellationToken cancellationToken = default)
     {
+        // Reentrant ambient transaction (MOD-TXN-01): if a session is already
+        // active on this (scoped) factory, join it as a nested session instead
+        // of opening a second connection/transaction. This lets a module
+        // service (e.g. Finance credit) enlist in a caller's ambient
+        // transaction (e.g. Sales confirm) so the whole operation commits or
+        // rolls back atomically. Only the owner session commits/rolls back.
+        if (_active is not null && !_active.IsCompleted)
+        {
+            return new AmbientDbSession(_active);
+        }
+
         var connectionStrings = _connectionStrings;
 
         // One shared connection ⇒ one target database. Two different strings
@@ -210,8 +281,9 @@ public sealed class AmbientDbSessionFactory : IDbSessionFactory
         {
             await shared.OpenAsync(cancellationToken);
             var transaction = await shared.BeginTransactionAsync(cancellationToken);
-            session = new AmbientDbSession(_contexts, connectionStrings, shared, transaction);
+            session = new AmbientDbSession(_contexts, connectionStrings, shared, transaction, OnOwnerComplete);
             await session.JoinAsync(cancellationToken);
+            _active = session;
             return session;
         }
         catch
@@ -233,6 +305,8 @@ public sealed class AmbientDbSessionFactory : IDbSessionFactory
             throw;
         }
     }
+
+    private void OnOwnerComplete() => _active = null;
 
     private static string RequireConnectionString(string? connectionString) =>
         !string.IsNullOrEmpty(connectionString)

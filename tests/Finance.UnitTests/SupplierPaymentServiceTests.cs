@@ -57,7 +57,7 @@ public sealed class SupplierPaymentServiceTests
 
     private sealed class FakeCorrelationIdProvider : ICorrelationIdProvider
     {
-        public string? GetCorrelationId() => null;
+        public string? GetCorrelationId() => "corr-fixed-001";
     }
 
     private sealed class FakeBranchGuard : IBranchGuard
@@ -97,22 +97,43 @@ public sealed class SupplierPaymentServiceTests
         }
     }
 
+    /// <summary>Fails the Nth BeginAsync, then behaves like the normal fake factory.</summary>
+    private sealed class OnceThrowingSessionFactory : IDbSessionFactory
+    {
+        private readonly IDbSessionFactory _inner = new FakeSessionFactory();
+        private readonly int _throwOnCall;
+        private int _call;
+        public OnceThrowingSessionFactory(int throwOnCall) => _throwOnCall = throwOnCall;
+        public Task<IDbSession> BeginAsync(CancellationToken cancellationToken = default)
+        {
+            if (++_call == _throwOnCall)
+                throw new InvalidOperationException("simulated begin-transaction failure");
+            return _inner.BeginAsync(cancellationToken);
+        }
+    }
+
     private sealed class FakeAuditWriter : IAuditWriter
     {
         public List<string> Writes { get; } = new();
+        public List<AuditEntry> Entries { get; } = new();
         public Task WriteAsync(
             string actorType, string? actorId, string action, string? entityType,
             string? entityId, string? branchId, string? detailsJson,
             CancellationToken cancellationToken = default)
         {
             Writes.Add($"{action}:{entityType}:{entityId}:{detailsJson}");
+            Entries.Add(new AuditEntry(actorType, actorId, action, entityType, entityId, branchId, detailsJson));
             return Task.CompletedTask;
         }
+
+        public sealed record AuditEntry(
+            string ActorType, string? ActorId, string Action, string? EntityType,
+            string? EntityId, string? BranchId, string? DetailsJson);
     }
 
     private sealed class FakeIdempotencyStore : IIdempotencyStore
     {
-        private readonly Dictionary<string, (string PayloadHash, bool Completed)> _store = new();
+        private readonly Dictionary<string, (string PayloadHash, bool Completed, string? Snapshot)> _store = new();
         public Task<IdempotencyClaimResult> TryClaimAsync(
             string key, string payloadHash, CancellationToken cancellationToken = default)
         {
@@ -122,19 +143,20 @@ public sealed class SupplierPaymentServiceTests
                 {
                     if (existing.PayloadHash != payloadHash)
                         return Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.PayloadMismatch));
-                    return Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.AlreadyCompleted));
+                    return Task.FromResult(
+                        new IdempotencyClaimResult(IdempotencyClaimStatus.AlreadyCompleted, existing.Snapshot));
                 }
                 if (existing.PayloadHash != payloadHash)
                     return Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.PayloadMismatch));
                 return Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.InProgress));
             }
-            _store[key] = (payloadHash, false);
+            _store[key] = (payloadHash, false, null);
             return Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.Claimed));
         }
         public Task CompleteAsync(string key, string? responseSnapshotJson, CancellationToken cancellationToken = default)
         {
             if (_store.ContainsKey(key))
-                _store[key] = (_store[key].PayloadHash, true);
+                _store[key] = (_store[key].PayloadHash, true, responseSnapshotJson);
             return Task.CompletedTask;
         }
         public Task ReleaseAsync(string key, CancellationToken cancellationToken = default)
@@ -150,11 +172,12 @@ public sealed class SupplierPaymentServiceTests
         FakePermissionResolver? permissionResolver = null,
         FakeBranchGuard? branchGuard = null,
         FakeAuditWriter? auditWriter = null,
-        FakeIdempotencyStore? idempotencyStore = null)
+        FakeIdempotencyStore? idempotencyStore = null,
+        Guid? userId = null)
     {
         return new SupplierPaymentService(
             db,
-            new FakeCurrentUser(Guid.NewGuid()),
+            new FakeCurrentUser(userId ?? Guid.NewGuid()),
             permissionResolver ?? new FakePermissionResolver { GrantAll = true },
             new FakeCorrelationIdProvider(),
             new FakeSessionFactory(),
@@ -704,6 +727,267 @@ public sealed class SupplierPaymentServiceTests
             supplierId, branchId, paymentDate, "Transfer", "REF-DUP", 500m, "idem-022");
 
         Assert.Contains(auditWriter.Writes, w => w.Contains("PaymentDuplicateWarning"));
+    }
+
+    #endregion
+
+    #region FIN-047: Cross-branch allocation audit detail
+
+    [Fact]
+    public async Task FIN_047_AllocatePayment_CrossBranch_WritesDetailedAudit()
+    {
+        await using var db = NewContext();
+        var paymentBranch = Guid.NewGuid();
+        var invoiceBranch = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, invoiceBranch, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var fullService = BuildService(db, paymentBranch, permissionResolver: new FakePermissionResolver { GrantAll = true });
+        var payment = await fullService.RecordPaymentAsync(
+            supplierId, paymentBranch, DateTimeOffset.UtcNow, "Transfer", "REF-AUD", 300m, "idem-aud");
+
+        var auditWriter = new FakeAuditWriter();
+        var service = new SupplierPaymentService(
+            db,
+            new FakeCurrentUser(Guid.NewGuid()),
+            new FakePermissionResolver { GrantAll = true },
+            new FakeCorrelationIdProvider(),
+            new FakeSessionFactory(),
+            new FakeBranchGuard(new[] { paymentBranch, invoiceBranch }),
+            auditWriter,
+            new FakeIdempotencyStore());
+
+        await service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 300m) });
+
+        var crossAudit = auditWriter.Entries.FirstOrDefault(e => e.Action == "SupplierPaymentCrossBranchAllocated");
+        Assert.NotNull(crossAudit);
+        // Priority 4: assert the real actor, branch metadata and a non-null correlation id.
+        Assert.Equal("User", crossAudit!.ActorType);
+        Assert.NotNull(crossAudit.ActorId);
+        Assert.Equal(paymentBranch.ToString(), crossAudit.BranchId);
+        Assert.Contains($"paymentId={payment.Id}", crossAudit.DetailsJson);
+        Assert.Contains($"invoiceId={invoiceId}", crossAudit.DetailsJson);
+        Assert.Contains($"recordingBranchId={paymentBranch}", crossAudit.DetailsJson);
+        Assert.Contains($"invoiceBranchId={invoiceBranch}", crossAudit.DetailsJson);
+        Assert.Contains("correlationId=corr-fixed-001", crossAudit.DetailsJson);
+    }
+
+    [Fact]
+    public async Task FIN_047_AllocatePayment_SameBranch_DoesNotWriteCrossBranchAudit()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var fullService = BuildService(db, branchId);
+        var payment = await fullService.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-SAME", 300m, "idem-same");
+
+        var auditWriter = new FakeAuditWriter();
+        var service = BuildService(db, branchId, auditWriter: auditWriter);
+        await service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 300m) });
+
+        Assert.DoesNotContain(auditWriter.Writes, w => w.Contains("SupplierPaymentCrossBranchAllocated"));
+    }
+
+    #endregion
+
+    #region IDEM: Allocation idempotency
+
+    [Fact]
+    public async Task IDEM_AllocatePayment_SameKey_ReturnsExistingAllocations()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var service = BuildService(db, branchId);
+        var payment = await service.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-IDEM", 300m, "idem-rec");
+
+        var first = await service.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "alloc-1");
+        var second = await service.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "alloc-1");
+
+        Assert.Single(first);
+        Assert.Single(second);
+        Assert.Equal(first[0].Id, second[0].Id);
+        // No double-allocation: only one allocation row exists.
+        Assert.Single(db.SupplierPaymentAllocations.Where(a => a.PaymentId == payment.Id));
+    }
+
+    [Fact]
+    public async Task IDEM_AllocatePayment_PayloadMismatch_Rejected()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 1000m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var service = BuildService(db, branchId);
+        var payment = await service.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-PM", 900m, "idem-pm");
+
+        await service.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "alloc-pm");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocatePaymentAsync(
+                payment.Id, new[] { (invoiceId, 400m) }, idempotencyKey: "alloc-pm"));
+    }
+
+    [Fact]
+    public async Task IDEM_05_TryClaimOrReplay_ConcurrentSameKey_ReplaysOriginalResult()
+    {
+        // Priority 3: a concurrent same-key request must receive the original result
+        // replay (IDEM-05), not an InProgress rejection.
+        var store = new FakeIdempotencyStore();
+        IIdempotencyStore storeIface = store;
+        var key = "replay-key";
+        var hash = "hash-1";
+
+        var claim = await storeIface.TryClaimAsync(key, hash);
+        Assert.Equal(IdempotencyClaimStatus.Claimed, claim.Status);
+
+        // The winner completes with a response snapshot while a concurrent caller waits.
+        var winner = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            await store.CompleteAsync(key, "{\"snapshot\":true}");
+        });
+
+        var replay = await storeIface.TryClaimOrReplayAsync(key, hash, maxWait: TimeSpan.FromSeconds(5));
+        await winner;
+
+        Assert.Equal(IdempotencyClaimStatus.AlreadyCompleted, replay.Status);
+        Assert.Equal("{\"snapshot\":true}", replay.ResponseSnapshotJson);
+    }
+
+    [Fact]
+    public async Task IDEM_BeginTransactionFailure_ReleasesClaim_NoStuckInProgress()
+    {
+        // Priority 3: a failure to begin the transaction must not leave a permanently
+        // stuck InProgress claim — a retry with the same key must be able to claim anew.
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var userId = Guid.NewGuid();
+        var sharedStore = new FakeIdempotencyStore();
+        var failing = new SupplierPaymentService(
+            db, new FakeCurrentUser(userId),
+            new FakePermissionResolver { GrantAll = true },
+            new FakeCorrelationIdProvider(),
+            new OnceThrowingSessionFactory(throwOnCall: 2),
+            new FakeBranchGuard(branchId),
+            new FakeAuditWriter(),
+            sharedStore);
+
+        var payment = await failing.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-BEGIN", 300m, "idem-begin");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            failing.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "begin-key"));
+
+        // The claim was released, so a fresh service (working session factory) can claim
+        // the same key and complete the allocation.
+        var retry = BuildService(db, branchId, idempotencyStore: sharedStore, userId: userId);
+        var allocations = await retry.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "begin-key");
+        Assert.Single(allocations);
+    }
+
+    #endregion
+
+    #region Priority 1: authorization is re-checked on the idempotency replay path
+
+    [Fact]
+    public async Task IDEM_AllocatePayment_AlreadyCompleted_ReChecksAllocatePermission_BlocksReplay()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var userId = Guid.NewGuid();
+        var sharedStore = new FakeIdempotencyStore();
+        var fullService = BuildService(db, branchId, idempotencyStore: sharedStore, userId: userId);
+        var payment = await fullService.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-AUTH1", 300m, "idem-auth1");
+        var first = await fullService.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "auth-key-1");
+        Assert.Single(first);
+
+        // Same user + same key (so the claim is AlreadyCompleted), but the allocate
+        // permission is now revoked. The replay must be rejected, not returned.
+        var restricted = BuildService(
+            db, branchId,
+            permissionResolver: new FakePermissionResolver { GrantAll = false },
+            idempotencyStore: sharedStore, userId: userId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restricted.AllocatePaymentAsync(
+                payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "auth-key-1"));
+    }
+
+    [Fact]
+    public async Task IDEM_AllocatePayment_AlreadyCompleted_ReChecksBranchAccess_BlocksReplay()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var userId = Guid.NewGuid();
+        var sharedStore = new FakeIdempotencyStore();
+        var fullService = BuildService(db, branchId, idempotencyStore: sharedStore, userId: userId);
+        var payment = await fullService.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-AUTH2", 300m, "idem-auth2");
+        await fullService.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "auth-key-2");
+
+        // Same user + same key, but the caller's branch scope no longer includes the
+        // payment's recording branch. The replay must be rejected.
+        var restricted = BuildService(
+            db, branchId,
+            branchGuard: new FakeBranchGuard(Guid.NewGuid()),
+            idempotencyStore: sharedStore, userId: userId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restricted.AllocatePaymentAsync(
+                payment.Id, new[] { (invoiceId, 300m) }, idempotencyKey: "auth-key-2"));
     }
 
     #endregion

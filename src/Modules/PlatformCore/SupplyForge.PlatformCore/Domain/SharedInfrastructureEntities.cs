@@ -72,6 +72,13 @@ public class IdempotencyKey
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+    /// <summary>
+    /// IDEM-06: when this completed key becomes eligible for reclamation.
+    /// Set at claim time to <c>now + retention</c> (default 72h; dispatch→invoice
+    /// derived keys ≥ 7 days). NULL means "unknown — never reclaim" (fail-safe:
+    /// a row with no expiry is never deleted by the cleanup sweep).
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
 }
 
 public class JobRun

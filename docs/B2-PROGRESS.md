@@ -89,20 +89,28 @@ B2 covers AP/AR depth (FIN-001…014, FIN-040…052) and customer invoice lifecy
 - **Implemented** — see Completed section above.
 
 ### FIN-041 (P1A) — Credit exposure via ICreditExposureQuery / IReserveCredit / IReleaseCredit
-- **BLOCKED** — contracts exist in Finance.Contracts, but implementation needs CustomerCreditExposure entity, CreditReservation store, credit limit config, and Sales event integration (SalesOrderConfirmed/Cancelled). Depends on CustomerInvoice domain (A3/Sales, not built).
+- **Implemented (base path)** — `CustomerCreditExposure` + `CreditReservation` entities, `CreditExposureService` (MOD-11/12/13/14/15): atomic check-and-set reserve/release, fail-closed (TD-3), idempotency (IDEM-01…05), Version concurrency token, typed rejection (OverLimit/Overdue/Blocked). `ICustomerQuery` contract + `CustomerQuery` provider (Finance reads credit limit via contract, MOD-4). Migration `B2B6FinanceCreditExposure` (file-only). 9 unit + 6 integration tests. The override path (SAL-061/OD-05/ADR-019) remains blocked and is not implemented; invoice/payment component updates (MOD-15/17) land with A3/B1 invoice processing.
 
 ### FIN-045…052 (P1B) — Cross-branch payments
-- **Not started** — payment domain now built; cross-branch allocation rules (FIN-047, FIN-049, FIN-052) are enforced within SupplierPaymentService. Next executable: formalize cross-branch payment workflows.
+- **Implemented (AP side, TD-8 default)** — `SupplierPaymentService` enforces the full cross-branch rule set: FIN-046 `RecordingBranchId` stored immutably; FIN-047 every allocation requires `finance.payment.allocate` + recording-branch scope, same-branch also invoice-owning-branch access, cross-branch additionally `finance.payment.cross_branch` (access to both branches alone insufficient); FIN-048 unallocated balance on the payment; FIN-049 404 (`BranchNotFoundException`) for out-of-scope invoices / 403 for visible-but-unauthorized; FIN-052 AP mirror. The AR/customer-payment side (FIN-045…049 primary) — `CustomerPaymentService` now records/reverses payments (FIN-030 core, 2026-12-04); **allocation to a `CustomerInvoice` remains blocked** because FIN-020's `CustomerInvoice` entity does not exist yet (not a business-decision blocker for the record/reverse core).
+- **Independent-review remediation (2026-12-04)** — four findings fixed and verified: (P1) authorization (payment recording-branch access, `finance.payment.allocate`, per-invoice branch + cross-branch permission) is now validated BEFORE the idempotency replay, so an `AlreadyCompleted` replay can never leak allocations to an unauthorized caller; (P2) a per-invoice `UPDLOCK+ROWLOCK` (stable sorted order) serializes every open-balance change across allocation, reversal, and credit-note apply/void, and the invoice `RowVersion` is advanced on EVERY allocation as an optimistic backstop — closes the PartiallyPaid over-allocation race; (P3) IDEM-02 key scoped by operation+user+payment, IDEM-03 exact original result persisted/replayed via the response snapshot, IDEM-05 concurrent same-key waits and replays (`TryClaimOrReplayAsync`), and a begin-transaction failure releases the claim (no stuck InProgress); (P4) audit assertions check actor/branch/non-null correlation id, an explicit `DbUpdateConcurrencyException`-translation test, and deterministic real-SQL-Server concurrency tests (partially-paid invoice, two payments, exactly one wins, never over-allocated). 8 unit + 3 integration tests. Full suite 976/976.
+
+### INB-042 (P1A) — Finance consumption of SupplierReturnPosted
+- **SupplierReturnExpectationService** + **SupplierReturnPostedConsumer**: Finance now consumes `SupplierReturnPosted` (published by Inbound on supplier-return ship) and records exactly one `SupplierReturnExpectation` per return (idempotent, audited, branch-safe, transactional). Migration `B2B5FinanceSupplierReturnExpectation` (file-only). 11 tests. The notification/consumption contract is complete; auto-creating a `CreditNote` is a non-blocking owner brief (`docs/OWNER-DECISIONS-REVIEW.md` §6) — manual FIN-007 is the default.
 
 ## Verification
-- Build: 0 errors / 0 warnings
+- Build: 0 errors / 0 warnings (2026-12-03)
 - Format: clean (`dotnet format --verify-no-changes` exit 0)
 - ArchitectureTests: 22/22 passed
-- Finance unit tests: 135/135 passed
-- Finance integration tests: 51/51 passed (on SQL Server throwaway DBs)
+- Finance unit tests: 167/167 passed (135 + 5 INB-042 + 9 FIN-041 + 18 FIN-030/045…052)
+- Finance integration tests: 71/71 passed (51 + 4 INB-042 + 6 FIN-041 + 9 FIN-030/045…052 + 1 NFR-011 no-double-invoice, on SQL Server throwaway DBs)
+- Full suite (2026-12-05): 977/977 passed (479 unit + 498 integration; 15 projects incl. Sales 12+7, IDEM-06 retention 8)
 - No migrations applied to shared dev DB — all file-only
 - No commits, pushes, or deployments
 
+## NFR-011 no-double-invoice (2026-12-05, hardened 2026-12-06)
+`NFR_011_Integration_ConcurrentCreateFromDispatch_NoDoubleInvoice` — deterministic gate (no timing): tx1 inserts inside an open transaction holding the FIN-028 unique `DispatchId` key (`await t1` gates); t2 attempts the same key and is asserted blocked; committing tx1 makes t2 fail with 2627 (`DbUpdateException`); exactly one row remains. `try/finally` disposes on failure. Full suite 977/977; build 0/0; format clean. Matrix rows PLT-071/FIN-005/FIN-029a/NFR-011 reconciled to Complete in `docs/OWNER-DECISIONS-REVIEW.md`.
+
 ## Next Executable
-FIN-045…052 (Cross-branch payments) — depends on payment domain (now built); next executable.
-FIN-006 remains blocked (ADR-007 not accepted). FIN-041 remains blocked (needs CustomerInvoice domain).
+FIN-030 (Customer payments, AR side of FIN-045…049) — `CustomerPaymentService` record/reverse core implemented (2026-12-04); allocation blocked on FIN-020 `CustomerInvoice`. AP side (FIN-052) complete.
+FIN-006 remains blocked (ADR-007 not accepted). FIN-041 override path (SAL-061) remains blocked (OD-05/ADR-019).

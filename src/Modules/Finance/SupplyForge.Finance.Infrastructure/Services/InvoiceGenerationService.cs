@@ -34,6 +34,12 @@ public sealed class InvoiceGenerationService
     private readonly IBranchGuard _branchGuard;
     private readonly IAuditWriter _audit;
 
+    /// <summary>
+    /// IDEM-06 / IDEM-07: dispatch→invoice derived keys are retained for at least
+    /// 7 days (longer than the 72-hour default) so a late retry cannot double-invoice.
+    /// </summary>
+    private static readonly TimeSpan DispatchToInvoiceRetention = TimeSpan.FromDays(7);
+
     public InvoiceGenerationService(
         FinanceDbContext db,
         ICurrentUser currentUser,
@@ -76,7 +82,8 @@ public sealed class InvoiceGenerationService
         string key = BuildKey(dispatchId.ToString());
         string hash = ComputeHash(dispatchId, salesOrderId, branchId, customerId);
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
+            key, hash, DispatchToInvoiceRetention, ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -140,7 +147,8 @@ public sealed class InvoiceGenerationService
 
         string key = BuildKey($"process:{invoiceGenerationId}");
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, ComputeHash(invoiceGenerationId), ct);
+        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
+            key, ComputeHash(invoiceGenerationId), DispatchToInvoiceRetention, ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -218,7 +226,8 @@ public sealed class InvoiceGenerationService
         string key = BuildKey($"retry:{dispatchId}");
         string hash = ComputeHash(dispatchId);
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
+            key, hash, DispatchToInvoiceRetention, ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -285,7 +294,8 @@ public sealed class InvoiceGenerationService
 
         string key = BuildKey($"skip:{dispatchId}");
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, ComputeHash(dispatchId, skipReason), ct);
+        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
+            key, ComputeHash(dispatchId, skipReason), DispatchToInvoiceRetention, ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:

@@ -40,6 +40,11 @@ public class FinanceDbContext : DbContext
     public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
     public DbSet<SupplierPaymentAllocation> SupplierPaymentAllocations => Set<SupplierPaymentAllocation>();
     public DbSet<SupplierPaymentReversal> SupplierPaymentReversals => Set<SupplierPaymentReversal>();
+    public DbSet<SupplierReturnExpectation> SupplierReturnExpectations => Set<SupplierReturnExpectation>();
+    public DbSet<CustomerCreditExposure> CustomerCreditExposures => Set<CustomerCreditExposure>();
+    public DbSet<CreditReservation> CreditReservations => Set<CreditReservation>();
+    public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
+    public DbSet<CustomerPaymentReversal> CustomerPaymentReversals => Set<CustomerPaymentReversal>();
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -82,6 +87,8 @@ public class FinanceDbContext : DbContext
             || ChangeTracker.Entries<CreditNote>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<CreditNoteLine>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<SupplierReturnExpectation>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
         if (!hasBranchOwned)
         {
@@ -164,6 +171,16 @@ public class FinanceDbContext : DbContext
             // the parent is validated above.
         }
 
+        foreach (var entry in ChangeTracker.Entries<SupplierReturnExpectation>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!_branchScope.CanAccess(entry.Entity.BranchId))
+            {
+                throw new InvalidOperationException(
+                    "Branch scope rejected: creating or modifying a SupplierReturnExpectation outside the caller's scope (BRN-010).");
+            }
+        }
+
         foreach (var entry in ChangeTracker.Entries<SupplierPayment>()
             .Where(e => e.State is EntityState.Added or EntityState.Modified))
         {
@@ -186,6 +203,22 @@ public class FinanceDbContext : DbContext
         {
             // Reversals inherit branch scope from their original payment.
         }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerPayment>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!_branchScope.CanAccess(entry.Entity.RecordingBranchId))
+            {
+                throw new InvalidOperationException(
+                    "Branch scope rejected: creating or modifying a CustomerPayment outside the caller's scope (BRN-010).");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerPaymentReversal>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            // Reversals inherit branch scope from their original payment.
+        }
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -194,7 +227,13 @@ public class FinanceDbContext : DbContext
 
         modelBuilder.Entity<InvoiceGeneration>(e =>
         {
-            e.ToTable("InvoiceGeneration");
+            e.ToTable("InvoiceGeneration", t =>
+            {
+                t.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid",
+                    "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped')");
+                t.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason",
+                    "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasMaxLength(20).IsRequired()
                 .HasConversion<string>(); // FIN-027 status set stored as varchar
@@ -204,10 +243,6 @@ public class FinanceDbContext : DbContext
             e.HasIndex(x => x.DispatchId).IsUnique(); // FIN-028: one row per DispatchId
             e.HasIndex(x => x.BranchId);
             e.HasIndex(x => x.Status);
-            e.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid",
-                "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped')");
-            e.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason",
-                "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
             e.HasQueryFilter(x =>
                 _branchScope.IsSystem ||
                 _branchScope.IsCompanyWide ||
@@ -216,14 +251,16 @@ public class FinanceDbContext : DbContext
 
         modelBuilder.Entity<InvoiceGenerationAttempt>(e =>
         {
-            e.ToTable("InvoiceGenerationAttempt");
+            e.ToTable("InvoiceGenerationAttempt", t =>
+            {
+                t.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid",
+                    "[Status] IN ('Succeeded', 'Failed')");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasMaxLength(20).IsRequired();
             e.Property(x => x.Error).HasMaxLength(1000);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => x.InvoiceGenerationId);
-            e.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid",
-                "[Status] IN ('Succeeded', 'Failed')");
             e.HasOne<InvoiceGeneration>()
                 .WithMany()
                 .HasForeignKey(x => x.InvoiceGenerationId)
@@ -269,7 +306,11 @@ public class FinanceDbContext : DbContext
 
         modelBuilder.Entity<SupplierInvoice>(e =>
         {
-            e.ToTable("SupplierInvoice");
+            e.ToTable("SupplierInvoice", t =>
+            {
+                t.HasCheckConstraint("CK_SupplierInvoice_Status_Valid",
+                    "[Status] IN ('Draft', 'Matched', 'Mismatch', 'Approved', 'PartiallyPaid', 'Paid', 'Disputed', 'Cancelled')");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.InvoiceNumber).HasMaxLength(100).IsRequired();
             e.Property(x => x.TaxAmount).HasColumnType("decimal(18,4)").IsRequired();
@@ -281,8 +322,6 @@ public class FinanceDbContext : DbContext
             e.HasIndex(x => x.Status);
             // FIN-002: same supplier + invoice number is unique
             e.HasIndex(x => new { x.SupplierId, x.InvoiceNumber }).IsUnique();
-            e.HasCheckConstraint("CK_SupplierInvoice_Status_Valid",
-                "[Status] IN ('Draft', 'Matched', 'Mismatch', 'Approved', 'PartiallyPaid', 'Paid', 'Disputed', 'Cancelled')");
             e.HasQueryFilter(x =>
                 _branchScope.IsSystem ||
                 _branchScope.IsCompanyWide ||
@@ -310,7 +349,13 @@ public class FinanceDbContext : DbContext
 
         modelBuilder.Entity<CreditNote>(e =>
         {
-            e.ToTable("CreditNote");
+            e.ToTable("CreditNote", t =>
+            {
+                t.HasCheckConstraint("CK_CreditNote_Type_Valid",
+                    "[Type] IN ('Credit', 'Debit')");
+                t.HasCheckConstraint("CK_CreditNote_Status_Valid",
+                    "[Status] IN ('Draft', 'Issued', 'Applied', 'Voided')");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.NoteNumber).HasMaxLength(100).IsRequired();
             e.Property(x => x.Amount).HasColumnType("decimal(18,4)").IsRequired();
@@ -326,10 +371,6 @@ public class FinanceDbContext : DbContext
             e.HasIndex(x => x.SupplierInvoiceId);
             // FIN-002-style: same supplier + note number is unique
             e.HasIndex(x => new { x.SupplierId, x.NoteNumber }).IsUnique();
-            e.HasCheckConstraint("CK_CreditNote_Type_Valid",
-                "[Type] IN ('Credit', 'Debit')");
-            e.HasCheckConstraint("CK_CreditNote_Status_Valid",
-                "[Status] IN ('Draft', 'Issued', 'Applied', 'Voided')");
             e.HasQueryFilter(x =>
                 _branchScope.IsSystem ||
                 _branchScope.IsCompanyWide ||
@@ -355,7 +396,13 @@ public class FinanceDbContext : DbContext
 
         modelBuilder.Entity<SupplierPayment>(e =>
         {
-            e.ToTable("SupplierPayment");
+            e.ToTable("SupplierPayment", t =>
+            {
+                t.HasCheckConstraint("CK_SupplierPayment_Status_Valid",
+                    "[Status] IN ('Recorded', 'PartiallyAllocated', 'FullyAllocated', 'Reversed')");
+                t.HasCheckConstraint("CK_SupplierPayment_Method_Valid",
+                    "[Method] IN ('Cash', 'Check', 'Transfer')");
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.Method).HasMaxLength(50).IsRequired();
             e.Property(x => x.Reference).HasMaxLength(100).IsRequired();
@@ -371,10 +418,6 @@ public class FinanceDbContext : DbContext
             e.HasIndex(x => x.RecordingBranchId);
             e.HasIndex(x => x.Status);
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
-            e.HasCheckConstraint("CK_SupplierPayment_Status_Valid",
-                "[Status] IN ('Recorded', 'PartiallyAllocated', 'FullyAllocated', 'Reversed')");
-            e.HasCheckConstraint("CK_SupplierPayment_Method_Valid",
-                "[Method] IN ('Cash', 'Check', 'Transfer')");
             e.HasQueryFilter(x =>
                 _branchScope.IsSystem ||
                 _branchScope.IsCompanyWide ||
@@ -411,6 +454,99 @@ public class FinanceDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(x => x.OriginalPaymentId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CustomerPayment>(e =>
+        {
+            e.ToTable("CustomerPayment", t =>
+            {
+                t.HasCheckConstraint("CK_CustomerPayment_Status_Valid",
+                    "[Status] IN ('Recorded', 'Reversed')");
+                t.HasCheckConstraint("CK_CustomerPayment_Method_Valid",
+                    "[Method] IN ('Cash', 'Check', 'Transfer')");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Method).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Reference).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Amount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.UnallocatedAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.IdempotencyKey).HasMaxLength(200).IsRequired();
+            e.Property(x => x.ReversedBy).HasMaxLength(200);
+            e.Property(x => x.ReversalReason).HasMaxLength(1000);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired()
+                .HasConversion<string>();
+            e.HasIndex(x => x.CustomerId);
+            e.HasIndex(x => x.RecordingBranchId);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => x.IdempotencyKey).IsUnique();
+            e.HasQueryFilter(x =>
+                _branchScope.IsSystem ||
+                _branchScope.IsCompanyWide ||
+                (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.RecordingBranchId)));
+        });
+
+        modelBuilder.Entity<CustomerPaymentReversal>(e =>
+        {
+            e.ToTable("CustomerPaymentReversal");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ReversalReason).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.ReversedBy).HasMaxLength(200).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.OriginalPaymentId);
+            e.HasOne<CustomerPayment>()
+                .WithMany()
+                .HasForeignKey(x => x.OriginalPaymentId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SupplierReturnExpectation>(e =>
+        {
+            e.ToTable("SupplierReturnExpectation", t =>
+            {
+                t.HasCheckConstraint("CK_SupplierReturnExpectation_Status_Valid",
+                    "[Status] IN ('Expected', 'Noted')");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CorrelationId).HasMaxLength(200);
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired()
+                .HasConversion<string>();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.BranchId);
+            e.HasIndex(x => x.Status);
+            // INB-042: exactly one expectation per supplier return (idempotent).
+            e.HasIndex(x => x.SupplierReturnId).IsUnique();
+            e.HasQueryFilter(x =>
+                _branchScope.IsSystem ||
+                _branchScope.IsCompanyWide ||
+                (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.BranchId)));
+        });
+
+        modelBuilder.Entity<CustomerCreditExposure>(e =>
+        {
+            e.ToTable("CustomerCreditExposure");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OutstandingInvoices).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.OverdueAmount).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.OpenOrderExposure).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.CreditLimit).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            // MOD-11: one authoritative exposure row per customer.
+            e.HasIndex(x => x.CustomerId).IsUnique();
+        });
+
+        modelBuilder.Entity<CreditReservation>(e =>
+        {
+            e.ToTable("CreditReservation");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ReservedAmount).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.ReleasedAmount).HasColumnType("decimal(18,2)").IsRequired();
+            e.Property(x => x.CorrelationId).HasMaxLength(200);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.CustomerId);
+            // MOD-12/14: one reservation per (customer, sales order).
+            e.HasIndex(x => new { x.CustomerId, x.SalesOrderId }).IsUnique();
         });
     }
 }
