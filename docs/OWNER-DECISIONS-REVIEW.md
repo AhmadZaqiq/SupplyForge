@@ -755,3 +755,45 @@ expectation contract INB-042 actually states. Idempotent, audited, branch-safe, 
 
 **Stays blocked:** only option (b)/(c) behaviour; the notification/consumption contract is done and
 does not block A3.
+
+## 7. Owner brief additions — FIN-020 CustomerInvoice generation gaps (B1-CLOSEOUT, 2026-12-09)
+
+No standalone FIN-020 brief file existed in the repo at 2026-12-09 (verified with
+`git ls-files`); these FIN-020 items are recorded here, following the §6 precedent, and in
+`docs/B1-PROGRESS.md` §4. Documented only — none of this was implemented in B1-CLOSEOUT, and
+FIN-020 itself stays blocked on the D-14 → Fulfillment → Dispatch → Shipping chain (`docs/DECISION-ROADMAP.md` D4).
+
+**1. Failed path is never set (FIN-037/038/039).** No production code path assigns
+`InvoiceGenerationStatus.Failed`: a 2026-12-09 grep of `src/` found only reads (the retry guard in
+`InvoiceGenerationService`, `InvoiceGenerationQueryService`, `InvoiceReconciliationQueryService`);
+tests insert `Failed` rows directly. So the FIN-037 monitoring, FIN-038 retry and FIN-039
+reconciliation `Failed` handling is currently only test-reachable.
+*Owner decision needed:* which component sets `Failed`, and when (e.g. FIN-020 `CustomerInvoice`
+creation failure inside `ProcessGenerationAsync`, or a sweep that fails stale `Pending` rows)?
+
+**2. Retry reuses the `process:{id}` idempotency key (FIN-038, IDEM-07).**
+`RetryGenerationAsync` claims `retry:{dispatchId}`, resets `Failed → NotStarted`, then delegates to
+`ProcessGenerationAsync`, which claims `invoice-generation:{user}:process:{invoiceGenerationId}`.
+If that process key is already `Completed` (the normal first-process path), the retry replays
+`AlreadyCompleted` without reprocessing and the generation stays `NotStarted`.
+*Owner decision needed:* per-attempt process key, resetting the process key on retry, or another
+scheme — to be settled together with item 1 (retry is unreachable in production until something
+sets `Failed`).
+
+**3. DB CHECK for `Succeeded ⇒ CustomerInvoiceId IS NOT NULL` (FIN-027).** B1-CLOSEOUT added the
+entity-level guard (`InvoiceGeneration.MarkSucceeded()` throws when `CustomerInvoiceId` is null)
+and fixed the `AwaitingInvoice` audit action, but deliberately did **not** add a database CHECK —
+that needs a migration and separate owner approval.
+*Owner decision needed:* approve a Finance migration adding
+`CHECK (Status <> Succeeded OR CustomerInvoiceId IS NOT NULL)` (it would also catch direct writes;
+FIN-039's `missing_customer_invoice` mismatch exists because such rows are currently insertable),
+or accept the entity-only guard.
+
+**4. Retention side-effect of the IDEM-05 alignment (IDEM-05/06).** B1-CLOSEOUT switched
+`ProcessGenerationAsync`/`RetryGenerationAsync` from the retention-aware claim to
+`TryClaimOrReplayAsync` (wait-and-replay, same pattern as `SupplierPaymentService.AllocatePaymentAsync`).
+The real Platform Core store's replay path uses the 72-hour default retention, whereas the previous
+retention-aware claim used 7 days for these dispatch→invoice keys (`CreateFromDispatchAsync`/
+`SkipGenerationAsync` still use the 7-day retention-aware claim).
+*Owner decision needed:* confirm the 72-hour retention for process/retry keys is acceptable, or
+ask for a retention-aware wait-and-replay claim instead.

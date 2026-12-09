@@ -77,6 +77,15 @@ are **documented, not implemented**. Unrelated B1 work continues where possible.
 | Integration tests | Not run — SQL Server unavailable (no Docker daemon). Previously verified: 75/75 Finance, 19/19 Procurement, 56/56 MasterData, 142/142 PlatformCore, 32/32 Inbound, 159/159 Inventory |
 | Migrations | File-only; no migration applied to shared dev DB. 3 Finance migrations: `20261202174242_B1B1InitialFinance`, `20261202215423_B1B2FinanceReconciliationReport`, `B2B1FinanceSupplierInvoices` |
 
+**B1-CLOSEOUT re-verification (2026-12-09, measured this session; the table above is the
+2026-12-02 historical record):** baseline on `99b57f1` — Finance.UnitTests 171/171,
+Finance.IntegrationTests 75/75. After B1-CLOSEOUT — `dotnet build` 0 errors / 0 warnings (exit 0);
+`dotnet format SupplyForge.slnx --verify-no-changes` exit 0; Finance.UnitTests **173/173**
+(+2 FIN-027 tests), Finance.IntegrationTests **76/76** (+1 IDEM-05 test);
+`AllMigrationsApplyFromScratchTests` 1/1 passed; `scripts/test-all.sh` **exit 0, 17 projects,
+1043/1043 passed** (PlatformCore.IntegrationTests 154/154 — no timeout this run). No migration
+was created or applied by B1-CLOSEOUT.
+
 ---
 
 ## 3. Remaining executable B1 requirements
@@ -91,7 +100,9 @@ are **documented, not implemented**. Unrelated B1 work continues where possible.
 
 | Requirement | PRD ID | Status | Gap |
 |---|---|---|---|
-| `CustomerInvoiceId` set on Succeeded | FIN-037 (design note) | `CustomerInvoiceId` column exists but not populated | Customer invoice domain not yet built (B2); depends on A3 SO pricing data |
+| `CustomerInvoiceId` set on Succeeded | FIN-037 (design note) | `CustomerInvoiceId` column exists but not populated | Customer invoice domain not yet built (B2); depends on A3 SO pricing data. No DB CHECK (`Succeeded ⇒ CustomerInvoiceId IS NOT NULL`) — needs a migration + owner approval (see FIN-020 owner brief, `docs/OWNER-DECISIONS-REVIEW.md` §7); entity `MarkSucceeded()` guard added in B1-CLOSEOUT |
+| Failed status is never set by production code | FIN-037, FIN-038, FIN-039 | Monitoring query, retry guard and reconciliation read `Failed`, but no code path in `src/` assigns `InvoiceGenerationStatus.Failed` (verified by grep 2026-12-09: reads only in `InvoiceGenerationService` retry guard, `InvoiceGenerationQueryService`, `InvoiceReconciliationQueryService`) | Failed handling in FIN-037/038/039 is **only test-reachable** (tests insert `Failed` rows directly). Which component sets `Failed`, and when, is an owner decision for the FIN-020 brief — documented only, not implemented (B1-CLOSEOUT) |
+| Retry reuses the `process:{id}` idempotency key | FIN-038, IDEM-07 | `RetryGenerationAsync` claims `retry:{dispatchId}`, resets `Failed → NotStarted`, then delegates to `ProcessGenerationAsync`, which claims `invoice-generation:{user}:process:{invoiceGenerationId}` | If the process key is already `Completed` (the normal first-process path), retry replays `AlreadyCompleted` without reprocessing and the generation stays `NotStarted`. Per-attempt key vs. key reset is an owner decision for the FIN-020 brief — documented only, not implemented (B1-CLOSEOUT) |
 | Outbox dispatch / background retry | FIN-036 | Events written to outbox table; no dispatcher | OUT-03/OUT-07, no dispatcher owner |
 | Invoice PDF generation | FIN-024 | Deferred (P2/PDF/email) | Not executable in B1 |
 | Three-way match | FIN-003 | SupplierInvoice entity exists; match logic not yet implemented | Needs PRC PO data + INB receipt data via contracts |

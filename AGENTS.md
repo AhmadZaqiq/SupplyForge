@@ -32,7 +32,7 @@ Not by default: microservices, Redis, RabbitMQ, MediatR, CQRS frameworks (PRD MO
 | Engineering rules + loading index | `my-ai-knowledge/AGENTS.md` (already loaded through `opencode.json`) |
 | Workflows, general rules, expertise, templates | `my-ai-knowledge/`, opened on demand through that index |
 | Requirements (authority) | `docs/prd/`, start at `docs/prd/INDEX.md` |
-| Accepted decisions | `ADR/ADR-001` … `ADR-016`. ADR-017 … 019 are proposals, not decisions |
+| Accepted decisions | `ADR/ADR-001` … `ADR-016` directory: accepted ADR-001…006, 008, 009. ADR-007, 011, 013–016 are Proposed. ADR-010 and ADR-012 do not exist. ADR-017 … 019 are proposals, not decisions |
 | Decision tracking | `docs/Decision Register.md` |
 | Conceptual diagram | `SF.png` (conceptual, read-only) |
 | Archived single-file PRD | `docs/prd/_archive/`. Never read it |
