@@ -32,7 +32,8 @@ public sealed class InvoiceGenerationServiceTests
         FinanceDbContext db,
         FakeNotificationStore notificationStore,
         FakeBranchGuard branchGuard,
-        FakePermissionResolver? permissionResolver = null)
+        FakePermissionResolver? permissionResolver = null,
+        FakeAuditWriter? auditWriter = null)
     {
         return new InvoiceGenerationService(
             db,
@@ -43,7 +44,7 @@ public sealed class InvoiceGenerationServiceTests
             new FakeOutbox(),
             new FakeSessionFactory(),
             branchGuard,
-            new FakeAuditWriter());
+            auditWriter ?? new FakeAuditWriter());
     }
 
     #region FIN-027: Invoice generation status machine
@@ -113,6 +114,48 @@ public sealed class InvoiceGenerationServiceTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.ProcessGenerationAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task FIN_027_Process_AwaitingInvoice_AuditAction_IsNotSucceeded()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var auditWriter = new FakeAuditWriter();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            auditWriter: auditWriter);
+
+        var genId = await service.CreateFromDispatchAsync(
+            Guid.NewGuid(), Guid.NewGuid(), branchId, Guid.NewGuid());
+
+        await service.ProcessGenerationAsync(genId);
+
+        var gen = await db.InvoiceGenerations.FirstAsync(g => g.Id == genId);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+        Assert.Contains("InvoiceGenerationAwaitingInvoice", auditWriter.Actions);
+        Assert.DoesNotContain("InvoiceGenerationSucceeded", auditWriter.Actions);
+    }
+
+    [Fact]
+    public void FIN_027_MarkSucceeded_WithoutInvoiceId_Rejected()
+    {
+        var generation = new InvoiceGeneration
+        {
+            Id = Guid.NewGuid(),
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = Guid.NewGuid(),
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.AwaitingInvoice,
+            CustomerInvoiceId = null,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => generation.MarkSucceeded());
+
+        Assert.Contains("CustomerInvoiceId", ex.Message);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, generation.Status);
     }
 
     #endregion
@@ -488,10 +531,16 @@ public sealed class InvoiceGenerationServiceTests
 
     private sealed class FakeAuditWriter : IAuditWriter
     {
+        public List<string> Actions { get; } = new();
+
         public Task WriteAsync(
             string actorType, string? actorId, string action, string? entityType,
             string? entityId, string? branchId, string? detailsJson,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
+            CancellationToken cancellationToken = default)
+        {
+            Actions.Add(action);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeNotificationStore : INotificationStore

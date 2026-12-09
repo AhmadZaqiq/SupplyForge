@@ -147,8 +147,13 @@ public sealed class InvoiceGenerationService
 
         string key = BuildKey($"process:{invoiceGenerationId}");
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
-            key, ComputeHash(invoiceGenerationId), DispatchToInvoiceRetention, ct);
+        // IDEM-05: wait-and-replay via TryClaimOrReplayAsync (same pattern as
+        // SupplierPaymentService.AllocatePaymentAsync). A concurrent same-key
+        // caller waits for the winner and replays (AlreadyCompleted) instead
+        // of being rejected with an InProgress exception; only a winner still
+        // running after the wait window surfaces as InProgress (retryable).
+        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayAsync(
+            key, ComputeHash(invoiceGenerationId), cancellationToken: ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -157,7 +162,7 @@ public sealed class InvoiceGenerationService
             case IdempotencyClaimStatus.PayloadMismatch:
                 throw new InvalidOperationException("Idempotency payload mismatch on invoice generation process (IDEM-04).");
             case IdempotencyClaimStatus.InProgress:
-                throw new InvalidOperationException("A concurrent request is already processing this generation (IDEM-05).");
+                throw new InvalidOperationException("A concurrent request is still processing this generation (IDEM-05); retry with the same key.");
         }
 
         var generation = await _db.InvoiceGenerations
@@ -195,25 +200,18 @@ public sealed class InvoiceGenerationService
         // TODO: Create CustomerInvoice + lines here when FIN-020 exists (blocked
         // on the D-14 → Fulfillment → Dispatch → Shipping chain). Until then no
         // CustomerInvoice can be linked, so the generation is processed but not
-        // terminal: mark AwaitingInvoice, not Succeeded. Succeeded requires
-        // CustomerInvoiceId != null (domain guard below).
+        // terminal: mark AwaitingInvoice, not Succeeded. The Succeeded
+        // invariant lives on the entity (InvoiceGeneration.MarkSucceeded) and
+        // throws if CustomerInvoiceId is null (FIN-027).
         generation.Status = InvoiceGenerationStatus.AwaitingInvoice;
         generation.UpdatedAt = DateTimeOffset.UtcNow;
-
-        // Domain guard: Succeeded is terminal and requires a linked CustomerInvoice.
-        if (generation.Status == InvoiceGenerationStatus.Succeeded &&
-            generation.CustomerInvoiceId is null)
-        {
-            throw new InvalidOperationException(
-                "InvoiceGeneration cannot transition to Succeeded without a CustomerInvoiceId (FIN-027).");
-        }
 
         await _db.SaveChangesAsync(ct);
 
         await _audit.WriteAsync(
             actorType: "System",
             actorId: _currentUser.UserId?.ToString(),
-            action: "InvoiceGenerationSucceeded",
+            action: "InvoiceGenerationAwaitingInvoice",
             entityType: "InvoiceGeneration",
             entityId: generation.Id.ToString(),
             branchId: generation.BranchId.ToString(),
@@ -235,8 +233,10 @@ public sealed class InvoiceGenerationService
         string key = BuildKey($"retry:{dispatchId}");
         string hash = ComputeHash(dispatchId);
 
-        IdempotencyClaimResult claim = await _idempotency.TryClaimWithRetentionAsync(
-            key, hash, DispatchToInvoiceRetention, ct);
+        // IDEM-05: wait-and-replay via TryClaimOrReplayAsync (same pattern as
+        // SupplierPaymentService.AllocatePaymentAsync), as in ProcessGenerationAsync.
+        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayAsync(
+            key, hash, cancellationToken: ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -245,7 +245,7 @@ public sealed class InvoiceGenerationService
             case IdempotencyClaimStatus.PayloadMismatch:
                 throw new InvalidOperationException("Idempotency payload mismatch on invoice generation retry (IDEM-04).");
             case IdempotencyClaimStatus.InProgress:
-                throw new InvalidOperationException("A concurrent request is already retrying this dispatch (IDEM-05).");
+                throw new InvalidOperationException("A concurrent request is still retrying this dispatch (IDEM-05); retry with the same key.");
         }
 
         var generation = await _db.InvoiceGenerations

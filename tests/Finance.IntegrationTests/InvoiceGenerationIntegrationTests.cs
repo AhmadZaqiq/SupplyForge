@@ -8,7 +8,9 @@ using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
+using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -267,7 +269,127 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         }
     }
 
-    private static async Task<int> GetSpidAsync(FinanceDbContext db)
+    [Fact]
+    public async Task IDEM_05_ProcessGeneration_ConcurrentSameId_WaitsAndReplays_NoException()
+    {
+        // IDEM-05 / FIN-027: two concurrent ProcessGenerationAsync calls on the
+        // SAME generation id (same user, hence same process:{id} idempotency
+        // key, IDEM-02) must execute exactly once; the loser waits and replays
+        // (AlreadyCompleted) — it must NOT surface the old InProgress exception.
+        //
+        // Deterministic DMV-blocking style (as NFR_011 above), with the REAL
+        // PlatformSharedServices idempotency store on PlatformCoreDbContext:
+        //   1. svc1 runs to completion inside txF1/txP1 held OPEN by this test
+        //      (`await svc1...` is the gate): its claim row (InProgress ->
+        //      Completed inside txP1) and its generation writes (txF1) are
+        //      uncommitted, holding the claim-key lock on SPID(txP1).
+        //   2. svc2 (own contexts/transactions, same user) claims the same key:
+        //      its insert blocks on txP1's uncommitted key. A monitor connection
+        //      polls sys.dm_exec_requests until it observes
+        //      blocking_session_id == SPID(txP1) with wait_type LIKE 'LCK%'.
+        //   3. Committing txP1/txF1 releases the lock; svc2's insert fails with
+        //      the PK violation, ClaimAsync re-reads the winner (Completed) and
+        //      svc2 replays successfully — no exception, exactly one attempt.
+        var branchId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        // Real platform tables (idempotency store) in the same throwaway DB.
+        await using (var pc = new PlatformCoreDbContext(PlatformCoreOptions()))
+        {
+            await pc.Database.MigrateAsync();
+        }
+
+        var genId = Guid.NewGuid();
+        _db.InvoiceGenerations.Add(new InvoiceGeneration
+        {
+            Id = genId,
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.NotStarted,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        });
+        await _db.SaveChangesAsync();
+
+        var dbF1 = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        var dbP1 = new PlatformCoreDbContext(PlatformCoreOptions());
+        var dbF2 = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        var dbP2 = new PlatformCoreDbContext(PlatformCoreOptions());
+        await using var txF1 = await dbF1.Database.BeginTransactionAsync();
+        await using var txP1 = await dbP1.Database.BeginTransactionAsync();
+        await using var txF2 = await dbF2.Database.BeginTransactionAsync();
+        await using var txP2 = await dbP2.Database.BeginTransactionAsync();
+
+        try
+        {
+            var svc1 = new InvoiceGenerationService(
+                dbF1, new IntegrationFakeCurrentUser(userId),
+                new IntegrationFakePermissionResolver(),
+                new IntegrationFakeCorrelationIdProvider(),
+                new PlatformSharedServices(dbP1, TimeProvider.System),
+                new IntegrationFakeOutbox(),
+                new IntegrationFakeSessionFactory(),
+                new IntegrationFakeBranchGuard(branchId),
+                new IntegrationFakeAuditWriter());
+
+            // Gate: svc1 completes inside the still-open txF1/txP1.
+            await svc1.ProcessGenerationAsync(genId);
+            int spid1 = await GetSpidAsync(dbP1);
+
+            var svc2 = new InvoiceGenerationService(
+                dbF2, new IntegrationFakeCurrentUser(userId),
+                new IntegrationFakePermissionResolver(),
+                new IntegrationFakeCorrelationIdProvider(),
+                new PlatformSharedServices(dbP2, TimeProvider.System),
+                new IntegrationFakeOutbox(),
+                new IntegrationFakeSessionFactory(),
+                new IntegrationFakeBranchGuard(branchId),
+                new IntegrationFakeAuditWriter());
+
+            // svc2 blocks claiming the same key on txP1's uncommitted insert.
+            Task t2 = svc2.ProcessGenerationAsync(genId);
+
+            // Prove the block at SQL Server level via a monitor connection.
+            int blockedSpid = await WaitForBlockingSessionAsync(spid1);
+            Assert.NotEqual(spid1, blockedSpid);
+
+            await txP1.CommitAsync();
+            await txF1.CommitAsync();
+
+            // IDEM-05: wait-and-replay — completes without an InProgress exception.
+            await t2;
+
+            await using var checkDb = new FinanceDbContext(
+                ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+            var gen = await checkDb.InvoiceGenerations
+                .AsNoTracking()
+                .SingleAsync(g => g.Id == genId);
+            Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+            Assert.Null(gen.CustomerInvoiceId);
+            Assert.Equal(1, await checkDb.InvoiceGenerationAttempts
+                .CountAsync(a => a.InvoiceGenerationId == genId));
+        }
+        finally
+        {
+            await txF2.RollbackAsync();
+            await txP2.RollbackAsync();
+            await dbF1.DisposeAsync();
+            await dbP1.DisposeAsync();
+            await dbF2.DisposeAsync();
+            await dbP2.DisposeAsync();
+        }
+    }
+
+    private DbContextOptions<PlatformCoreDbContext> PlatformCoreOptions() =>
+        new DbContextOptionsBuilder<PlatformCoreDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema))
+            .Options;
+
+    private static async Task<int> GetSpidAsync(DbContext db)
     {
         DbConnection connection = db.Database.GetDbConnection();
         if (connection.State != System.Data.ConnectionState.Open)

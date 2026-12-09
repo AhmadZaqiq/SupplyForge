@@ -45,6 +45,36 @@ public class InvoiceGeneration
     /// <summary>Set when Status == Succeeded (links to the issued CustomerInvoice).</summary>
     public Guid? CustomerInvoiceId { get; set; }
 
+    /// <summary>
+    /// FIN-027 invariant: Succeeded is terminal and is only reachable with a
+    /// linked CustomerInvoice. Throws when <see cref="CustomerInvoiceId"/> is
+    /// null instead of silently recording a false success. (A database CHECK
+    /// for Succeeded implies CustomerInvoiceId IS NOT NULL would need a
+    /// migration and owner approval — see docs/B1-PROGRESS.md §4.)
+    /// </summary>
+    public void MarkSucceeded()
+    {
+        if (CustomerInvoiceId is null)
+        {
+            throw new InvalidOperationException(
+                "InvoiceGeneration cannot transition to Succeeded without a CustomerInvoiceId (FIN-027).");
+        }
+
+        Status = InvoiceGenerationStatus.Succeeded;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>
+    /// Links the issued CustomerInvoice and marks the generation Succeeded
+    /// (FIN-027). Empty invoice id is treated as missing and rejected by
+    /// <see cref="MarkSucceeded()"/>.
+    /// </summary>
+    public void MarkSucceeded(Guid customerInvoiceId)
+    {
+        CustomerInvoiceId = customerInvoiceId == Guid.Empty ? null : customerInvoiceId;
+        MarkSucceeded();
+    }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
