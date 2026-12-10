@@ -466,6 +466,115 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_022_Integration_FIFO_OlderWinsDespiteLaterArrival()
+    {
+        // Brief §12.2 (lock-fairness independence): the NEWER demand arrives
+        // and locks first; the OLDER demand (earlier ConfirmedAt/Priority)
+        // arrives second. On the receipt, allocation follows Priority — the
+        // older backorder is satisfied first regardless of arrival order.
+        await SeedStockAsync(0m);
+        DateTimeOffset olderConfirmedAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        DateTimeOffset newerConfirmedAt = DateTimeOffset.UtcNow;
+        Guid older = Guid.NewGuid();
+        Guid newer = Guid.NewGuid();
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        var newerResult = await service.ReserveAsync(CommandFor(newer, _productId, _warehouse1Id, 5m, newerConfirmedAt), "k-newer");
+        var olderResult = await service.ReserveAsync(CommandFor(older, _productId, _warehouse1Id, 5m, olderConfirmedAt), "k-older");
+        Assert.Equal(5m, newerResult.Lines[0].BackorderedQty);
+        Assert.Equal(5m, olderResult.Lines[0].BackorderedQty);
+
+        using var scope2 = CreateSystemScope();
+        var poster = scope2.ServiceProvider.GetRequiredService<StockMovementPoster>();
+        await PostReceiptAsync(poster, 5m, "rcpt-fairness", "hash-fairness");
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var olderBackorder = await inv.Backorders.SingleAsync(b => b.SalesOrderId == older);
+        Assert.Equal(BackorderStatus.Fulfilled, olderBackorder.Status);
+        Assert.Equal(5m, olderBackorder.AllocatedQty);
+        var newerBackorder = await inv.Backorders.SingleAsync(b => b.SalesOrderId == newer);
+        Assert.Equal(BackorderStatus.Pending, newerBackorder.Status);
+        Assert.Equal(0m, newerBackorder.AllocatedQty);
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(5m, balance.OnHand);
+        Assert.Equal(5m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task D14_Integration_OppositeOrderMultiProduct_NoDeadlock()
+    {
+        // Brief §12.9: (A, B) vs (B, A) line order concurrently — both
+        // complete, no deadlock (sorted acquisition), each product reserved
+        // exactly once per order.
+        await SeedStockAsync(10m);
+        Guid productB;
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            var existing = await md.Products.AsNoTracking().SingleAsync(pr => pr.Id == _productId);
+            var product2 = new Product
+            {
+                Id = Guid.NewGuid(),
+                Code = "P2",
+                Name = "P2",
+                Status = "Active",
+                BaseUnitOfMeasureId = existing.BaseUnitOfMeasureId,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            md.Products.Add(product2);
+            await md.SaveChangesAsync();
+            productB = product2.Id;
+        }
+
+        await using (var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            inv.StockBalances.Add(new StockBalance
+            {
+                ProductId = productB,
+                WarehouseId = _warehouse1Id,
+                LocationId = _location1Id,
+                OnHand = 10m,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            inv.ProductCosts.Add(new ProductCost
+            {
+                ProductId = productB,
+                WarehouseId = _warehouse1Id,
+                AvgCost = 10m,
+                QtyOnHand = 10m,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            await inv.SaveChangesAsync();
+        }
+
+        ReserveCommand MultiLine(Guid orderId, params Guid[] products) =>
+            new(orderId, Guid.NewGuid(), DateTimeOffset.UtcNow,
+                products.Select(pr => new ReservationLineInput(Guid.NewGuid(), pr, _warehouse1Id, null, 4m)).ToArray());
+
+        Guid orderAB = Guid.NewGuid();
+        Guid orderBA = Guid.NewGuid();
+        using var scopeA = CreateSystemScope();
+        using var scopeB = CreateSystemScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<IReservationCommand>();
+        var svcB = scopeB.ServiceProvider.GetRequiredService<IReservationCommand>();
+
+        var taskAB = svcA.ReserveAsync(MultiLine(orderAB, _productId, productB), "k-ab");
+        var taskBA = svcB.ReserveAsync(MultiLine(orderBA, productB, _productId), "k-ba");
+        ReservationResultDto[] results = await Task.WhenAll(taskAB, taskBA);
+
+        Assert.All(results[0].Lines, l => Assert.Equal(4m, l.ReservedQty));
+        Assert.All(results[1].Lines, l => Assert.Equal(4m, l.ReservedQty));
+
+        await using var inv2 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var balances = await inv2.StockBalances.ToListAsync();
+        Assert.Equal(2, balances.Count);
+        Assert.All(balances, b => Assert.Equal(8m, b.Reserved));
+        Assert.Equal(4, await inv2.Reservations.CountAsync(r => r.SalesOrderId == orderAB || r.SalesOrderId == orderBA));
+    }
+
+    [Fact]
     public async Task D14_Integration_ConcurrentReserve_NoOverReserve()
     {
         await SeedStockAsync(10m);
