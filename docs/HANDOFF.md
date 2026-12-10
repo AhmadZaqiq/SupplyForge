@@ -17,14 +17,13 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T21:24:07Z
+- Last refreshed: 2026-12-10T23:28:55Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at `84c0bb8` plus the four
-  D14-ACCEPT-1 checkpoint commits (shared 1205-retry core; Inventory
-  hardening; Inbound retry; tests+docs — this §2 refresh rides in the first
-  of the four); HEAD == origin after checkpoint push. No uncommitted work
-  remains after those checkpoints.
+- Current branch: `fix/d14-inert-by-default` at `5e97c7d` (on D14-ACCEPT-1
+  `3590e02`): PART 0 `8fdcb83`, SAL-044 `dcb2bad`, SAL-041/042 `df4085c`,
+  flag flip `5e97c7d`, plus this docs commit (HANDOFF rides last per owner
+  rule); HEAD == origin after checkpoint push. Clean tree.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
@@ -35,18 +34,22 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   — verified 2026-12-10.
 - Migrations: all modules apply from scratch
   (`AllMigrationsApplyFromScratchTests` 1/1 in PlatformCore.IntegrationTests);
-  no migration created or applied in B1-CLOSEOUT, B1-CLOSEOUT-2,
-  AUDIT-READ-1 or D14-ACCEPT-1 (existing D14 migrations untouched).
-- Current focus: B1 Finance invoice generation closed out, including the
-  B1-CLOSEOUT-2 retention restoration. D-14 design APPROVED by owner
-  (brief §13 items 1–5) and D14-ACCEPT-1 hardening implemented + verified
-  (below) — but `Inventory:Reservation:Enabled` remains **OFF by default**
-  (enablement flip NOT approved); SAL-041/Fulfillment wiring not approved.
+  SAL-RESERVE-1 added ONE additive file-only Sales migration
+  (`20261210215332_SalesLineChosenWarehouse`, nullable `WarehouseId`) —
+  never applied to the dev DB (throwaway test DBs only). No other migration
+  created/applied since AUDIT-READ-1.
+- Current focus: A3 Sales — SAL-RESERVE-1 complete: SAL-041/042/044 wired
+  (confirm reserves stock in the credit TXN, partial→backorder, cancel-line
+  + cancel release/re-allocate) and `Inventory:Reservation:Enabled` flipped
+  **ON by default** (owner approval 2026-12-10; verified green OFF and ON).
+  Fulfillment/picking (SAL-051, INV-024 pick) not built — next slice.
   FIN-020 `CustomerInvoice` blocked.
 - Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1092/1092 passed** (Unit 484 + Architecture 22 + Integration 586).
-  After CLEANUP-BATCH-1 (1085): +7 D14-ACCEPT-1 tests (Inventory Integration
-  180→187). Inventory Integration also passed 187/187 ×3 consecutive runs.
+  **1109/1109 passed** (Unit 484 + Architecture 22 + Integration 603) with
+  the flag OFF **and** ON. After D14-ACCEPT-1 (1092): +2 PART 0 tests
+  (Inventory Integration 187→189) and +15 SAL-RESERVE-1 tests (Sales
+  Integration 19→34). Sales 34/34 ×3 and Inventory 189/189 ×3 consecutive
+  ON runs. Leaks 0→0 both modes.
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
@@ -95,9 +98,17 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   migration. Evidence: brief §16, `docs/A1-PROGRESS.md` D14-ACCEPT-1,
   Decision Register 2026-12-10 row; logs `/tmp/test-run-100…115-*.txt`.
   Traceability INV-020/021/022/023/025/026 → Complete, INV-024 → Partial.
-- Next action: owner decisions — D-14 flag-flip/enablement, ADR-007
-  (approval engine), B-12 (HTTP permission matrix) — blockers for A3/A4/B3.
-  FIN-020 §7 items remain open owner items.
+- SAL-RESERVE-1 COMPLETE (2026-12-10): PART 0 debt check (§12.1–14 mapped,
+  0 skipped, §12.2/§12.9 strict legs written); SAL-044 selection (agent-default
+  rule, warehouse persisted per line); SAL-041 confirm reservation in the
+  credit TXN (MOD-12, FIFO by ConfirmedAt); SAL-042 backorder + cancel-line;
+  SAL-052/INV-025 cancel release + re-allocation; flag-OFF fail-closed;
+  Finance MOD-12 concurrent-first-reserve retry fix; flag flipped ON.
+  Evidence: `docs/A3-PROGRESS.md`; Register 2026-12-10 SAL-RESERVE-1 row.
+- Next action: Fulfillment module (SAL-051 ship-partial, INV-024 pick,
+  A4 dispatch FUL-030…032). Remaining owner decisions: OD-05/ADR-019
+  (SAL-061 credit override), ADR-007 (approval engine), B-12 (HTTP
+  permission matrix). FIN-020 §7 items remain open owner items.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09) moved

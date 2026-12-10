@@ -1,5 +1,7 @@
 # Sales Confirmation — Decision Brief (SAL-041 / SAL-061 / backorder ownership)
 
+Status (2026-12-10): **superseded in part by SAL-RESERVE-1** — D-14 was accepted (D14-ACCEPT-1) and SAL-041/042/044 are implemented with `Inventory:Reservation:Enabled` ON by default (see `docs/A3-PROGRESS.md`). SAL-061 (OD-05/ADR-019) remains blocked. The text below is the historical pre-implementation record.
+
 Status: **DRAFT — not a decision.** This brief records the parts of Sales Confirmation
 that are fully implemented and the parts that remain blocked on owner decisions. Nothing
 here is Accepted or Complete.
