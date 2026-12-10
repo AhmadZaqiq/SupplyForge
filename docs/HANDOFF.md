@@ -17,13 +17,13 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T04:07:24Z
+- Last refreshed: 2026-12-10T15:05:46Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at commit `bda255e`
-  (`docs: cut HANDOFF to current state, add HANDOFF-ARCHIVE, B1 close-out 2`,
-  on top of `80e9268`). TEST-HYGIENE-1 changes are uncommitted on top of it
-  (owner commit approval pending); working tree otherwise clean.
+- Current branch: `fix/d14-inert-by-default` at commit `7370cc6`
+  (`docs: TEST-HYGIENE-1 root cause, fix, measured counts`, on top of
+  `03c56e8` test cleanup + `bda255e`); HEAD == origin. NEXT-SLICE-DISCOVERY
+  proposal `docs/NEXT-SLICE-PROPOSAL.md` is the only uncommitted change.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
@@ -45,7 +45,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
-- TEST-HYGIENE-1 (this change, uncommitted): root cause of leaked throwaway
+- TEST-HYGIENE-1 (committed `03c56e8`/`7370cc6`): root cause of leaked throwaway
   DBs was (1) xUnit skips `DisposeAsync` when `InitializeAsync` throws —
   44 classes created in Initialize, dropped only in Dispose; (2) per-method
   classes called `CreateAsync` outside `try` (~52 sites); (3) 7/8
@@ -58,10 +58,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Incidental fix: `CustomerPaymentIntegrationTests` captured one
   `UtcNow` per same-key test (two evaluations hashed differently —
   pre-existing flake, passed 2/5 before, 5/5 after). No production code.
-- Next action: owner reviews and commits TEST-HYGIENE-1. Then owner
-  decisions in `docs/OWNER-DECISIONS-REVIEW.md` §7 (FIN-020 brief): who
-  sets `Failed`, the retry key scheme, and the DB CHECK
-  `Succeeded => CustomerInvoiceId IS NOT NULL` bundled with FIN-020.
+- NEXT-SLICE-DISCOVERY (2026-12-10): `docs/NEXT-SLICE-PROPOSAL.md` evaluates
+  candidates A–F against src/tests. Recommendation: AUDIT-READ-1
+  (PLT-041/045/043 + scoped PLT-076), 3 increments, no migration. B3 stays
+  blocked on missing publisher events; SAL-042/044/051 blocked on D-14.
+  Matrix rows PLT-041/INV-081/NFR-042/NFR-061 overstate — flagged in proposal.
+- Next action: owner approves/changes AUDIT-READ-1 (Open Q1: permission code
+  `platform.audit.read` + HTTP in inc. 3, or service-only). FIN-020 decisions
+  in `docs/OWNER-DECISIONS-REVIEW.md` §7 remain open owner items.
 - D-14 next-slice requirements (flag OFF, sorted wide locks, 1205 retry,
   deterministic deadlock repro test OPEN) are in the archived §2a below.
 
