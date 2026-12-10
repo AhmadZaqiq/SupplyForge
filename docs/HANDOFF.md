@@ -17,14 +17,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T18:15:35Z
+- Last refreshed: 2026-12-10T21:24:07Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at commit `08fb802`
-  (`feat(host): PLT-045/PLT-022 audit search endpoint`, on top of
-  `dc97869` AUDIT-READ-1 service commit); HEAD == origin. CLEANUP-BATCH-1
-  (INV-011 worker / CI NFR-042+061 / traceability docs) is committed in the
-  three commits carrying this refresh; no uncommitted work remains.
+- Current branch: `fix/d14-inert-by-default` at `84c0bb8` plus the four
+  D14-ACCEPT-1 checkpoint commits (shared 1205-retry core; Inventory
+  hardening; Inbound retry; tests+docs — this §2 refresh rides in the first
+  of the four); HEAD == origin after checkpoint push. No uncommitted work
+  remains after those checkpoints.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
@@ -35,15 +35,18 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   — verified 2026-12-10.
 - Migrations: all modules apply from scratch
   (`AllMigrationsApplyFromScratchTests` 1/1 in PlatformCore.IntegrationTests);
-  no migration created or applied in B1-CLOSEOUT, B1-CLOSEOUT-2 or
-  AUDIT-READ-1 (uses the existing AuditLog table/columns).
+  no migration created or applied in B1-CLOSEOUT, B1-CLOSEOUT-2,
+  AUDIT-READ-1 or D14-ACCEPT-1 (existing D14 migrations untouched).
 - Current focus: B1 Finance invoice generation closed out, including the
-  B1-CLOSEOUT-2 retention restoration. D-14 reservation remains inert by
-  default (not approved, not accepted). FIN-020 `CustomerInvoice` blocked.
+  B1-CLOSEOUT-2 retention restoration. D-14 design APPROVED by owner
+  (brief §13 items 1–5) and D14-ACCEPT-1 hardening implemented + verified
+  (below) — but `Inventory:Reservation:Enabled` remains **OFF by default**
+  (enablement flip NOT approved); SAL-041/Fulfillment wiring not approved.
+  FIN-020 `CustomerInvoice` blocked.
 - Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1085/1085 passed** (Unit 484 + Architecture 22 + Integration 579).
-  After AUDIT-READ-1 (1082): +3 `INV_011_Worker_*` tests (PlatformCore
-  Integration 178→181). Inventory unchanged (Unit 49, Integration 180).
+  **1092/1092 passed** (Unit 484 + Architecture 22 + Integration 586).
+  After CLEANUP-BATCH-1 (1085): +7 D14-ACCEPT-1 tests (Inventory Integration
+  180→187). Inventory Integration also passed 187/187 ×3 consecutive runs.
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
@@ -82,11 +85,19 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Decision Register §7). Evidence: `docs/A1-PROGRESS.md` +
   `docs/A0-PROGRESS.md` CLEANUP-BATCH-1 sections. Proposal Q3–Q6 closed;
   Q2 (B3 publisher events) still open.
-- Next action: owner decisions D-14 (§14 five sign-offs), ADR-007
-  (approval engine), B-12 (HTTP permission matrix) — the only remaining
-  blockers for A3/A4/B3. FIN-020 §7 items remain open owner items.
-- D-14 next-slice requirements (flag OFF, sorted wide locks, 1205 retry,
-  deterministic deadlock repro test OPEN) are in the archived §2a below.
+- D14-ACCEPT-1 COMPLETE (2026-12-10, owner-approved design §13 (1)–(5)):
+  poster wide sorted lock before single-row when backorders pending (flag
+  ON); shared `DeadlockRetry` ambient-first + fresh-scope whole-TXN 1205
+  replay at all poster-caller owners (Inventory + Inbound) with branch-scope
+  propagation; fail-closed consume guard; 7 new deterministic tests (brief
+  §12.2/5/6/8/9/12 — real forced 1205 included). §12.15 pick DEFERRED
+  (Fulfillment empty, SAL-041 wiring unapproved). Flag remains OFF; no
+  migration. Evidence: brief §16, `docs/A1-PROGRESS.md` D14-ACCEPT-1,
+  Decision Register 2026-12-10 row; logs `/tmp/test-run-100…115-*.txt`.
+  Traceability INV-020/021/022/023/025/026 → Complete, INV-024 → Partial.
+- Next action: owner decisions — D-14 flag-flip/enablement, ADR-007
+  (approval engine), B-12 (HTTP permission matrix) — blockers for A3/A4/B3.
+  FIN-020 §7 items remain open owner items.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09) moved
