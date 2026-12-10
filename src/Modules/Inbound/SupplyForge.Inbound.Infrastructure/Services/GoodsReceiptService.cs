@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inbound.Domain;
 using SupplyForge.Inbound.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Receipt;
@@ -49,6 +51,8 @@ public sealed class GoodsReceiptService
     private readonly IPurchaseOrderReceiptUpdate _poReceiptUpdate;
     private readonly IPurchaseOrderLineQuery _poLineQuery;
     private readonly IProductQuery _productQuery;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     public GoodsReceiptService(
         InboundDbContext db,
@@ -64,7 +68,9 @@ public sealed class GoodsReceiptService
         IInventoryReceiptCommand inventoryReceipt,
         IPurchaseOrderReceiptUpdate poReceiptUpdate,
         IPurchaseOrderLineQuery poLineQuery,
-        IProductQuery productQuery)
+        IProductQuery productQuery,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -80,6 +86,8 @@ public sealed class GoodsReceiptService
         _poReceiptUpdate = poReceiptUpdate;
         _poLineQuery = poLineQuery;
         _productQuery = productQuery;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -187,7 +195,43 @@ public sealed class GoodsReceiptService
     /// Publishes <c>GoodsReceived</c> outbox event after commit (INB-025).
     /// Idempotent by <paramref name="idempotencyKey"/>.
     /// </summary>
-    public async Task PostGoodsReceiptAsync(
+    public Task PostGoodsReceiptAsync(
+        Guid goodsReceiptId,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: this service owns the ambient
+        // TXN that enlists the Inventory poster; a 1205 victim must replay the
+        // WHOLE post in a fresh scope (fresh DbContexts), not just the poster
+        // call inside the dead TXN. Claims roll back with the TXN and re-claim.
+        if (_scopeFactory is null)
+        {
+            return PostGoodsReceiptOnceAsync(goodsReceiptId, idempotencyKey, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await PostGoodsReceiptOnceAsync(goodsReceiptId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<GoodsReceiptService>();
+            await self.PostGoodsReceiptOnceAsync(goodsReceiptId, idempotencyKey, token);
+        }, IsDeadlockVictim, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private static bool IsDeadlockVictim(Exception ex) =>
+        ex is SqlException { Number: 1205 }
+        || (ex.InnerException is SqlException { Number: 1205 });
+
+    private async Task PostGoodsReceiptOnceAsync(
         Guid goodsReceiptId,
         string idempotencyKey,
         CancellationToken ct = default)

@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inbound.Domain;
 using SupplyForge.Inbound.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Receipt;
@@ -31,6 +33,8 @@ public sealed class PutawayService
     private readonly IAuditWriter _audit;
     private readonly ILocationQuery _locationQuery;
     private readonly IPutAwayCommand _putAwayCommand;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     public PutawayService(
         InboundDbContext db,
@@ -41,7 +45,9 @@ public sealed class PutawayService
         IBranchGuard branchGuard,
         IAuditWriter audit,
         ILocationQuery locationQuery,
-        IPutAwayCommand putAwayCommand)
+        IPutAwayCommand putAwayCommand,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -52,6 +58,8 @@ public sealed class PutawayService
         _audit = audit;
         _locationQuery = locationQuery;
         _putAwayCommand = putAwayCommand;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -62,7 +70,42 @@ public sealed class PutawayService
     /// Partial putaway is supported; remaining eligible qty can be put away later.
     /// Idempotent by <paramref name="idempotencyKey"/>.
     /// </summary>
-    public async Task PutawayAsync(
+    public Task PutawayAsync(
+        Guid goodsReceiptLineId,
+        Guid storageLocationId,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: whole-operation 1205 retry
+        // in a fresh scope (this service owns the TXN enlisting the poster).
+        if (_scopeFactory is null)
+        {
+            return PutawayOnceAsync(goodsReceiptLineId, storageLocationId, idempotencyKey, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await PutawayOnceAsync(goodsReceiptLineId, storageLocationId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<PutawayService>();
+            await self.PutawayOnceAsync(goodsReceiptLineId, storageLocationId, idempotencyKey, token);
+        }, IsDeadlockVictim, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private static bool IsDeadlockVictim(Exception ex) =>
+        ex is SqlException { Number: 1205 }
+        || (ex.InnerException is SqlException { Number: 1205 });
+
+    private async Task PutawayOnceAsync(
         Guid goodsReceiptLineId,
         Guid storageLocationId,
         string idempotencyKey,

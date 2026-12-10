@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inbound.Domain;
 using SupplyForge.Inbound.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Receipt;
@@ -34,6 +36,8 @@ public sealed class SupplierReturnService
     private readonly IBranchGuard _branchGuard;
     private readonly IAuditWriter _audit;
     private readonly ISupplierReturnCommand _supplierReturn;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     public SupplierReturnService(
         InboundDbContext db,
@@ -44,7 +48,9 @@ public sealed class SupplierReturnService
         IDbSessionFactory sessionFactory,
         IBranchGuard branchGuard,
         IAuditWriter audit,
-        ISupplierReturnCommand supplierReturn)
+        ISupplierReturnCommand supplierReturn,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -55,6 +61,8 @@ public sealed class SupplierReturnService
         _branchGuard = branchGuard;
         _audit = audit;
         _supplierReturn = supplierReturn;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -147,7 +155,41 @@ public sealed class SupplierReturnService
     /// credit/debit note (INB-042). Idempotent by
     /// <paramref name="idempotencyKey"/>.
     /// </summary>
-    public async Task ShipReturnAsync(
+    public Task ShipReturnAsync(
+        Guid supplierReturnId,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: whole-operation 1205 retry
+        // in a fresh scope (this service owns the TXN enlisting the poster).
+        if (_scopeFactory is null)
+        {
+            return ShipReturnOnceAsync(supplierReturnId, idempotencyKey, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ShipReturnOnceAsync(supplierReturnId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<SupplierReturnService>();
+            await self.ShipReturnOnceAsync(supplierReturnId, idempotencyKey, token);
+        }, IsDeadlockVictim, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private static bool IsDeadlockVictim(Exception ex) =>
+        ex is SqlException { Number: 1205 }
+        || (ex.InnerException is SqlException { Number: 1205 });
+
+    private async Task ShipReturnOnceAsync(
         Guid supplierReturnId,
         string idempotencyKey,
         CancellationToken ct = default)
