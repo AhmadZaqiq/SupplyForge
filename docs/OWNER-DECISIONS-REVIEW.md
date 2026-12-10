@@ -298,7 +298,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | PLT-011 | Complete | Refresh token lifecycle | PlatformCore tests | — |
 | PLT-020 | Complete | Permission catalogue | PlatformCore tests | — |
 | PLT-021 | Complete | Roles bundle permissions | PlatformCore tests | — |
-| PLT-022 | Complete | User/role/branch scope | PlatformCore tests | Q-C, Q-E |
+| PLT-022 | Complete | User/role/branch scope; every protected endpoint declares an explicit perm:* policy or AllowAnonymous (incl. AuditReadPolicy on GET /api/v1/audit) | EndpointAuthorizationCoverageTests, HttpAuthMatrixTests (401/403 per endpoint) | Q-C, Q-E |
 | PLT-023 | Complete | Branch scope filter | PlatformCore tests | Q-C |
 | PLT-024 | Complete | Warehouse scope | PlatformCore tests | — |
 | PLT-030 | Complete | ApprovalPolicy/Step | PlatformCore tests | ADR-007 |
@@ -307,9 +307,10 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | PLT-033 | Complete | Approval by amount | PlatformCore tests | ADR-007 |
 | PLT-034 | Complete | Approval audit | PlatformCore tests | ADR-007 |
 | PLT-040 | Complete | AuditLog immutable | PlatformCore tests | — |
-| PLT-041 | Complete | Audit write path separate | PlatformCore tests | — |
-| PLT-043 | Complete | Audit redaction | PlatformCore tests | — |
+| PLT-041 | Complete | AuditLog searchable: `IAuditQuery`/`AuditQueryService` (PlatformCore) + `GET /api/v1/audit` — filters actor, entity type/id, action, correlation id, branch, date range (AUDIT-READ-1) | PLT_041_Search_*, PLT_041_Filter_*, PLT_041_Http_AuditSearch_* (AuditQueryTests, AuditEndpointsHttpTests) | — |
+| PLT-043 | Partial | `AuditChangeMap` helper builds changed-field {old,new} maps / created values / status+reason (PLT-044-redacted); adoption at existing audit writer call sites is incremental (many callers still pass free-form/null details) | PLT_043_ChangedFields_*, PLT_043_CreatedValues_*, PLT_043_StatusChange_* (AuditChangeMapTests) | — |
 | PLT-044 | Complete | Log redaction | PlatformCore tests | — |
+| PLT-045 | Complete | Audit query API respects BRN scope: branch-scoped caller sees only own branches (null-branch rows excluded), caller-supplied foreign branch → 404 (BRN-012), no scope fails closed, company-wide/system unrestricted; HTTP via platform.audit.read policy; service in `AuditQueryService`, endpoint `GET /api/v1/audit` (AUDIT-READ-1) | PLT_045_Search_*, PLT_045_CallerSuppliedForeignBranch_ThrowsNotFound, PLT_045_NoBranchScope_FailsClosed, PLT_045_Http_AuditSearch_* (AuditQueryTests, AuditEndpointsHttpTests) | — |
 | PLT-050 | Complete | Notification | PlatformCore tests | — |
 | PLT-051 | Complete | Notification read | PlatformCore tests | — |
 | PLT-052 | Complete | Notification job | PlatformCore tests | — |
@@ -319,6 +320,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | PLT-073c | Complete | Gaps allowed | PlatformCore tests | — |
 | PLT-073d | Complete | Voided not reused | PlatformCore tests | — |
 | PLT-073e | Deferred | Fiscal rollover (P2) | — | — |
+| PLT-076 | Partial | Paged lists with caps + total count: audit search (PLT-041) and inventory stock-movement history (INV-013) only; remaining list services/endpoints are unpaged and no shared paging type exists | PLT_076_Paging_*, PLT_076_Search_*, PLT_076_Http_AuditSearch_PagingAndTotalCount | — |
 | PLT-ROLE-1 | Complete | Permission catalogue | PlatformCore tests | — |
 | PLT-ROLE-2 | Complete | Separation of duties | PlatformCore tests | — |
 | PLT-ROLE-3 | Complete | Branch/warehouse scope | PlatformCore tests | Q-C |
@@ -352,7 +354,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | INV-002 | Complete | Availability buckets | Inventory tests | — |
 | INV-004 | Complete | Non-negative/no double-reserve | Inventory tests | — |
 | INV-010 | Complete | StockMovement ledger | Inventory tests | — |
-| INV-011 | Complete | Movements immutable | Inventory tests | — |
+| INV-011 | Complete | Movements immutable; read-only reconciliation service (`StockReconciliationService`) + periodic `StockReconciliationWorker` in Host (hourly default, system scope, log-only) | INV_011_* (StockReconciliationTests), INV_011_Worker_* (StockReconciliationWorkerTests) | — |
 | INV-012 | Complete | Returns guarded (INV-091) | Inventory tests | — |
 | INV-020 | Missing | Per-SO-line reservation (qty/warehouse/location/lot from available) | — | D-14 (Inventory ADR) |
 | INV-021 | Blocked | Atomic concurrent reservation (no over-commit/double-reserve) | — | D-14 (Inventory ADR) |
@@ -397,7 +399,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | INV-065 | Partial | GR decrements incoming same TXN | Inventory tests | OD-07/ADR-020 |
 | INV-070 | Deferred | Lot/serial (P2) | — | — |
 | INV-080 | Complete | WAC every issue records cost | Inventory tests | — |
-| INV-081 | Complete | Stock value by warehouse/category/date | Inventory tests | — |
+| INV-081 | Missing | No valuation code exists in Inventory (verified 2026-12-10: no stock-value query; `AvailabilityResultDto` carries quantities only) — deferred to B3 (RPT-020 read model) by owner decision 2026-12-10 | — | B3 (Q2 publisher events) |
 | INV-082 | Deferred | FIFO (P3) | — | — |
 | INV-090 | Complete | Returns location, no customer-return workflow | Inventory tests | — |
 | INV-091 | Complete | Reject Returns inbound w/o source+reason | Inventory tests | Q-13 |
@@ -631,7 +633,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | NFR-033 | Deferred | Metrics/tracing (P2) | — | — |
 | NFR-040 | Complete | Architecture tests | ArchitectureTests | — |
 | NFR-041 | Complete | Unit+integration per module | all module tests | — |
-| NFR-042 | Complete | Format/analyzers CI | CI | — |
+| NFR-042 | Complete | Format verified in CI: `dotnet format SupplyForge.slnx --verify-no-changes` step in `.github/workflows/ci.yml` (after Build solution); warnings-as-errors build (CLEANUP-BATCH-1) | CI (ci.yml Verify formatting) | — |
 | NFR-043 | Partial | ADRs 1,2,3,4,5,9 done; 6,7,8,10,11 pending | ADR/ | ADR-007/013/014/015/016 |
 | NFR-044 | Complete | URL /api/v1 (ADR-006) | PlatformCore tests | — |
 | NFR-045 | Complete | Follow ADR-006 | PlatformCore tests | — |
@@ -639,7 +641,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | NFR-051 | Complete | ID in test names | all tests | — |
 | NFR-052 | Partial | Data generator minimal | PlatformCore tests | — |
 | NFR-060 | Complete | Docker Compose | docker-compose | — |
-| NFR-061 | Complete | CI build/test/format/container | CI | — |
+| NFR-061 | Complete | CI runs build + format verify + Host container build (`docker build -f Dockerfile .`) + all test projects on PR/push to main (CLEANUP-BATCH-1, ci.yml) | CI (ci.yml Build Host container image); local docker build exit 0 2026-12-10 | — |
 | NFR-062 | Complete | README/runbook/OpenAPI | README | — |
 | NFR-070 | Complete | UTC timestamps | PlatformCore tests | — |
 | NFR-071 | Deferred | Localization (P2) | — | — |
