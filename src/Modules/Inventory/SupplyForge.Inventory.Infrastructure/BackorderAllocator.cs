@@ -38,10 +38,11 @@ public static class BackorderAllocator
         Guid warehouseId,
         CancellationToken ct = default)
     {
-        // Lock every balance for this product+warehouse (sorted) so the allocation is
-        // serialized against concurrent reservations/receipts on the same key range.
+        // Lock every balance for this product+warehouse in sorted ascending order
+        // (D-14 sorted-lock protocol) so allocation is serialized against concurrent
+        // reservations/receipts on the same key range without inversion deadlocks.
         List<StockBalance> balances = await db.StockBalances
-            .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {productId} AND WarehouseId = {warehouseId}")
+            .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {productId} AND WarehouseId = {warehouseId} ORDER BY ProductId, WarehouseId, LocationId")
             .AsTracking()
             .ToListAsync(ct);
         if (balances.Count == 0)

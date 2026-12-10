@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.Inventory.Infrastructure;
@@ -34,6 +35,8 @@ public sealed class TransferOrchestrator
     private readonly IIdempotencyStore _idempotency;
     private readonly IOutbox _outbox;
     private readonly IAuditWriter _audit;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     /// <summary>
     /// Hardcoded approval threshold for Transfer documents (Option B, INV-041).
@@ -53,7 +56,9 @@ public sealed class TransferOrchestrator
         ICorrelationIdProvider correlationIdProvider,
         IIdempotencyStore idempotency,
         IOutbox outbox,
-        IAuditWriter audit)
+        IAuditWriter audit,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _inventory = inventory;
         _poster = poster;
@@ -66,6 +71,8 @@ public sealed class TransferOrchestrator
         _idempotency = idempotency;
         _outbox = outbox;
         _audit = audit;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -629,7 +636,35 @@ public sealed class TransferOrchestrator
     /// Same-warehouse: TransferOut + TransferIn posted atomically → Closed.
     /// Inter-warehouse: TransferOut posted → In Transit.
     /// </summary>
-    public async Task ShipTransferAsync(Guid transferId, CancellationToken ct = default)
+    public Task ShipTransferAsync(Guid transferId, CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: whole-operation 1205 retry
+        // in a fresh scope (fresh DbContexts); poster claims roll back with the
+        // victim TXN and are re-claimed on replay.
+        if (_scopeFactory is null)
+        {
+            return ShipTransferOnceAsync(transferId, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ShipTransferOnceAsync(transferId, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+            await self.ShipTransferOnceAsync(transferId, token);
+        }, ReservationService.IsDeadlock, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private async Task ShipTransferOnceAsync(Guid transferId, CancellationToken ct = default)
     {
         Transfer? transfer = await _inventory.Transfers.FindAsync([transferId], ct);
         if (transfer is null)
@@ -746,7 +781,40 @@ public sealed class TransferOrchestrator
     /// no over-receipt, posts TransferIn at source WAC, increments ReceivedQty, advances
     /// status to Received / Closed.
     /// </summary>
-    public async Task ReceiveTransferAsync(
+    public Task ReceiveTransferAsync(
+        Guid transferId,
+        Guid receiveId,
+        decimal requestedQty,
+        CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: whole-operation 1205 retry
+        // in a fresh scope; the receive idempotency claim rolls back with the
+        // victim TXN and is re-claimed on replay (IDEM-04 replay pre-check also
+        // re-reads committed state on the fresh context).
+        if (_scopeFactory is null)
+        {
+            return ReceiveTransferOnceAsync(transferId, receiveId, requestedQty, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ReceiveTransferOnceAsync(transferId, receiveId, requestedQty, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<TransferOrchestrator>();
+            await self.ReceiveTransferOnceAsync(transferId, receiveId, requestedQty, token);
+        }, ReservationService.IsDeadlock, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private async Task ReceiveTransferOnceAsync(
         Guid transferId,
         Guid receiveId,
         decimal requestedQty,

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -35,6 +36,8 @@ public sealed class AdjustmentOrchestrator
     private readonly IIdempotencyStore _idempotency;
     private readonly IOutbox _outbox;
     private readonly IAuditWriter _audit;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     /// <summary>
     /// Hardcoded approval threshold for Adjustment documents (Option B, INV-041).
@@ -52,7 +55,9 @@ public sealed class AdjustmentOrchestrator
         ICorrelationIdProvider correlationIdProvider,
         IIdempotencyStore idempotency,
         IOutbox outbox,
-        IAuditWriter audit)
+        IAuditWriter audit,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _inventory = inventory;
         _poster = poster;
@@ -64,6 +69,8 @@ public sealed class AdjustmentOrchestrator
         _idempotency = idempotency;
         _outbox = outbox;
         _audit = audit;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -564,7 +571,36 @@ public sealed class AdjustmentOrchestrator
     /// (negative stock guard enforced). Transfer-shortfall adjustments are already Posted.
     /// Idempotent per line.
     /// </summary>
-    public async Task PostAdjustmentAsync(Guid adjustmentId, CancellationToken ct = default)
+    public Task PostAdjustmentAsync(Guid adjustmentId, CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: a 1205 victim's ambient TXN
+        // is already rolled back, so retry replays the WHOLE post in a fresh
+        // scope (fresh DbContexts) with the same per-line idempotency keys —
+        // the poster's claims were rolled back with the TXN and are re-claimed.
+        if (_scopeFactory is null)
+        {
+            return PostAdjustmentOnceAsync(adjustmentId, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await PostAdjustmentOnceAsync(adjustmentId, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<AdjustmentOrchestrator>();
+            await self.PostAdjustmentOnceAsync(adjustmentId, token);
+        }, ReservationService.IsDeadlock, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private async Task PostAdjustmentOnceAsync(Guid adjustmentId, CancellationToken ct = default)
     {
         Adjustment? adjustment = await _inventory.Adjustments
             .IgnoreQueryFilters()

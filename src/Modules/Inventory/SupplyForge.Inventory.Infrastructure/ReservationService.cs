@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -58,6 +59,8 @@ public sealed class ReservationService : IReservationCommand
     private readonly IWarehouseBranchResolver _warehouseBranchResolver;
     private readonly ILocationQuery _locationQuery;
     private readonly StockMovementPoster _poster;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     public ReservationService(
         InventoryDbContext db,
@@ -68,7 +71,9 @@ public sealed class ReservationService : IReservationCommand
         IBranchGuard branchGuard,
         IWarehouseBranchResolver warehouseBranchResolver,
         ILocationQuery locationQuery,
-        StockMovementPoster poster)
+        StockMovementPoster poster,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -79,6 +84,8 @@ public sealed class ReservationService : IReservationCommand
         _warehouseBranchResolver = warehouseBranchResolver;
         _locationQuery = locationQuery;
         _poster = poster;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -93,7 +100,35 @@ public sealed class ReservationService : IReservationCommand
         ReserveCommand command,
         string idempotencyKey,
         CancellationToken ct = default)
-        => RunWithDeadlockRetryAsync(token => ReserveOnceAsync(command, idempotencyKey, token), ct);
+    {
+        // D-14 §6: on a 1205 the ambient TXN is already rolled back, so the
+        // retry replays the WHOLE operation in a fresh scope (fresh
+        // DbContexts — reuse would replay against stale tracked entities)
+        // with the same idempotency key. Without a scope factory (manual
+        // construction in unit tests) the retry replays on this instance.
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(token => ReserveOnceAsync(command, idempotencyKey, token), ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                return await ReserveOnceAsync(command, idempotencyKey, token);
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            // Fresh scope = fresh BranchScopeHolder (fail-closed by default):
+            // carry the caller's scope across so branch checks see the same world.
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            return await self.ReserveOnceAsync(command, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, ct);
+    }
 
     private async Task<ReservationResultDto> ReserveOnceAsync(
         ReserveCommand command,
@@ -237,7 +272,31 @@ public sealed class ReservationService : IReservationCommand
     /// in the same ambient transaction. Idempotent by <paramref name="idempotencyKey"/>.
     /// </summary>
     public Task ReleaseAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct = default)
-        => RunWithDeadlockRetryAsync(token => ReleaseOnceAsync(salesOrderId, idempotencyKey, token), ct);
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(token => ReleaseOnceAsync(salesOrderId, idempotencyKey, token), ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ReleaseOnceAsync(salesOrderId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            // Fresh scope = fresh BranchScopeHolder (fail-closed by default):
+            // carry the caller's scope across so branch checks see the same world.
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            await self.ReleaseOnceAsync(salesOrderId, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, ct);
+    }
 
     private async Task ReleaseOnceAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct)
     {
@@ -317,7 +376,31 @@ public sealed class ReservationService : IReservationCommand
     /// retries the whole transaction in a fresh ambient session (D-14 §6).
     /// </summary>
     public Task ConsumeAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct = default)
-        => RunWithDeadlockRetryAsync(token => ConsumeOnceAsync(salesOrderId, idempotencyKey, token), ct);
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(token => ConsumeOnceAsync(salesOrderId, idempotencyKey, token), ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ConsumeOnceAsync(salesOrderId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            // Fresh scope = fresh BranchScopeHolder (fail-closed by default):
+            // carry the caller's scope across so branch checks see the same world.
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            await self.ConsumeOnceAsync(salesOrderId, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, ct);
+    }
 
     private async Task ConsumeOnceAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct)
     {
@@ -355,9 +438,26 @@ public sealed class ReservationService : IReservationCommand
             }
 
             decimal qty = reservation.Qty;
+            // D-14 defect #4 (brief §15): consuming must keep
+            // Reserved == Σ(active Reservation.Qty) and OnHand >= Reserved.
+            // A cache below the consumed quantity is drift — fail closed with
+            // an explicit guard instead of silently clamping to zero, which
+            // would mask the drift and break the reconciliation invariant.
+            if (balance.Reserved < qty)
+            {
+                throw new InvalidOperationException(
+                    $"Reserved cache drift on balance ({balance.ProductId}, {balance.WarehouseId}, {balance.LocationId}): " +
+                    $"Reserved {balance.Reserved} < consume qty {qty} (D-14 §4/§15 fail-closed).");
+            }
+            if (balance.OnHand < qty)
+            {
+                throw new InvalidOperationException(
+                    $"OnHand {balance.OnHand} < consume qty {qty} on balance " +
+                    $"({balance.ProductId}, {balance.WarehouseId}, {balance.LocationId}) (INV-NEG, D-14 §4).");
+            }
             // Decrement Reserved BEFORE posting the Issue so the poster's outbound
             // check (skipped via consumeReservation) sees a consistent balance.
-            balance.Reserved = Math.Max(0m, balance.Reserved - qty);
+            balance.Reserved -= qty;
             reservation.Status = ReservationStatus.Consumed;
 
             var movement = new StockMovement
@@ -434,7 +534,7 @@ public sealed class ReservationService : IReservationCommand
         }
 
         return await _db.StockBalances
-            .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {productId} AND WarehouseId = {warehouseId}")
+            .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {productId} AND WarehouseId = {warehouseId} ORDER BY ProductId, WarehouseId, LocationId")
             .AsTracking()
             .ToListAsync(ct);
     }
@@ -500,27 +600,12 @@ public sealed class ReservationService : IReservationCommand
         CancellationToken ct)
         => RunWithDeadlockRetryAsyncCore(operation, isDeadlock, maxRetries, ct);
 
-    private static async Task RunWithDeadlockRetryAsyncCore(
+    private static Task RunWithDeadlockRetryAsyncCore(
         Func<CancellationToken, Task> operation,
         Func<Exception, bool> isDeadlock,
         int maxRetries,
         CancellationToken ct)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                await operation(ct);
-                return;
-            }
-            catch (Exception ex) when (attempt < maxRetries - 1 && isDeadlock(ex))
-            {
-                // 1205 victim: the ambient TXN is already rolled back. Retry the WHOLE
-                // operation (fresh BeginAsync) with bounded backoff (D-14 §6).
-                await Task.Delay(Random.Shared.Next(10, 50), ct);
-            }
-        }
-    }
+        => DeadlockRetry.RunAsync(operation, isDeadlock, maxRetries, ct);
 
     private static Task<T> RunWithDeadlockRetryAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken ct)
         => RunWithDeadlockRetryAsync(operation, IsDeadlock, MaxDeadlockRetries, ct);
@@ -532,26 +617,14 @@ public sealed class ReservationService : IReservationCommand
         CancellationToken ct)
         => RunWithDeadlockRetryAsyncCore(operation, isDeadlock, maxRetries, ct);
 
-    private static async Task<T> RunWithDeadlockRetryAsyncCore<T>(
+    private static Task<T> RunWithDeadlockRetryAsyncCore<T>(
         Func<CancellationToken, Task<T>> operation,
         Func<Exception, bool> isDeadlock,
         int maxRetries,
         CancellationToken ct)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                return await operation(ct);
-            }
-            catch (Exception ex) when (attempt < maxRetries - 1 && isDeadlock(ex))
-            {
-                await Task.Delay(Random.Shared.Next(10, 50), ct);
-            }
-        }
-    }
+        => DeadlockRetry.RunAsync(operation, isDeadlock, maxRetries, ct);
 
-    private static bool IsDeadlock(Exception ex) =>
+    internal static bool IsDeadlock(Exception ex) =>
         ex is SqlException { Number: 1205 }
         || (ex.InnerException is SqlException { Number: 1205 });
 

@@ -266,6 +266,33 @@ public sealed class StockMovementPoster
 
     private async Task PostInternalAsync(StockMovement movement, bool consumeReservation, CancellationToken ct)
     {
+        // D-14 defect #1/#2 remediation (brief §15): when reservations are
+        // enabled and this movement increases stock, the allocator's wide
+        // (ProductId, WarehouseId) balance lock must be acquired BEFORE the
+        // single-row balance lock below, in sorted ascending order — the old
+        // draft order (single row, then allocator locks ALL balances) inverted
+        // lock order against concurrent posters and deadlocked (1205).
+        // Cheap gate first: with no pending Backorder rows for this
+        // product+warehouse there is nothing to allocate, so neither the wide
+        // lock nor the allocator runs (legacy-identical contention profile).
+        // Lock order overall stays: balances (sorted) → ProductCost.
+        bool allocateBackorders = false;
+        if (movement.Qty > 0m && _reservationOptions.Enabled)
+        {
+            allocateBackorders = await _db.Backorders.AnyAsync(
+                b => b.ProductId == movement.ProductId
+                    && b.WarehouseId == movement.WarehouseId
+                    && b.Status == BackorderStatus.Pending,
+                ct);
+            if (allocateBackorders)
+            {
+                await _db.StockBalances
+                    .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {movement.ProductId} AND WarehouseId = {movement.WarehouseId} ORDER BY ProductId, WarehouseId, LocationId")
+                    .AsTracking()
+                    .ToListAsync(ct);
+            }
+        }
+
         StockBalance? existing = await _db.StockBalances
             .FromSqlInterpolated($"SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = {movement.ProductId} AND WarehouseId = {movement.WarehouseId} AND LocationId = {movement.LocationId}")
             .AsTracking()
@@ -315,10 +342,10 @@ public sealed class StockMovementPoster
         // (FIFO, INV-022) in the SAME ambient transaction and balance-lock protocol.
         // The allocator only mutates the context; the SaveChanges below persists the
         // movement, the balance change and the allocation atomically.
-        // Gated behind Inventory:Reservation:Enabled (default OFF) so D-14 draft code
-        // is inert until owner approval. When OFF, no wide balance lock is taken,
-        // avoiding the poster→allocator lock-ordering inversion (SQL 1205 deadlock).
-        if (movement.Qty > 0m && _reservationOptions.Enabled)
+        // The wide sorted lock was already taken above (defect #1/#2 remediation);
+        // the allocator re-reads the same held rows. Skipped entirely when no
+        // pending backorder existed at the gate check.
+        if (allocateBackorders)
         {
             await BackorderAllocator.AllocateAsync(_db, _locationQuery, movement.ProductId, movement.WarehouseId, ct);
         }
