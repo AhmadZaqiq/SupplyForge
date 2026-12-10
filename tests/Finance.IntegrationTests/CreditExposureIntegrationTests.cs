@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
@@ -191,7 +192,85 @@ public sealed class CreditExposureIntegrationTests : IAsyncLifetime
         Assert.Equal(1, outcomes.Count(succeeded => succeeded));
     }
 
+    [Fact]
+    public async Task MOD_12_Integration_ConcurrentFirstReserve_UniqueViolation_RetriesAsInsertOrGet()
+    {
+        // PART 0 (FULFILL-1): deterministic proof that the 2627/2601 retry in
+        // ReserveAsync is idempotent insert-or-get, not blind. Context B reads
+        // "no exposure row", stages its inserts, then a SaveChanges gate holds
+        // it BEFORE any SQL runs; context A then creates and commits the row
+        // for real. When the gate opens, B's INSERT must hit the unique index
+        // (2627) and the retry must re-read A's row and apply B's amount on
+        // top — exactly one exposure row, exposure = A + B, no swallowed error.
+        var customerId = Guid.NewGuid();
+        var customerQuery = new FakeCustomerQuery(customerId, 1000m, "Active");
+        var soA = Guid.NewGuid();
+        var soB = Guid.NewGuid();
+
+        var gate = new GateFirstSaveInterceptor();
+        var optionsA = new DbContextOptionsBuilder<FinanceDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema))
+            .Options;
+        var optionsB = new DbContextOptionsBuilder<FinanceDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema))
+            .AddInterceptors(gate)
+            .Options;
+
+        await using var dbA = new FinanceDbContext(optionsA, SystemBranchScope.Create());
+        await using var dbB = new FinanceDbContext(optionsB, SystemBranchScope.Create());
+        var svcA = BuildService(dbA, customerQuery, new FakeIdempotencyStore(), new FakeAuditWriter());
+        var svcB = BuildService(dbB, customerQuery, new FakeIdempotencyStore(), new FakeAuditWriter());
+
+        var taskB = svcB.ReserveAsync(customerId, soB, 250m, Guid.NewGuid(), "gate-b");
+        await gate.AtSave.WaitAsync(TimeSpan.FromMinutes(2));
+
+        var resultA = await svcA.ReserveAsync(customerId, soA, 250m, Guid.NewGuid(), "gate-a");
+        Assert.True(resultA.Succeeded);
+
+        gate.Open();
+        var resultB = await taskB.WaitAsync(TimeSpan.FromMinutes(2));
+
+        Assert.True(resultB.Succeeded);
+        Assert.Equal(2, gate.SaveAttempts); // first INSERT (2627) + retry INSERT-or-UPDATE
+
+        await using var verify = new FinanceDbContext(optionsA, SystemBranchScope.Create());
+        var exposure = await verify.CustomerCreditExposures.IgnoreQueryFilters().SingleAsync();
+        Assert.Equal(500m, exposure.OpenOrderExposure);
+        Assert.Equal(2, exposure.Version);
+        var reservations = await verify.CreditReservations.IgnoreQueryFilters().ToListAsync();
+        Assert.Equal(2, reservations.Count);
+        Assert.All(reservations, r => Assert.Equal(250m, r.ReservedAmount));
+    }
+
     #region Fakes
+
+    /// <summary>Gates the FIRST SaveChanges on TCS signals (no sleeps); later saves pass through.</summary>
+    private sealed class GateFirstSaveInterceptor : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource _atSave = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _saves;
+
+        public Task AtSave => _atSave.Task;
+
+        public int SaveAttempts => _saves;
+
+        public void Open() => _open.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _saves) == 1)
+            {
+                _atSave.TrySetResult();
+                await _open.Task.WaitAsync(cancellationToken);
+            }
+
+            return await base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
 
     private sealed class FakeCurrentUser(Guid userId) : ICurrentUser
     {
