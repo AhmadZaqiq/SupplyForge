@@ -244,6 +244,55 @@ public sealed class IdempotencyRetentionIntegrationTests : IAsyncLifetime
         Assert.True(await KeyExists(key));
     }
 
+    [Fact]
+    public async Task IDEM_06_TryClaimOrReplayWithRetention_ClaimedHasRetentionExpiry()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        var services = Build(clock);
+        var key = $"idem-replay-retention-{Guid.NewGuid():N}";
+
+        // IDEM-05+06: the retention-aware replay claim must set ExpiresAt from
+        // the requested retention (here the 7d dispatch→invoice window), not
+        // the 72h TryClaimAsync default the plain replay path delegates to.
+        var claim = await services.TryClaimOrReplayWithRetentionAsync(
+            key, "hash-1", TimeSpan.FromDays(7));
+        Assert.Equal(IdempotencyClaimStatus.Claimed, claim.Status);
+        await services.CompleteAsync(key, "{\"ok\":true}");
+
+        var expiresAt = await ReadExpiresAt(key);
+        Assert.NotNull(expiresAt);
+        Assert.Equal(clock.GetUtcNow().Add(TimeSpan.FromDays(7)), expiresAt!.Value);
+    }
+
+    [Fact]
+    public async Task IDEM_06_TryClaimOrReplayWithRetention_WaitsAndReplays()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        var key = $"idem-replay-retention-wait-{Guid.NewGuid():N}";
+
+        var winner = Build(clock);
+        var claim = await winner.TryClaimAsync(key, "hash-1");
+        Assert.Equal(IdempotencyClaimStatus.Claimed, claim.Status);
+
+        // Loser waits (polls the retention-aware claim) instead of being
+        // rejected with InProgress; when the winner completes, the loser
+        // replays the original result (IDEM-03/05), with no exception.
+        var loser = Build(clock);
+        Task<IdempotencyClaimResult> replayTask = loser.TryClaimOrReplayWithRetentionAsync(
+            key, "hash-1", TimeSpan.FromDays(7));
+        await winner.CompleteAsync(key, "{\"ok\":true}");
+
+        var replay = await replayTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(IdempotencyClaimStatus.AlreadyCompleted, replay.Status);
+        Assert.Equal("{\"ok\":true}", replay.ResponseSnapshotJson);
+
+        // The winner claimed via the 72h default; the replay claim must not
+        // have shortened the stored expiry.
+        var expiresAt = await ReadExpiresAt(key);
+        Assert.NotNull(expiresAt);
+        Assert.Equal(clock.GetUtcNow().Add(TimeSpan.FromHours(72)), expiresAt!.Value);
+    }
+
     /// <summary>Controllable clock so retention windows are tested without real waits.</summary>
     private sealed class MutableTimeProvider : TimeProvider
     {

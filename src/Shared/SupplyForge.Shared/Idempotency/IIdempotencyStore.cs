@@ -80,6 +80,48 @@ public interface IIdempotencyStore
     }
 
     /// <summary>
+    /// IDEM-05 + IDEM-06: claim with an explicit retention window, waiting for a
+    /// concurrent winner (InProgress) and replaying its result instead of
+    /// rejecting. Mirrors <see cref="TryClaimOrReplayAsync"/> but polls the
+    /// retention-aware claim, so dispatch→invoice derived keys (IDEM-07) keep
+    /// their ≥ 7-day retention on both the claimed and the replayed path
+    /// (the plain replay path delegates to <see cref="TryClaimAsync"/> with
+    /// the 72-hour default).
+    /// <para>
+    /// Default implementation polls <see cref="TryClaimWithRetentionAsync"/>
+    /// until the claim leaves the InProgress state or <paramref name="maxWait"/>
+    /// elapses. If it is still InProgress at the deadline the InProgress result
+    /// is returned so the caller can decide (reject or retry). Stores that track
+    /// expiry override it to persist <c>ExpiresAt = now + retention</c> natively;
+    /// in-memory fakes inherit this working default.
+    /// </para>
+    /// </summary>
+    async Task<IdempotencyClaimResult> TryClaimOrReplayWithRetentionAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        TimeSpan? maxWait = null,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + (maxWait ?? TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var result = await TryClaimWithRetentionAsync(key, payloadHash, retention, cancellationToken);
+            if (result.Status != IdempotencyClaimStatus.InProgress)
+            {
+                return result;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return result;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Mark the idempotency key as completed with the response snapshot.
     /// Called after the business operation succeeds.
     /// </summary>

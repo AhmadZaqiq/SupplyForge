@@ -92,13 +92,55 @@ public sealed class PlatformSharedServices :
         return await ClaimAsync(key, payloadHash, retention, cancellationToken);
     }
 
+    /// <summary>
+    /// IDEM-05 + IDEM-06: retention-aware wait-and-replay. Polls the
+    /// retention-aware claim so a newly claimed row always gets
+    /// <c>ExpiresAt = now + retention</c> (dispatch→invoice keys keep ≥ 7 days,
+    /// IDEM-07) while a concurrent loser still waits and replays the winner's
+    /// result instead of being rejected. Mirrors the
+    /// <see cref="IIdempotencyStore.TryClaimOrReplayAsync"/> default, but that
+    /// default delegates to <see cref="TryClaimAsync"/> (72-hour default), which
+    /// would silently drop the retention window for replayed keys.
+    /// </summary>
+    public async Task<IdempotencyClaimResult> TryClaimOrReplayWithRetentionAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        TimeSpan? maxWait = null,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + (maxWait ?? TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var result = await ClaimAsync(key, payloadHash, retention, cancellationToken);
+            if (result.Status != IdempotencyClaimStatus.InProgress)
+            {
+                return result;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return result;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
+        }
+    }
+
     private async Task<IdempotencyClaimResult> ClaimAsync(
         string key,
         string payloadHash,
         TimeSpan retention,
         CancellationToken cancellationToken)
     {
+        // AsNoTracking: claim evaluation must reflect current DB state, not a
+        // stale tracked instance. The wait-and-replay polls
+        // (TryClaimOrReplayAsync / TryClaimOrReplayWithRetentionAsync) re-enter
+        // here on the same context while a concurrent winner completes its
+        // claim on another context; a tracking read would keep returning the
+        // loser's cached InProgress instance forever.
         var existing = await _db.IdempotencyKeys
+            .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Key == key, cancellationToken);
 
         if (existing is null)

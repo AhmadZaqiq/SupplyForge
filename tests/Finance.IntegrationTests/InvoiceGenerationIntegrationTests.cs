@@ -383,6 +383,148 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task IDEM_06_ProcessGeneration_Claim_HasAtLeast7DayExpiry()
+    {
+        // IDEM-06/07: the process:{id} claim made by ProcessGenerationAsync is
+        // a dispatch-derived key, so the real store must persist
+        // ExpiresAt = claimTime + DispatchToInvoiceRetention (7 days) — not
+        // the 72-hour TryClaimAsync default used by the plain replay path
+        // (the B1-CLOSEOUT regression this guards).
+        var branchId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        await using (var pc = new PlatformCoreDbContext(PlatformCoreOptions()))
+        {
+            await pc.Database.MigrateAsync();
+        }
+
+        var genId = Guid.NewGuid();
+        _db.InvoiceGenerations.Add(new InvoiceGeneration
+        {
+            Id = genId,
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.NotStarted,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        });
+        await _db.SaveChangesAsync();
+
+        await using var dbF = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        await using var dbP = new PlatformCoreDbContext(PlatformCoreOptions());
+        var svc = new InvoiceGenerationService(
+            dbF, new IntegrationFakeCurrentUser(userId),
+            new IntegrationFakePermissionResolver(),
+            new IntegrationFakeCorrelationIdProvider(),
+            new PlatformSharedServices(dbP, TimeProvider.System),
+            new IntegrationFakeOutbox(),
+            new IntegrationFakeSessionFactory(),
+            new IntegrationFakeBranchGuard(branchId),
+            new IntegrationFakeAuditWriter());
+
+        var before = DateTimeOffset.UtcNow;
+        await svc.ProcessGenerationAsync(genId);
+        var after = DateTimeOffset.UtcNow;
+
+        string key = $"invoice-generation:{userId}:process:{genId}";
+        var expiresAt = await ReadIdempotencyExpiresAt(key);
+        Assert.NotNull(expiresAt);
+        Assert.True(expiresAt!.Value >= before.AddDays(7).AddMinutes(-1),
+            $"process claim must retain >= 7d (IDEM-06/07); ExpiresAt={expiresAt.Value:o}, before={before:o}");
+        Assert.True(expiresAt.Value <= after.AddDays(7).AddMinutes(1),
+            $"process claim expiry overshot the 7d retention; ExpiresAt={expiresAt.Value:o}, after={after:o}");
+
+        await using var checkDb = new FinanceDbContext(
+            ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        var gen = await checkDb.InvoiceGenerations
+            .AsNoTracking()
+            .SingleAsync(g => g.Id == genId);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+    }
+
+    [Fact]
+    public async Task IDEM_06_RetryGeneration_Claim_HasAtLeast7DayExpiry()
+    {
+        // IDEM-06/07: the retry:{dispatchId} claim made by
+        // RetryGenerationAsync (and the process:{id} claim its inner
+        // ProcessGenerationAsync makes) must both persist a >= 7-day
+        // ExpiresAt in the real store.
+        var branchId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var dispatchId = Guid.NewGuid();
+        var genId = Guid.NewGuid();
+
+        await using (var pc = new PlatformCoreDbContext(PlatformCoreOptions()))
+        {
+            await pc.Database.MigrateAsync();
+        }
+
+        _db.InvoiceGenerations.Add(new InvoiceGeneration
+        {
+            Id = genId,
+            DispatchId = dispatchId,
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = Guid.NewGuid(),
+            Status = InvoiceGenerationStatus.Failed,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        });
+        await _db.SaveChangesAsync();
+
+        await using var dbF = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        await using var dbP = new PlatformCoreDbContext(PlatformCoreOptions());
+        var svc = new InvoiceGenerationService(
+            dbF, new IntegrationFakeCurrentUser(userId),
+            new IntegrationFakePermissionResolver(),
+            new IntegrationFakeCorrelationIdProvider(),
+            new PlatformSharedServices(dbP, TimeProvider.System),
+            new IntegrationFakeOutbox(),
+            new IntegrationFakeSessionFactory(),
+            new IntegrationFakeBranchGuard(branchId),
+            new IntegrationFakeAuditWriter());
+
+        var before = DateTimeOffset.UtcNow;
+        await svc.RetryGenerationAsync(dispatchId);
+        var after = DateTimeOffset.UtcNow;
+
+        foreach (string key in new[]
+        {
+            $"invoice-generation:{userId}:retry:{dispatchId}",
+            $"invoice-generation:{userId}:process:{genId}",
+        })
+        {
+            var expiresAt = await ReadIdempotencyExpiresAt(key);
+            Assert.NotNull(expiresAt);
+            Assert.True(expiresAt!.Value >= before.AddDays(7).AddMinutes(-1),
+                $"claim '{key}' must retain >= 7d (IDEM-06/07); ExpiresAt={expiresAt.Value:o}, before={before:o}");
+            Assert.True(expiresAt.Value <= after.AddDays(7).AddMinutes(1),
+                $"claim '{key}' expiry overshot the 7d retention; ExpiresAt={expiresAt.Value:o}, after={after:o}");
+        }
+
+        await using var checkDb = new FinanceDbContext(
+            ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
+        var gen = await checkDb.InvoiceGenerations
+            .AsNoTracking()
+            .SingleAsync(g => g.Id == genId);
+        Assert.Equal(InvoiceGenerationStatus.AwaitingInvoice, gen.Status);
+    }
+
+    private async Task<DateTimeOffset?> ReadIdempotencyExpiresAt(string key)
+    {
+        await using var pc = new PlatformCoreDbContext(PlatformCoreOptions());
+        return await pc.IdempotencyKeys
+            .AsNoTracking()
+            .Where(x => x.Key == key)
+            .Select(x => x.ExpiresAt)
+            .SingleOrDefaultAsync();
+    }
+
     private DbContextOptions<PlatformCoreDbContext> PlatformCoreOptions() =>
         new DbContextOptionsBuilder<PlatformCoreDbContext>()
             .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>

@@ -147,13 +147,15 @@ public sealed class InvoiceGenerationService
 
         string key = BuildKey($"process:{invoiceGenerationId}");
 
-        // IDEM-05: wait-and-replay via TryClaimOrReplayAsync (same pattern as
+        // IDEM-05: wait-and-replay (same pattern as
         // SupplierPaymentService.AllocatePaymentAsync). A concurrent same-key
         // caller waits for the winner and replays (AlreadyCompleted) instead
         // of being rejected with an InProgress exception; only a winner still
         // running after the wait window surfaces as InProgress (retryable).
-        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayAsync(
-            key, ComputeHash(invoiceGenerationId), cancellationToken: ct);
+        // IDEM-06/07: the retention-aware replay claim keeps the 7-day
+        // DispatchToInvoiceRetention on this dispatch-derived key.
+        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayWithRetentionAsync(
+            key, ComputeHash(invoiceGenerationId), DispatchToInvoiceRetention, cancellationToken: ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
@@ -233,10 +235,11 @@ public sealed class InvoiceGenerationService
         string key = BuildKey($"retry:{dispatchId}");
         string hash = ComputeHash(dispatchId);
 
-        // IDEM-05: wait-and-replay via TryClaimOrReplayAsync (same pattern as
-        // SupplierPaymentService.AllocatePaymentAsync), as in ProcessGenerationAsync.
-        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayAsync(
-            key, hash, cancellationToken: ct);
+        // IDEM-05: wait-and-replay, as in ProcessGenerationAsync.
+        // IDEM-06/07: retention-aware replay claim keeps the 7-day
+        // DispatchToInvoiceRetention on this dispatch-derived key.
+        IdempotencyClaimResult claim = await _idempotency.TryClaimOrReplayWithRetentionAsync(
+            key, hash, DispatchToInvoiceRetention, cancellationToken: ct);
         switch (claim.Status)
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
