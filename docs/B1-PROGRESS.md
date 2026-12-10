@@ -103,6 +103,53 @@ on next touch).
 
 ---
 
+## TEST-HYGIENE-1 addendum (2026-12-10)
+
+Root cause of leaked throwaway databases (`SupplyForge_*`), measured 2026-12-10:
+
+1. **xUnit `IAsyncLifetime` semantics**: if `InitializeAsync` throws, xUnit does
+   not call `DisposeAsync`. 44 test classes created their database in
+   `InitializeAsync` and dropped it only in `DisposeAsync`, so a failed
+   setup leaked the database.
+2. **Per-method classes**: MasterData (6) and PlatformCore (2) classes called
+   `CreateAsync` outside any `try`, so a throw mid-test never reached `DropAsync`.
+3. **Weak `DropAsync` copies**: 7 of 8 `ThrowawayDatabase.cs` copies lacked
+   `SqlConnection.ClearAllPools()` before the drop (pooled connections can
+   block `DROP DATABASE`) and lacked a `DB_ID` existence guard, retry, and logging.
+
+Fix (test-only, no production code):
+
+- Identical canonical core in all 8 `ThrowawayDatabase.cs` copies:
+  failure-atomic `CreateAsync` (cleanup drop after any partial create),
+  guarded/logged `DropAsync` (`DB_ID` check, `ClearAllPools`, single-user
+  rollback, errors logged to `Console.Error` and rethrown), plus
+  `CleanupAfterFailedInitializeAsync` / `DatabaseExistsAsync` helpers.
+- `InitializeAsync` cleanup wrappers on all 44 affected classes: the
+  original body became `InitializeCoreAsync`; the wrapper catches, drops
+  the half-created database, and rethrows.
+- One probe test per project (`ThrowawayDatabaseCleanupTests`,
+  `NFR_050_Dispose_RemovesThrowawayDatabase`) asserting a created database
+  is gone after `DisposeAsync`.
+- External cleanup for killed/crashed test hosts (unfixable in-process):
+  `scripts/cleanup-throwaway-dbs.sh` — dry-run by default counts matching
+  `^SupplyForge_[A-Za-z0-9]+_[0-9a-f]{32}$` databases; `--apply` drops them;
+  refuses to run above 500 matches. Documented in `scripts/README.md` §5.
+
+Verification (2026-12-10): build 0 errors / 0 warnings; format exit 0;
+`scripts/test-all.sh` exit 0 — 1055/1055 across 17 projects (baseline
+1047 + 8 probes). Leaked-database count by cleanup-script dry-run:
+**0 before → 0 after** the full run (zero new leaks). An intermediate run
+also showed 0 after a failure, via the same cleanup path.
+
+Incidental flake fix (test-only): `CustomerPaymentIntegrationTests`
+same-key tests evaluated `DateTimeOffset.UtcNow` twice, so the payload
+hash differed between the two calls and the replay correctly raised
+IDEM-04 payload mismatch (observed 2/5 pass). Both tests now capture one
+timestamp per test (5/5 deterministic). No assertions changed; no
+production code touched (`git diff bda255e -- src/` empty).
+
+---
+
 ## 3. Remaining executable B1 requirements
 
 | Requirement | PRD ID | Notes |

@@ -17,19 +17,19 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T01:18:00Z
+- Last refreshed: 2026-12-10T04:07:24Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at commit `8e65629`
-  (`docs: B1 close-out, reconcile HANDOFF/AGENTS discrepancies, FIN-020 brief items`,
-  on top of `b611cfd` on `99b57f1`). B1-CLOSEOUT-2 changes are uncommitted on
-  top of it (owner commit approval pending); working tree otherwise clean.
+- Current branch: `fix/d14-inert-by-default` at commit `bda255e`
+  (`docs: cut HANDOFF to current state, add HANDOFF-ARCHIVE, B1 close-out 2`,
+  on top of `80e9268`). TEST-HYGIENE-1 changes are uncommitted on top of it
+  (owner commit approval pending); working tree otherwise clean.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d`
   (created from `fix/plt-032-failclosed` HEAD).
-- Build: **0 errors / 0 warnings** — verified 2026-12-10 (B1-CLOSEOUT-2).
+- Build: **0 errors / 0 warnings** — verified 2026-12-10 (TEST-HYGIENE-1).
 - Format: `dotnet format SupplyForge.slnx --verify-no-changes` exit 0
   — verified 2026-12-10.
 - Migrations: all modules apply from scratch
@@ -39,19 +39,26 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   B1-CLOSEOUT-2 retention restoration. D-14 reservation remains inert by
   default (not approved, not accepted). FIN-020 `CustomerInvoice` blocked.
 - Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1047/1047 passed** (Unit 478 + Architecture 22 + Integration 547).
-  Finance: Unit 173 (baseline 173), Integration 78 (baseline 76).
-  PlatformCore Integration 156, incl. IdempotencyRetention tests 10/10.
-- B1-CLOSEOUT-2 (this change, uncommitted): IDEM-06/07 retention-aware
-  wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` (interface
-  default + real-store override, `ExpiresAt = now + retention`) now used by
-  invoice Process/Retry with the 7-day `DispatchToInvoiceRetention`; the
-  claim read in `PlatformSharedServices` is `AsNoTracking` so replay polls
-  see current DB state. Tests: two Finance IDEM-06 expiry tests and two
-  PlatformCore retention-replay tests added; IDEM-05 DMV test stays green.
-  Note: two full-suite runs flaked on leaked throwaway databases
-  (260 dropped; shared `SupplyForge` DB untouched), then passed clean.
-- Next action: owner reviews and commits B1-CLOSEOUT-2. Then owner
+  **1055/1055 passed** (Unit 478 + Architecture 22 + Integration 555).
+  Finance: Unit 173, Integration 79 (incl. 1 TEST-HYGIENE-1 probe).
+  PlatformCore Integration 157, incl. IdempotencyRetention tests 10/10.
+- B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
+  wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
+  Process/Retry with the 7-day retention; claim read `AsNoTracking`.
+- TEST-HYGIENE-1 (this change, uncommitted): root cause of leaked throwaway
+  DBs was (1) xUnit skips `DisposeAsync` when `InitializeAsync` throws —
+  44 classes created in Initialize, dropped only in Dispose; (2) per-method
+  classes called `CreateAsync` outside `try` (~52 sites); (3) 7/8
+  `DropAsync` copies lacked `ClearAllPools`/DB_ID guard. Fix: identical
+  canonical core in all 8 `ThrowawayDatabase.cs` copies (failure-atomic
+  Create, guarded/logged Drop, cleanup helpers), InitializeAsync
+  cleanup wrappers on all 44 classes, one `NFR_050_Dispose_...` probe test
+  per project (8). Leaked DBs measured by `scripts/cleanup-throwaway-dbs.sh`
+  dry-run: **0 before → 0 after** the full test-all run (zero new leaks).
+  Incidental fix: `CustomerPaymentIntegrationTests` captured one
+  `UtcNow` per same-key test (two evaluations hashed differently —
+  pre-existing flake, passed 2/5 before, 5/5 after). No production code.
+- Next action: owner reviews and commits TEST-HYGIENE-1. Then owner
   decisions in `docs/OWNER-DECISIONS-REVIEW.md` §7 (FIN-020 brief): who
   sets `Failed`, the retry key scheme, and the DB CHECK
   `Succeeded => CustomerInvoiceId IS NOT NULL` bundled with FIN-020.
