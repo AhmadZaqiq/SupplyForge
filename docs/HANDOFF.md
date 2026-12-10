@@ -17,13 +17,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T17:20:53Z
+- Last refreshed: 2026-12-10T18:15:35Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at commit `2d11937`
-  (`docs: next-slice proposal (AUDIT-READ-1) and HANDOFF refresh`);
-  HEAD == origin. AUDIT-READ-1 inc. 1–3 complete, uncommitted on top
-  (owner review + commit pending; proposed commits in the inc-3 report).
+- Current branch: `fix/d14-inert-by-default` at commit `08fb802`
+  (`feat(host): PLT-045/PLT-022 audit search endpoint`, on top of
+  `dc97869` AUDIT-READ-1 service commit); HEAD == origin. CLEANUP-BATCH-1
+  (INV-011 worker / CI NFR-042+061 / traceability docs) is committed in the
+  three commits carrying this refresh; no uncommitted work remains.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
@@ -40,9 +41,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   B1-CLOSEOUT-2 retention restoration. D-14 reservation remains inert by
   default (not approved, not accepted). FIN-020 `CustomerInvoice` blocked.
 - Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1082/1082 passed** (Unit 484 + Architecture 22 + Integration 576).
-  PlatformCore: Unit 83, Integration 178 (169 after inc. 1–2, +9 inc. 3:
-  6 AuditEndpointsHttp + 3 HttpAuthMatrix audit rows). Finance unchanged.
+  **1085/1085 passed** (Unit 484 + Architecture 22 + Integration 579).
+  After AUDIT-READ-1 (1082): +3 `INV_011_Worker_*` tests (PlatformCore
+  Integration 178→181). Inventory unchanged (Unit 49, Integration 180).
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
@@ -64,18 +65,26 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (PLT-041/045/043 + scoped PLT-076), 3 increments, no migration. B3 stays
   blocked on missing publisher events; SAL-042/044/051 blocked on D-14.
   Matrix rows PLT-041/INV-081/NFR-042/NFR-061 overstate — flagged in proposal.
-- AUDIT-READ-1 inc. 1–3 COMPLETE (uncommitted): inc. 1 `IAuditQuery` +
-  `AuditQueryService` (branch-scoped BRN fail-closed, PLT-041 filters,
-  PLT-076 paging, PLT-044 read redaction); inc. 2 `AuditChangeMap` helper
-  (PLT-043) + writer stamps ambient CorrelationId (PLT-040); inc. 3
-  `platform.audit.read` permission (admin-only grant = agent default,
-  Decision Register TD-11) + `GET /api/v1/audit` endpoint (400/404
-  ProblemDetails, AuditReadPolicy). No migration. Evidence:
-  `docs/A0-PROGRESS.md` AUDIT-READ-1 sections (inc. 1–2 and inc. 3).
-- Next action: owner reviews AUDIT-READ-1 inc. 1–3 and commits (two
-  proposed commits with exact checkpoint.sh path lists in the inc-3
-  report). Proposal Open Q2–Q6 unchanged (B3 publisher events, INV-011
-  worker, CI micro-fix, matrix corrections, INV-081). FIN-020 §7 open.
+- AUDIT-READ-1 inc. 1–3 COMPLETE (committed `dc97869`/`08fb802`, pushed):
+  inc. 1 `IAuditQuery` + `AuditQueryService` (branch-scoped BRN fail-closed,
+  PLT-041 filters, PLT-076 paging, PLT-044 read redaction); inc. 2
+  `AuditChangeMap` helper (PLT-043) + writer stamps ambient
+  CorrelationId (PLT-040); inc. 3 `platform.audit.read` permission
+  (admin-only grant = agent default, Decision Register TD-11) +
+  `GET /api/v1/audit` endpoint (400/404 ProblemDetails, AuditReadPolicy).
+  No migration. Evidence: `docs/A0-PROGRESS.md` AUDIT-READ-1 sections.
+- CLEANUP-BATCH-1 COMPLETE (committed, three commits): INV-011 periodic
+  `StockReconciliationWorker` in Host (hourly default, system scope,
+  log-only; +3 tests); CI gains format-verify + Host container-build steps
+  (NFR-042/061; local docker build exit 0); traceability matrix rows
+  PLT-041/045/022 → Complete, PLT-043/076 → Partial, INV-011 → Complete,
+  INV-081 → Missing deferred to B3/RPT-020 (owner decision 2026-12-10 in
+  Decision Register §7). Evidence: `docs/A1-PROGRESS.md` +
+  `docs/A0-PROGRESS.md` CLEANUP-BATCH-1 sections. Proposal Q3–Q6 closed;
+  Q2 (B3 publisher events) still open.
+- Next action: owner decisions D-14 (§14 five sign-offs), ADR-007
+  (approval engine), B-12 (HTTP permission matrix) — the only remaining
+  blockers for A3/A4/B3. FIN-020 §7 items remain open owner items.
 - D-14 next-slice requirements (flag OFF, sorted wide locks, 1205 retry,
   deterministic deadlock repro test OPEN) are in the archived §2a below.
 

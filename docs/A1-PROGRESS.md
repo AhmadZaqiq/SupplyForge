@@ -649,3 +649,33 @@ Verification (raw):
 - dotnet build: 0 errors, 0 warnings.
 - dotnet format --verify-no-changes: exit 0 (run in Step 4).
 - NFR_050_AllMigrations_ApplyFromScratch: Passed 1/1, Duration 4 s.
+
+---
+
+## CLEANUP-BATCH-1 Part 1 — INV-011 periodic reconciliation worker (2026-12-10)
+
+Owner-approved (NEXT-SLICE-PROPOSAL Q3). The INV-011 periodic job leg,
+which the reconciliation service alone did not cover:
+
+- **New** `src/Host/SupplyForge.Host/Integrations/StockReconciliationWorker.cs`
+  — mirrors `ReconciliationWorker`: delay-first loop, per-sweep DI scope,
+  `BranchScopeHolder.Scope = SystemBranchScope.Create()`, exceptions
+  logged and the loop continues, cancellation honoured. Read-only: calls
+  `IStockReconciliationService.ReconcileAsync` (existing
+  `StockReconciliationService`) and logs checked/discrepancy counts only.
+- **New** `StockReconciliationOptions` (section `StockReconciliation`,
+  `PollInterval` default 1 hour, validated > 0) — same config pattern as
+  `ReplenishmentOptions`. Delay-first + hourly default keeps
+  integration-test Hosts unaffected (same as the existing workers).
+- **DI:** bound/validated + `AddHostedService<StockReconciliationWorker>()`
+  in Host `ServiceCollectionExtensions`, next to the other workers.
+- **Tests (+3)** `StockReconciliationWorkerTests` (PlatformCore
+  IntegrationTests, fake counting/throwing `IStockReconciliationService`):
+  `INV_011_Worker_RunsReconciliationOnInterval` (incl. system-scope assert
+  per sweep), `INV_011_Worker_ServiceFailure_IsLoggedAndWorkerContinues`
+  (capturing logger provider asserts the failure log line),
+  `INV_011_Worker_StopsOnCancellation`.
+- **Verification (2026-12-10):** build 0/0; format verify exit 0;
+  ArchitectureTests 22/22; Inventory Unit 49/49, Integration 180/180
+  (unchanged); `scripts/test-all.sh` exit 0 (1082→1085 with all
+  CLEANUP-BATCH-1 tests); leaked DBs 0 → 0. Logs `/tmp/test-run-71…84`.

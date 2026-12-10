@@ -392,6 +392,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(replenishmentOptions);
         services.AddHostedService<SupplyForge.Host.Integrations.ReplenishmentWorker>();
         services.AddHostedService<SupplyForge.Host.Integrations.ReconciliationWorker>();
+        // INV-011: periodic stock reconciliation worker (default hourly;
+        // delay-first loop, so test hosts are unaffected unless configured).
+        var stockReconciliationOptions = configuration.GetSection(StockReconciliationOptions.SectionName)
+            .Get<StockReconciliationOptions>() ?? new StockReconciliationOptions();
+        stockReconciliationOptions.Validate();
+        services.AddSingleton(stockReconciliationOptions);
+        services.AddHostedService<SupplyForge.Host.Integrations.StockReconciliationWorker>();
 
         // A1-4 Part 2 (BRN-010, Q-C/Q-D/Q-E): branch scope. The scoped holder
         // carries the per-request scope; ICurrentBranchScope resolves to
