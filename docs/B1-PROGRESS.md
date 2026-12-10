@@ -86,6 +86,21 @@ Finance.IntegrationTests 75/75. After B1-CLOSEOUT — `dotnet build` 0 errors / 
 1043/1043 passed** (PlatformCore.IntegrationTests 154/154 — no timeout this run). No migration
 was created or applied by B1-CLOSEOUT.
 
+**B1-CLOSEOUT-2 re-verification (2026-12-10, measured this session; on top of `8e65629`):**
+IDEM-06/07 retention restored for invoice Process/Retry via
+`TryClaimOrReplayWithRetentionAsync` (7-day `DispatchToInvoiceRetention` kept on the
+wait-and-replay path). Baseline at `8e65629` — Finance.UnitTests 173/173,
+Finance.IntegrationTests 76/76. After B1-CLOSEOUT-2 — `dotnet build` 0/0 (exit 0);
+format verify exit 0; Finance.UnitTests **173/173**, Finance.IntegrationTests **78/78**
+(+2 IDEM-06 expiry tests; IDEM-05 DMV test green); PlatformCore retention tests
+**10/10** (+2 replay-with-retention tests); `AllMigrationsApplyFromScratchTests` 1/1;
+`scripts/test-all.sh` **exit 0, 17 projects, 1047/1047 passed** (two earlier full runs
+flaked on leaked throwaway databases in `ThrowawayDatabase.CreateAsync`; 260 leaked
+databases dropped, shared `SupplyForge` DB untouched, clean rerun passed). No migration
+was created or applied. The retention item in `docs/OWNER-DECISIONS-REVIEW.md` §7 item 4
+is resolved by this change (that file was outside B1-CLOSEOUT-2 diff scope; update it
+on next touch).
+
 ---
 
 ## 3. Remaining executable B1 requirements
