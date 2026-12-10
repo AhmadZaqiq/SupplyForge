@@ -27,6 +27,21 @@ public sealed class CarrierIntegrationTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         await ThrowawayDatabase.CreateAsync(_dbName);
         _db = new ShippingDbContext(ThrowawayDatabase.Shipping(_dbName));
         await _db.Database.MigrateAsync();

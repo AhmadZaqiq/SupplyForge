@@ -48,6 +48,21 @@ public sealed class AdjustmentOrchestrationTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         _dbName = ThrowawayDatabase.NewName("InvAdj");
         await ThrowawayDatabase.CreateAsync(_dbName);
 

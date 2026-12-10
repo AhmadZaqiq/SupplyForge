@@ -28,6 +28,21 @@ public sealed class CustomerPaymentIntegrationTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         await ThrowawayDatabase.CreateAsync(_dbName);
         _db = new FinanceDbContext(ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
         await _db.Database.MigrateAsync();
@@ -57,10 +72,13 @@ public sealed class CustomerPaymentIntegrationTests : IAsyncLifetime
     public async Task IDEM_Integration_RecordPayment_SameKey_NoDouble()
     {
         var customerId = Guid.NewGuid();
+        // One captured timestamp: two UtcNow evaluations hash differently and
+        // the replay would (correctly) surface as PayloadMismatch (IDEM-04).
+        var paymentDate = DateTimeOffset.UtcNow;
         var first = await _service.RecordPaymentAsync(
-            customerId, _branchId, DateTimeOffset.UtcNow, "Cash", "DUP-INT", 100m, "dup-int");
+            customerId, _branchId, paymentDate, "Cash", "DUP-INT", 100m, "dup-int");
         var second = await _service.RecordPaymentAsync(
-            customerId, _branchId, DateTimeOffset.UtcNow, "Cash", "DUP-INT", 100m, "dup-int");
+            customerId, _branchId, paymentDate, "Cash", "DUP-INT", 100m, "dup-int");
 
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(1, await _db.CustomerPayments.CountAsync(p => p.CustomerId == customerId));
@@ -92,10 +110,11 @@ public sealed class CustomerPaymentIntegrationTests : IAsyncLifetime
         var svc1 = BuildService(db1, sharedStore, userId);
         var svc2 = BuildService(db2, sharedStore, userId);
 
+        var paymentDate = DateTimeOffset.UtcNow;
         var t1 = svc1.RecordPaymentAsync(
-            customerId, _branchId, DateTimeOffset.UtcNow, "Cash", "CONC-INT", 100m, "conc-int");
+            customerId, _branchId, paymentDate, "Cash", "CONC-INT", 100m, "conc-int");
         var t2 = svc2.RecordPaymentAsync(
-            customerId, _branchId, DateTimeOffset.UtcNow, "Cash", "CONC-INT", 100m, "conc-int");
+            customerId, _branchId, paymentDate, "Cash", "CONC-INT", 100m, "conc-int");
 
         var results = await Task.WhenAll(t1, t2);
         var distinctIds = results.Select(r => r.Id).Distinct().Count();

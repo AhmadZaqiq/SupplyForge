@@ -27,6 +27,21 @@ public sealed class SupplierReturnExpectationIntegrationTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         await ThrowawayDatabase.CreateAsync(_dbName);
         var options = new DbContextOptionsBuilder<FinanceDbContext>()
             .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
