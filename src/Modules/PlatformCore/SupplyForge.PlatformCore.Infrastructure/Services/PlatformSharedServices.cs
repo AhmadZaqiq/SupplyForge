@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Domain;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Idempotency;
@@ -24,6 +25,7 @@ public sealed class PlatformSharedServices :
 {
     private readonly PlatformCoreDbContext _db;
     private readonly TimeProvider _clock;
+    private readonly ICorrelationIdProvider? _correlationIdProvider;
 
     /// <summary>IDEM-06: default idempotency-key retention (72 hours).</summary>
     public static readonly TimeSpan DefaultIdempotencyRetention = TimeSpan.FromHours(72);
@@ -37,10 +39,14 @@ public sealed class PlatformSharedServices :
     /// </summary>
     private const int MaxCleanupDeadlockRetries = 5;
 
-    public PlatformSharedServices(PlatformCoreDbContext db, TimeProvider clock)
+    public PlatformSharedServices(
+        PlatformCoreDbContext db,
+        TimeProvider clock,
+        ICorrelationIdProvider? correlationIdProvider = null)
     {
         _db = db;
         _clock = clock;
+        _correlationIdProvider = correlationIdProvider;
     }
 
     public async Task WriteAsync(
@@ -66,6 +72,12 @@ public sealed class PlatformSharedServices :
             // PLT-044: shared choke point for every module's audit details —
             // configured sensitive fields are redacted before persistence.
             DetailsJson = SensitiveDataRedactor.RedactDetails(detailsJson),
+            // PLT-040: stamp the ambient correlation id (HTTP middleware →
+            // ICorrelationIdProvider) so audit rows trace back to the
+            // originating request/job. Null outside an HTTP context
+            // (background jobs, direct test construction) — unchanged
+            // behavior for existing callers.
+            CorrelationId = _correlationIdProvider?.GetCorrelationId(),
         });
 
         await _db.SaveChangesAsync(cancellationToken);

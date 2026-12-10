@@ -1220,3 +1220,89 @@ Commits pushed one per item, local == remote SHA: `6085e9c`, `da012a6`,
 - **Also in this commit:** `HANDOFF.md` §2 pending line flipped (R0 closed
   `8dbf1ab`, next A1-3), both HANDOFFs byte-identical; `.github/workflows/ci.yml`
   comment-only path fix (`root dotnet-tools.json` → `.config/dotnet-tools.json`).
+
+---
+
+## AUDIT-READ-1 increments 1–2 evidence (2026-12-10, uncommitted)
+
+Service-layer audit read path (PLT-041/PLT-045/PLT-076 scoped) plus PLT-043
+changed-field-map helper and the PLT-040 correlation leg. No HTTP endpoint,
+no new permission code (increment 3 is a separate owner-approved step),
+no migration, no `IAuditWriter` signature change.
+
+- **Inc. 1 — search (PLT-041/045/076):**
+  `IAuditQuery`/`AuditLogQuery`/`AuditLogEntryDto`/`AuditLogPageResult` in
+  PlatformCore.Contracts (`Security/IAuditQuery.cs`);
+  `AuditQueryService` in PlatformCore.Infrastructure (explicit branch
+  restriction mirroring `StockMovementHistoryService` — no EF query filter
+  added, so no model/migration change; caller-supplied foreign branch →
+  `BranchNotFoundException` per BRN-012 before any row is read; no scope
+  fails closed; company-wide/system unrestricted; PLT-044 re-redaction on
+  read; page/size with 100/1000 clamp, `OccurredAt DESC, Id DESC` ordering);
+  DI registration in Host `ServiceCollectionExtensions` (composition root,
+  beside `PlatformSharedServices`).
+- **Inc. 2 — capture (PLT-043/040):** `AuditChangeMap` helper in
+  Shared/Auditing (changed-fields map with per-leaf PLT-044 redaction so
+  keep-last-4 semantics apply to values; created-values and status-change
+  shapes); `PlatformSharedServices.WriteAsync` now stamps `CorrelationId`
+  from the ambient `ICorrelationIdProvider` (optional ctor parameter —
+  existing constructions/callers unchanged; null outside HTTP).
+- **Tests (+18):** `AuditQueryTests` 12 integration tests (paging, size
+  clamp/default, invalid page, deterministic ordering, each PLT-041
+  filter, branch isolation incl. caller-supplied foreign branch and
+  no-scope fail-closed, company-wide visibility, read-side redaction,
+  writer correlation stored/null); `AuditChangeMapTests` 6 unit tests
+  (changed-only, added/removed, created values, status+reason, redaction).
+- **Verification (2026-12-10):** build 0/0; format `--verify-no-changes`
+  exit 0; PlatformCore Unit 77→**83/83**, Integration 157→**169/169**;
+  ArchitectureTests 22/22; `AllMigrationsApplyFromScratchTests` 1/1;
+  `scripts/test-all.sh` exit 0 — **1073/1073** (baseline 1055 + 18);
+  leaked throwaway DBs dry-run **0 before → 0 after**.
+- **Follow-ups (not in this slice):** inc. 3 HTTP endpoint + permission
+  code (owner approval pending); PLT-076 adoption on remaining lists;
+  `AuditChangeMap` adoption at existing writer call sites (incremental);
+  INV-081 untouched (open owner question per NEXT-SLICE-PROPOSAL Q6).
+
+### AUDIT-READ-1 increment 3 evidence (2026-12-10, uncommitted)
+
+Owner-approved HTTP exposure (proposal §2 inc. 3). One agent default taken:
+PRD §2.6.1 states no bundle mapping for `platform.audit.read`, so the most
+restrictive grant is in force — Company Administrator only (recorded as
+Decision Register TD-11, "agent default — owner review").
+
+- **Files:** `PermissionCodes.PlatformAuditRead` ("platform.audit.read");
+  catalogue row `"Read audit log"` + admin-only grant in
+  `PlatformCatalogueSeed`; `SupplyForgeAuthorization.AuditReadPolicy`
+  (perm: prefix pattern); `ApiRoutes.Audit.Search` = `GET /api/v1/audit`;
+  new thin `AuditEndpoints.cs` (query binding; 400 `validation_failed` for
+  page < 1 / pageSize < 1 / from > to, service clamps oversize pageSize;
+  `BranchNotFoundException` → 404 `not_found` ProblemDetails per BRN-012;
+  `.RequireAuthorization(AuditReadPolicy)` per PLT-022) wired in
+  `Program.cs` after `MapOutboxEndpoints()`. No service changes from
+  inc. 1–2; no migration.
+- **Tests (+9):** new `AuditEndpointsHttpTests` (real Host process):
+  `PLT_045_..._Unauthenticated_Returns401`,
+  `PLT_045_..._WithoutPermission_Returns403`,
+  `PLT_041_..._WithPermission_ReturnsBranchScopedRows`,
+  `BRN_012_..._ForeignBranchFilter_Returns404`,
+  `PLT_076_..._PagingAndTotalCount`,
+  `PLT_041_..._InvalidRange_Returns400`.
+  Existing-test updates, each forced by the new code:
+  `CatalogueSeedTests` (expected policy codes 4→5 incl. AuditReadPolicy;
+  admin grant set now {platform.audit.read, platform.user.manage});
+  `HttpAuthMatrixTests` (`GET /api/v1/audit` added to ProtectedEndpoints,
+  +3 theory cases). `PermissionCodeCaseTests` needed no change.
+- **Verification (2026-12-10, logs `/tmp/test-run-52…68`):** build 0/0;
+  format `--verify-no-changes` exit 0; ArchitectureTests 22/22 (baseline
+  22); PlatformCore Unit 83/83 (baseline 83); PlatformCore Integration
+  169→**178/178** (baseline 169 = inc.1–2 state, `/tmp/test-run-47`);
+  `AllMigrationsApplyFromScratchTests` 1/1; `scripts/test-all.sh` exit 0 —
+  **1082/1082** (1073 + 9); leaked DBs dry-run **0 before → 0 after**.
+  One harness fix during the step: the new HTTP test class sets
+  `ASPNETCORE_ENVIRONMENT=Development` like `HttpAuthMatrixTests` (Host
+  rejects the placeholder auth secret outside Development).
+- **Traceability rows now accurate (matrix itself NOT edited — Q5):**
+  PLT-041 (searchable), PLT-045 (branch-respecting query API), PLT-022
+  (endpoint declares perm policy). PLT-043 remains Partial (helper exists;
+  call-site adoption incremental). Still overstated, unchanged by this
+  slice: INV-081, NFR-042, NFR-061.

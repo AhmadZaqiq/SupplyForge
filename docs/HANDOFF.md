@@ -17,31 +17,32 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T15:05:46Z
+- Last refreshed: 2026-12-10T17:20:53Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at commit `7370cc6`
-  (`docs: TEST-HYGIENE-1 root cause, fix, measured counts`, on top of
-  `03c56e8` test cleanup + `bda255e`); HEAD == origin. NEXT-SLICE-DISCOVERY
-  proposal `docs/NEXT-SLICE-PROPOSAL.md` is the only uncommitted change.
+- Current branch: `fix/d14-inert-by-default` at commit `2d11937`
+  (`docs: next-slice proposal (AUDIT-READ-1) and HANDOFF refresh`);
+  HEAD == origin. AUDIT-READ-1 inc. 1–3 complete, uncommitted on top
+  (owner review + commit pending; proposed commits in the inc-3 report).
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d`
   (created from `fix/plt-032-failclosed` HEAD).
-- Build: **0 errors / 0 warnings** — verified 2026-12-10 (TEST-HYGIENE-1).
+- Build: **0 errors / 0 warnings** — verified 2026-12-10 (AUDIT-READ-1 inc. 1–3).
 - Format: `dotnet format SupplyForge.slnx --verify-no-changes` exit 0
   — verified 2026-12-10.
 - Migrations: all modules apply from scratch
   (`AllMigrationsApplyFromScratchTests` 1/1 in PlatformCore.IntegrationTests);
-  no migration created or applied in B1-CLOSEOUT or B1-CLOSEOUT-2.
+  no migration created or applied in B1-CLOSEOUT, B1-CLOSEOUT-2 or
+  AUDIT-READ-1 (uses the existing AuditLog table/columns).
 - Current focus: B1 Finance invoice generation closed out, including the
   B1-CLOSEOUT-2 retention restoration. D-14 reservation remains inert by
   default (not approved, not accepted). FIN-020 `CustomerInvoice` blocked.
 - Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1055/1055 passed** (Unit 478 + Architecture 22 + Integration 555).
-  Finance: Unit 173, Integration 79 (incl. 1 TEST-HYGIENE-1 probe).
-  PlatformCore Integration 157, incl. IdempotencyRetention tests 10/10.
+  **1082/1082 passed** (Unit 484 + Architecture 22 + Integration 576).
+  PlatformCore: Unit 83, Integration 178 (169 after inc. 1–2, +9 inc. 3:
+  6 AuditEndpointsHttp + 3 HttpAuthMatrix audit rows). Finance unchanged.
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
@@ -63,9 +64,18 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (PLT-041/045/043 + scoped PLT-076), 3 increments, no migration. B3 stays
   blocked on missing publisher events; SAL-042/044/051 blocked on D-14.
   Matrix rows PLT-041/INV-081/NFR-042/NFR-061 overstate — flagged in proposal.
-- Next action: owner approves/changes AUDIT-READ-1 (Open Q1: permission code
-  `platform.audit.read` + HTTP in inc. 3, or service-only). FIN-020 decisions
-  in `docs/OWNER-DECISIONS-REVIEW.md` §7 remain open owner items.
+- AUDIT-READ-1 inc. 1–3 COMPLETE (uncommitted): inc. 1 `IAuditQuery` +
+  `AuditQueryService` (branch-scoped BRN fail-closed, PLT-041 filters,
+  PLT-076 paging, PLT-044 read redaction); inc. 2 `AuditChangeMap` helper
+  (PLT-043) + writer stamps ambient CorrelationId (PLT-040); inc. 3
+  `platform.audit.read` permission (admin-only grant = agent default,
+  Decision Register TD-11) + `GET /api/v1/audit` endpoint (400/404
+  ProblemDetails, AuditReadPolicy). No migration. Evidence:
+  `docs/A0-PROGRESS.md` AUDIT-READ-1 sections (inc. 1–2 and inc. 3).
+- Next action: owner reviews AUDIT-READ-1 inc. 1–3 and commits (two
+  proposed commits with exact checkpoint.sh path lists in the inc-3
+  report). Proposal Open Q2–Q6 unchanged (B3 publisher events, INV-011
+  worker, CI micro-fix, matrix corrections, INV-081). FIN-020 §7 open.
 - D-14 next-slice requirements (flag OFF, sorted wide locks, 1205 retry,
   deterministic deadlock repro test OPEN) are in the archived §2a below.
 

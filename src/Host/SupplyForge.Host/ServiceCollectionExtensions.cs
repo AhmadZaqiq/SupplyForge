@@ -120,6 +120,9 @@ public static class ServiceCollectionExtensions
                     SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext.Schema)));
 
         services.AddScoped<PlatformSharedServices>();
+        // PLT-041/PLT-045: branch-scoped audit search (service layer only;
+        // HTTP exposure is a separate, later step).
+        services.AddScoped<IAuditQuery, AuditQueryService>();
         services.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
         services.AddScoped<SupplyForge.Shared.Idempotency.IIdempotencyStore>(sp =>
             sp.GetRequiredService<PlatformSharedServices>());
