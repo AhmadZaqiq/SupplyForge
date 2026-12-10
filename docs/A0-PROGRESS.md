@@ -1306,3 +1306,37 @@ Decision Register TD-11, "agent default — owner review").
   (endpoint declares perm policy). PLT-043 remains Partial (helper exists;
   call-site adoption incremental). Still overstated, unchanged by this
   slice: INV-081, NFR-042, NFR-061.
+
+---
+
+## CLEANUP-BATCH-1 Parts 2–3 — CI gate + traceability corrections (2026-12-10)
+
+Owner-approved (NEXT-SLICE-PROPOSAL Q4/Q5/Q6). No code behavior change.
+
+- **Part 2 (NFR-042/NFR-061):** `.github/workflows/ci.yml` gained two steps
+  after Build solution: `dotnet format SupplyForge.slnx --verify-no-changes`
+  ("Verify formatting") and `docker build -f Dockerfile .` ("Build Host
+  container image", build-only — no push/login). Triggers and all other
+  steps unchanged. YAML validated locally (python yaml parse, 26 steps);
+  `docker build -f Dockerfile .` run locally: **exit 0** (image built;
+  restore emitted the pre-existing NU1903 advisory warning for
+  `Microsoft.Bcl.Cryptography` 10.0.2 — package changes are not approved).
+  Logs `/tmp/test-run-73…74`.
+- **Part 3 (Q5/Q6):** `docs/OWNER-DECISIONS-REVIEW.md` §4 rows corrected to
+  verified src/tests, only the named rows touched:
+  PLT-041 Complete (searchable via IAuditQuery + GET /api/v1/audit),
+  PLT-045 Complete (row was absent — added; BRN-scoped query API),
+  PLT-022 Complete (endpoint policy coverage evidence),
+  PLT-043 Partial (AuditChangeMap helper done, call-site adoption
+  incremental), PLT-076 Partial (row was absent — added; audit +
+  inventory-history paging only),
+  NFR-042/NFR-061 Complete (ci.yml steps above),
+  INV-011 Complete (service + Part 1 worker),
+  INV-081 **Missing — deferred to B3 (RPT-020)** (row previously claimed
+  Complete; no valuation code exists). INV-081 recorded as an owner
+  decision dated 2026-12-10 in `docs/Decision Register.md` §7.
+- **Verification (2026-12-10):** build 0/0; format verify exit 0;
+  ArchitectureTests 22/22; Inventory 49 + 180; PlatformCore Integration
+  178→181 (+3 worker tests); `AllMigrationsApplyFromScratchTests` 1/1;
+  `scripts/test-all.sh` exit 0 — 1082→**1085/1085**; leaked DBs 0 → 0.
+  Logs `/tmp/test-run-71…84`. No migration.
