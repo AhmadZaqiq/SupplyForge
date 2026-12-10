@@ -10,6 +10,8 @@ namespace SupplyForge.Inventory.Infrastructure;
 /// </summary>
 public sealed class DisabledReservationCommand : IReservationCommand
 {
+    public bool IsEnabled => false;
+
     public Task<ReservationResultDto> ReserveAsync(
         ReserveCommand command, string idempotencyKey,
         CancellationToken cancellationToken = default)
@@ -19,6 +21,13 @@ public sealed class DisabledReservationCommand : IReservationCommand
 
     public Task ReleaseAsync(
         Guid salesOrderId, string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        throw new ReservationDisabledException();
+    }
+
+    public Task ReleaseLineAsync(
+        Guid salesOrderId, Guid salesOrderLineId, string idempotencyKey,
         CancellationToken cancellationToken = default)
     {
         throw new ReservationDisabledException();

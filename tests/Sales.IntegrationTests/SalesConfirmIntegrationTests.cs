@@ -753,6 +753,314 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         Assert.Null(await ChosenWarehouseAsync(orderId));
     }
 
+    // ---------------------------------------------------------------------
+    // SAL-041/042/052 stock reservation wiring (SAL-RESERVE-1): confirm-time
+    // reservation inside the credit TXN, partial backorder, cancel-line and
+    // cancel release with re-allocation, flag-OFF fail-closed behaviour.
+    // ---------------------------------------------------------------------
+
+    private async Task<Guid> CreateDraftLinesAsync(params decimal[] qtys)
+    {
+        using var s = CreateSystemScope();
+        var service = s.ServiceProvider.GetRequiredService<SalesOrderService>();
+        var command = new CreateSalesOrderCommand(
+            _branchId, _customerId, Guid.NewGuid(), null, "Net 30", null, "n",
+            qtys.Select(q => new SalesOrderLineInput(_productId, q, "ea", 0m, null)).ToArray());
+        return await service.CreateDraftAsync(command, Guid.NewGuid().ToString());
+    }
+
+    private async Task<List<SalesOrderLine>> LoadLinesAsync(Guid orderId)
+    {
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        return await sales.SalesOrderLines.Where(l => l.SalesOrderId == orderId).ToListAsync();
+    }
+
+    private async Task<StockBalance> LoadBalanceAsync()
+    {
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        return await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.WarehouseId == _warehouseId);
+    }
+
+    private SalesOrderService BuildServiceWithReservation(
+        IServiceScope scope, SupplyForge.Inventory.Contracts.Reservation.IReservationCommand reservation) =>
+        new(
+            scope.ServiceProvider.GetRequiredService<SalesDbContext>(),
+            scope.ServiceProvider.GetRequiredService<ICurrentUser>(),
+            scope.ServiceProvider.GetRequiredService<IIdempotencyStore>(),
+            scope.ServiceProvider.GetRequiredService<IProductQuery>(),
+            scope.ServiceProvider.GetRequiredService<ITaxRateQuery>(),
+            scope.ServiceProvider.GetRequiredService<ICustomerQuery>(),
+            scope.ServiceProvider.GetRequiredService<IBranchGuard>(),
+            scope.ServiceProvider.GetRequiredService<IAuditWriter>(),
+            scope.ServiceProvider.GetRequiredService<IDbSessionFactory>(),
+            scope.ServiceProvider.GetRequiredService<IReserveCredit>(),
+            scope.ServiceProvider.GetRequiredService<IReleaseCredit>(),
+            scope.ServiceProvider.GetRequiredService<IDocumentSequenceService>(),
+            scope.ServiceProvider.GetRequiredService<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseQuery>(),
+            scope.ServiceProvider.GetRequiredService<SupplyForge.Inventory.Contracts.Availability.IAvailabilityQueryService>(),
+            reservation);
+
+    [Fact]
+    public async Task SAL_041_Confirm_ReservesStockPerLine()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 4m);
+        Guid lineId = (await LoadLinesAsync(orderId)).Single().Id;
+
+        using var scope = CreateSystemScope();
+        await scope.ServiceProvider.GetRequiredService<SalesOrderService>().ConfirmAsync(orderId, "k-res");
+
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        var order = await sales.SalesOrders.IgnoreQueryFilters().SingleAsync(o => o.Id == orderId);
+        Assert.Equal(SalesOrderStatus.Confirmed, order.Status);
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId);
+        Assert.Equal(lineId, reservation.SalesOrderLineId);
+        Assert.Equal(_productId, reservation.ProductId);
+        Assert.Equal(_warehouseId, reservation.WarehouseId);
+        Assert.Equal(_branchId, reservation.SellingBranchId);
+        Assert.Equal(4m, reservation.Qty);
+        Assert.Equal(order.ConfirmedAt, reservation.Priority);
+        Assert.Equal(ReservationStatus.Unpicked, reservation.Status);
+        Assert.Equal(4m, (await LoadBalanceAsync()).Reserved);
+    }
+
+    [Fact]
+    public async Task SAL_041_Confirm_CreditDecline_RollsBackWithNoReservation()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 2m);
+        await using (var md = new MasterDataDbContext(MasterDataOptions(), SystemBranchScope.Create()))
+        {
+            var customer = await md.Customers.SingleAsync(c => c.Id == _customerId);
+            customer.CreditLimit = 10m;
+            await md.SaveChangesAsync();
+        }
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ConfirmAsync(orderId, "k-credit-fail"));
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        Assert.Empty(await inv.Reservations.ToListAsync());
+        Assert.Empty(await inv.Backorders.ToListAsync());
+        Assert.Equal(0m, (await LoadBalanceAsync()).Reserved);
+    }
+
+    [Fact]
+    public async Task SAL_041_Confirm_ReservationFailure_RollsBackCreditAtomically()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 4m);
+
+        using var scope = CreateSystemScope();
+        var service = BuildServiceWithReservation(scope, new ThrowingReservationCommand());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ConfirmAsync(orderId, "k-resv-fail"));
+        Assert.Contains("forced reservation failure", ex.Message);
+
+        await using var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create());
+        Assert.Empty(await fin.CustomerCreditExposures.IgnoreQueryFilters().ToListAsync());
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        var order = await sales.SalesOrders.IgnoreQueryFilters().SingleAsync(o => o.Id == orderId);
+        Assert.Equal(SalesOrderStatus.Draft, order.Status);
+        Assert.Null((await LoadLinesAsync(orderId)).Single().WarehouseId);
+        Assert.Equal(0m, (await LoadBalanceAsync()).Reserved);
+    }
+
+    [Fact]
+    public async Task SAL_041_Confirm_IdempotentReplay_OneReservation()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 4m);
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-replay");
+        await service.ConfirmAsync(orderId, "k-replay");
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        Assert.Equal(1, await inv.Reservations.CountAsync(r => r.SalesOrderId == orderId));
+        Assert.Equal(4m, (await LoadBalanceAsync()).Reserved);
+    }
+
+    [Fact]
+    public async Task SAL_041_ConcurrentConfirms_NeverOverReserve()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderA = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 6m);
+        Guid orderB = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 6m);
+
+        using var scopeA = CreateSystemScope();
+        using var scopeB = CreateSystemScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<SalesOrderService>();
+        var svcB = scopeB.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await Task.WhenAll(svcA.ConfirmAsync(orderA, "k-conc-a"), svcB.ConfirmAsync(orderB, "k-conc-b"));
+
+        StockBalance balance = await LoadBalanceAsync();
+        Assert.Equal(10m, balance.Reserved);
+        Assert.True(balance.Reserved <= balance.OnHand);
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        Assert.Equal(10m, await inv.Reservations
+            .Where(r => r.Status == ReservationStatus.Unpicked)
+            .SumAsync(r => r.Qty));
+        Assert.Equal(2m, await inv.Backorders
+            .Where(b => b.Status == BackorderStatus.Pending)
+            .SumAsync(b => b.Qty - b.AllocatedQty));
+    }
+
+    [Fact]
+    public async Task SAL_042_PartialReservation_BackordersRemainder_StillConfirms()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 5m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 8m);
+
+        using var scope = CreateSystemScope();
+        await scope.ServiceProvider.GetRequiredService<SalesOrderService>().ConfirmAsync(orderId, "k-partial");
+
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        Assert.Equal(SalesOrderStatus.Confirmed,
+            (await sales.SalesOrders.IgnoreQueryFilters().SingleAsync(o => o.Id == orderId)).Status);
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        var backorder = await inv.Backorders.SingleAsync(b => b.SalesOrderId == orderId);
+        Assert.Equal(3m, backorder.Qty);
+        Assert.Equal(0m, backorder.AllocatedQty);
+        Assert.Equal(BackorderStatus.Pending, backorder.Status);
+        Assert.Equal(5m, (await LoadBalanceAsync()).Reserved);
+    }
+
+    [Fact]
+    public async Task SAL_042_CancelLine_ReleasesLineReservationAndCredit()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftLinesAsync(3m, 4m);
+        Guid lineToCancel = (await LoadLinesAsync(orderId)).Single(l => l.Qty == 4m).Id;
+        Guid lineToKeep = (await LoadLinesAsync(orderId)).Single(l => l.Qty == 3m).Id;
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-cl");
+        Assert.Equal(7m, (await LoadBalanceAsync()).Reserved);
+
+        await service.CancelLineAsync(orderId, lineToCancel, "k-cl-cancel");
+
+        Assert.Equal(3m, (await LoadBalanceAsync()).Reserved);
+        var lines = await LoadLinesAsync(orderId);
+        Assert.Single(lines);
+        Assert.Equal(lineToKeep, lines[0].Id);
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        var kept = await inv.Reservations.SingleAsync(r => r.SalesOrderLineId == lineToKeep);
+        Assert.Equal(ReservationStatus.Unpicked, kept.Status);
+        var released = await inv.Reservations.SingleAsync(r => r.SalesOrderLineId == lineToCancel);
+        Assert.Equal(ReservationStatus.Released, released.Status);
+
+        await using var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create());
+        var exposure = await fin.CustomerCreditExposures.IgnoreQueryFilters().SingleAsync();
+        Assert.Equal(30m, exposure.OpenOrderExposure); // 70 reserved − 40 line released
+    }
+
+    [Fact]
+    public async Task SAL_052_INV_025_Cancel_ReleasesAndReallocatesToOldestBackorder()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderA = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 10m);
+        Guid orderB = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 6m);
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderA, "k-a");
+        await service.ConfirmAsync(orderB, "k-b");
+
+        await using (var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create()))
+        {
+            var backorderB = await inv.Backorders.SingleAsync(b => b.SalesOrderId == orderB);
+            Assert.Equal(BackorderStatus.Pending, backorderB.Status);
+            Assert.Equal(6m, backorderB.Qty);
+        }
+
+        await service.CancelAsync(orderA, "customer request", "k-cancel-a");
+
+        Assert.Equal(6m, (await LoadBalanceAsync()).Reserved);
+        await using var inv2 = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        var allocatedB = await inv2.Backorders.SingleAsync(b => b.SalesOrderId == orderB);
+        Assert.Equal(BackorderStatus.Fulfilled, allocatedB.Status);
+        Assert.Equal(6m, allocatedB.AllocatedQty);
+        Assert.All(
+            await inv2.Reservations.Where(r => r.SalesOrderId == orderA).ToListAsync(),
+            r => Assert.Equal(ReservationStatus.Released, r.Status));
+        Assert.Single(await inv2.Reservations
+            .Where(r => r.SalesOrderId == orderB && r.Status == ReservationStatus.Unpicked)
+            .ToListAsync());
+    }
+
+    [Fact]
+    public async Task SEC_12_Confirm_ForeignBranch_DeniedWithNoReservation()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 4m);
+
+        using var scope = _services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<BranchScopeHolder>().Scope =
+            new RequestBranchScope(new[] { Guid.NewGuid() }, isCompanyWide: false);
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await Assert.ThrowsAsync<BranchNotFoundException>(() => service.ConfirmAsync(orderId, "k-sec12"));
+
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        Assert.Empty(await inv.Reservations.ToListAsync());
+        await using var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create());
+        Assert.Empty(await fin.CustomerCreditExposures.IgnoreQueryFilters().ToListAsync());
+    }
+
+    [Fact]
+    public async Task SAL_041_Confirm_ReservationDisabled_FailsClosed()
+    {
+        await SeedStockAsync(_warehouseId, _locationId, 10m);
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 4m);
+
+        using var scope = CreateSystemScope();
+        var service = BuildServiceWithReservation(scope, new DisabledReservationCommand());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ConfirmAsync(orderId, "k-flag-off"));
+        Assert.Contains("SAL-041", ex.Message);
+
+        await using var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create());
+        Assert.Empty(await fin.CustomerCreditExposures.IgnoreQueryFilters().ToListAsync());
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        Assert.Empty(await inv.Reservations.ToListAsync());
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        Assert.Equal(SalesOrderStatus.Draft,
+            (await sales.SalesOrders.IgnoreQueryFilters().SingleAsync(o => o.Id == orderId)).Status);
+    }
+
+    private sealed class ThrowingReservationCommand
+        : SupplyForge.Inventory.Contracts.Reservation.IReservationCommand
+    {
+        public bool IsEnabled => true;
+
+        public Task<SupplyForge.Inventory.Contracts.Reservation.ReservationResultDto> ReserveAsync(
+            SupplyForge.Inventory.Contracts.Reservation.ReserveCommand command,
+            string idempotencyKey,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("forced reservation failure (test)");
+
+        public Task ReleaseAsync(
+            Guid salesOrderId, string idempotencyKey, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task ReleaseLineAsync(
+            Guid salesOrderId, Guid salesOrderLineId, string idempotencyKey,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task ConsumeAsync(
+            Guid salesOrderId, string idempotencyKey, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
         public Guid? UserId { get; } = Guid.NewGuid();

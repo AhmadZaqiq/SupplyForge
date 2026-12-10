@@ -10,6 +10,15 @@ namespace SupplyForge.Inventory.Contracts.Reservation;
 public interface IReservationCommand
 {
     /// <summary>
+    /// True when reservation operations are enabled (D-14 flag ON); false for
+    /// the disabled stub registered while
+    /// <c>Inventory:Reservation:Enabled</c> is OFF. Callers that must fail
+    /// closed when reservation is unavailable (e.g. Sales confirmation,
+    /// SAL-041) check this instead of catching the stub's exception.
+    /// </summary>
+    bool IsEnabled { get; }
+
+    /// <summary>
     /// Reserves stock for a confirmed Sales Order (INV-020…023). FIFO by
     /// <see cref="ReserveCommand.Priority"/>; partial reservation backorders the
     /// remainder (INV-023). Idempotent by <paramref name="idempotencyKey"/>.
@@ -26,6 +35,19 @@ public interface IReservationCommand
     /// </summary>
     Task ReleaseAsync(
         Guid salesOrderId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Releases the reservations (and pending backorder) of ONE Sales Order
+    /// line (INV-025, SAL-042 cancel-line): the line's Reserved cache share is
+    /// freed and re-allocated to the oldest pending demand (§3a) in the same
+    /// transaction. Other lines of the order keep their reservations.
+    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// </summary>
+    Task ReleaseLineAsync(
+        Guid salesOrderId,
+        Guid salesOrderLineId,
         string idempotencyKey,
         CancellationToken cancellationToken = default);
 

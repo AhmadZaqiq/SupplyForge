@@ -265,6 +265,9 @@ public sealed class ReservationService : IReservationCommand
         });
     }
 
+    /// <summary>Real implementation — only registered when the D-14 flag is ON.</summary>
+    public bool IsEnabled => true;
+
     /// <summary>
     /// Releases all active reservations for a Sales Order (INV-025) — on cancel or
     /// quantity reduction — cancels that order's pending backorders, and re-allocates
@@ -298,12 +301,52 @@ public sealed class ReservationService : IReservationCommand
         }, IsDeadlock, MaxDeadlockRetries, ct);
     }
 
-    private async Task ReleaseOnceAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct)
+    /// <summary>
+    /// Releases one line's active reservations (INV-025, SAL-042 cancel-line):
+    /// cancels that line's pending backorder and re-allocates the freed
+    /// capacity to the oldest pending demand (BackorderAllocator, §3a) in the
+    /// same ambient transaction. Other lines keep their reservations.
+    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// </summary>
+    public Task ReleaseLineAsync(
+        Guid salesOrderId, Guid salesOrderLineId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(
+                token => ReleaseOnceAsync(salesOrderId, idempotencyKey, token, salesOrderLineId), ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ReleaseOnceAsync(salesOrderId, idempotencyKey, token, salesOrderLineId);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            // Fresh scope = fresh BranchScopeHolder (fail-closed by default):
+            // carry the caller's scope across so branch checks see the same world.
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            await self.ReleaseOnceAsync(salesOrderId, idempotencyKey, token, salesOrderLineId);
+        }, IsDeadlock, MaxDeadlockRetries, ct);
+    }
+
+    private async Task ReleaseOnceAsync(
+        Guid salesOrderId, string idempotencyKey, CancellationToken ct, Guid? salesOrderLineId = null)
     {
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
-        string key = BuildKey("release", salesOrderId, idempotencyKey);
-        string hash = "release";
+        // Whole-order release keeps its historical key/hash ("release"); the
+        // per-line variant scopes the claim to (order, line) via the segment.
+        string segment = salesOrderLineId is null ? "release" : $"release-line:{salesOrderLineId}";
+        string key = BuildKey(segment, salesOrderId, idempotencyKey);
+        string hash = segment;
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -321,7 +364,8 @@ public sealed class ReservationService : IReservationCommand
         }
 
         List<Reservation> active = await _db.Reservations
-            .Where(r => r.SalesOrderId == salesOrderId && ActiveStatuses.Contains(r.Status))
+            .Where(r => r.SalesOrderId == salesOrderId && ActiveStatuses.Contains(r.Status)
+                && (salesOrderLineId == null || r.SalesOrderLineId == salesOrderLineId))
             .ToListAsync(ct);
 
         var affected = new List<(Guid ProductId, Guid WarehouseId)>();
@@ -340,7 +384,8 @@ public sealed class ReservationService : IReservationCommand
 
         // The released order's own pending backorders are cancelled (demand gone).
         List<Backorder> ownBackorders = await _db.Backorders
-            .Where(b => b.SalesOrderId == salesOrderId && b.Status == BackorderStatus.Pending)
+            .Where(b => b.SalesOrderId == salesOrderId && b.Status == BackorderStatus.Pending
+                && (salesOrderLineId == null || b.SalesOrderLineId == salesOrderLineId))
             .ToListAsync(ct);
         foreach (Backorder backorder in ownBackorders)
         {
@@ -361,7 +406,7 @@ public sealed class ReservationService : IReservationCommand
             entityType: "SalesOrder",
             entityId: salesOrderId.ToString(),
             branchId: null,
-            detailsJson: null,
+            detailsJson: salesOrderLineId?.ToString(),
             ct);
 
         await _idempotency.CompleteAsync(key, null, ct);

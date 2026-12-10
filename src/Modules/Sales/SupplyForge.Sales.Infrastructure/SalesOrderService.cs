@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.Credit;
 using SupplyForge.Inventory.Contracts.Availability;
+using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.MasterData.Contracts.Customer;
 using SupplyForge.MasterData.Contracts.Product;
 using SupplyForge.MasterData.Contracts.Tax;
@@ -17,11 +18,12 @@ using SupplyForge.Shared.Sequencing;
 namespace SupplyForge.Sales.Infrastructure;
 
 /// <summary>
-/// Command service for the Sales Order lifecycle (SAL-030, SAL-031). A3
-/// implements Create (Draft) only. Confirm is intentionally NOT implemented:
-/// it requires a successful atomic credit reservation (SAL-032/SAL-060,
-/// MOD-12/13) and a stock reservation (SAL-041, INV-021/D-14) — both blocked on
-/// owner decisions — so a Draft is never presented as confirmed.
+/// Command service for the Sales Order lifecycle (SAL-030, SAL-031, SAL-041,
+/// SAL-042, SAL-044, SAL-052). Confirm atomically reserves credit (SAL-032/
+/// SAL-060, MOD-12) and stock (SAL-041, D-14) in one ambient transaction;
+/// SAL-044 chooses each line's warehouse inside the selling branch first.
+/// Cancel — and the SAL-042 cancel-line option — releases credit and stock
+/// in the same transaction (MOD-14, INV-025).
 /// <para>
 /// Pricing (SAL-020, SAL-023, FIN-CALC-05/06/09): the line unit price is a
 /// snapshot of the product's configured default price (via
@@ -60,6 +62,7 @@ public sealed class SalesOrderService
     private readonly IDocumentSequenceService _sequences;
     private readonly IWarehouseQuery? _warehouseQuery;
     private readonly IAvailabilityQueryService? _availability;
+    private readonly IReservationCommand? _stockReservation;
 
     public SalesOrderService(
         SalesDbContext db,
@@ -75,7 +78,8 @@ public sealed class SalesOrderService
         IReleaseCredit releaseCredit,
         IDocumentSequenceService sequences,
         IWarehouseQuery? warehouseQuery = null,
-        IAvailabilityQueryService? availability = null)
+        IAvailabilityQueryService? availability = null,
+        IReservationCommand? stockReservation = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -91,6 +95,7 @@ public sealed class SalesOrderService
         _sequences = sequences;
         _warehouseQuery = warehouseQuery;
         _availability = availability;
+        _stockReservation = stockReservation;
     }
 
     /// <summary>
@@ -281,12 +286,14 @@ public sealed class SalesOrderService
     /// (PLT-073a), and the status becomes Confirmed. Idempotent by
     /// <paramref name="idempotencyKey"/>.
     /// <para>
-    /// <b>Documented gap (not invented):</b> the stock reservation (SAL-041,
-    /// INV-021/D-14) and the credit override (SAL-061, OD-05/ADR-019) are NOT
-    /// wired here — both are blocked on owner decisions. This method therefore
-    /// confirms the credit commitment only; a confirmed order has no stock
-    /// reservation until D-14 is approved. See
-    /// <c>docs/SALES-CONFIRM-DECISION-BRIEF.md</c>.
+    /// Stock reservation (SAL-041) runs in the SAME ambient transaction as the
+    /// credit reservation (MOD-12): SAL-044 picks each line's warehouse, then
+    /// <see cref="IReservationCommand"/> reserves per line with FIFO priority =
+    /// <see cref="SalesOrder.ConfirmedAt"/> (set just before). Partial fulfilment
+    /// backorders the remainder and the order still confirms (INV-023/SAL-042;
+    /// ship-partial needs Fulfillment and is not offered). When reservation is
+    /// disabled the confirm fails closed with a domain error (agent default).
+    /// The credit override (SAL-061, OD-05/ADR-019) remains NOT wired.
     /// </para>
     /// </summary>
     public async Task ConfirmAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct = default)
@@ -360,7 +367,7 @@ public sealed class SalesOrderService
         // SAL-060 (MOD-12): atomic credit reservation at commit. A decline blocks.
         decimal total = order.Lines.Sum(l => l.TotalAmount);
         string creditKey = $"credit:{salesOrderId}:{idempotencyKey}";
-        ReservationResultDto credit = await _reserveCredit.ReserveAsync(
+        SupplyForge.Finance.Contracts.Credit.ReservationResultDto credit = await _reserveCredit.ReserveAsync(
             order.CustomerId, order.Id, total, Guid.NewGuid(), creditKey, ct);
         if (!credit.Succeeded)
         {
@@ -377,7 +384,14 @@ public sealed class SalesOrderService
         }
 
         // SAL-024/SAL-031: prices are already frozen at draft; set ConfirmedAt once.
+        // It is also the FIFO priority of the stock reservation (INV-022, D-14 §3).
         order.ConfirmedAt = DateTimeOffset.UtcNow;
+
+        // SAL-041 (MOD-12): reserve stock per line in this same ambient TXN. Any
+        // failure (including reservation disabled) rolls the credit reservation,
+        // the SAL-044 choices and the order update back together.
+        await ReserveStockAsync(order, idempotencyKey, ct);
+
         order.OrderNumber = await _sequences.NextAsync(SequenceScope, SequencePrefix, SequencePadWidth, ct);
         order.Status = SalesOrderStatus.Confirmed;
         order.UpdatedAt = DateTimeOffset.UtcNow;
@@ -405,11 +419,11 @@ public sealed class SalesOrderService
     /// (immutable — the order was confirmed then cancelled). Idempotent by
     /// <paramref name="idempotencyKey"/>.
     /// <para>
-    /// <b>Documented gap (not invented):</b> releasing a stock reservation
-    /// (SAL-052 / D-14), cancelling fulfillment, and the invoiced → credit-note
-    /// path (FIN) are NOT wired — the first is blocked on D-14, the others on the
-    /// missing Fulfillment module / CustomerInvoice (ADR-013). See
-    /// <c>docs/SALES-CONFIRM-DECISION-BRIEF.md</c>.
+    /// The stock reservation is released in the same transaction (INV-025);
+    /// freed capacity re-allocates to the oldest pending demand (§3a).
+    /// Fulfillment cancellation and the invoiced → credit-note path (FIN)
+    /// remain NOT wired — blocked on the missing Fulfillment module /
+    /// CustomerInvoice (ADR-013). See docs/SALES-CONFIRM-DECISION-BRIEF.md.
     /// </para>
     /// </summary>
     public async Task CancelAsync(Guid salesOrderId, string reason, string idempotencyKey, CancellationToken ct = default)
@@ -462,6 +476,9 @@ public sealed class SalesOrderService
         string creditKey = $"credit-release:{salesOrderId}:{idempotencyKey}";
         await _releaseCredit.ReleaseAsync(
             order.CustomerId, order.Id, total, Guid.NewGuid(), creditKey, ct);
+
+        // SAL-052 (INV-025): release the stock reservation in the same TXN.
+        await ReleaseStockAsync(order.Id, idempotencyKey, ct);
 
         order.Status = SalesOrderStatus.Cancelled;
         order.UpdatedAt = DateTimeOffset.UtcNow;
@@ -532,6 +549,152 @@ public sealed class SalesOrderService
 
         return best?.Id ?? throw new InvalidOperationException(
             $"No active warehouse exists in selling branch {sellingBranchId} to fulfil this line (SAL-044).");
+    }
+
+    /// <summary>
+    /// Cancels one line of a Confirmed order before picking (SAL-042 cancel-line
+    /// option; SAL-050 before picking): releases that line's stock reservation
+    /// (INV-025) and its credit share atomically (MOD-12/14), removes the line,
+    /// and re-allocates freed capacity to the oldest pending demand (§3a).
+    /// The last remaining line cannot be cancelled here — cancel the whole
+    /// order instead (agent default). Reducing a retained line's quantity is
+    /// not offered (no pre-existing endpoint; SAL-050 Draft-line edits happen
+    /// before any reservation exists) — see docs/A3-PROGRESS.md.
+    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// </summary>
+    public async Task CancelLineAsync(
+        Guid salesOrderId, Guid salesOrderLineId, string idempotencyKey, CancellationToken ct = default)
+    {
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey($"cancel-line:{salesOrderId}", idempotencyKey);
+        string hash = $"cancel-line:{salesOrderLineId}";
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on sales order line cancel (IDEM-04).");
+
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this idempotency key (IDEM-05).");
+        }
+
+        SalesOrder? order = await _db.SalesOrders
+            .IgnoreQueryFilters()
+            .Include(o => o.Lines)
+            .FirstOrDefaultAsync(o => o.Id == salesOrderId, ct);
+        if (order is null)
+        {
+            throw new InvalidOperationException("Sales order not found.");
+        }
+
+        _branchGuard.RequireAccess(order.BranchId);
+
+        if (order.Status != SalesOrderStatus.Confirmed)
+        {
+            throw new InvalidOperationException(
+                "Only a Confirmed sales order can have a line cancelled before picking (SAL-042/SAL-050).");
+        }
+
+        SalesOrderLine? line = order.Lines.SingleOrDefault(l => l.Id == salesOrderLineId);
+        if (line is null)
+        {
+            throw new InvalidOperationException(
+                $"Sales order line {salesOrderLineId} was not found on order {salesOrderId} (SAL-042).");
+        }
+
+        if (order.Lines.Count == 1)
+        {
+            throw new InvalidOperationException(
+                "The last remaining line cannot be cancelled individually; cancel the whole order instead (SAL-052).");
+        }
+
+        // SAL-042 (INV-025): release this line's stock reservation first; a
+        // disabled reservation service fails the whole command closed.
+        await ReleaseStockLineAsync(order.Id, line.Id, idempotencyKey, ct);
+
+        // Release this line's credit share (partial release, MOD-14).
+        string creditKey = $"credit-release-line:{salesOrderId}:{line.Id}:{idempotencyKey}";
+        await _releaseCredit.ReleaseAsync(
+            order.CustomerId, order.Id, line.TotalAmount, Guid.NewGuid(), creditKey, ct);
+
+        _db.SalesOrderLines.Remove(line);
+        order.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.WriteAsync(
+            actorType: "User",
+            actorId: _currentUser.UserId?.ToString(),
+            action: "SalesOrderLineCancelled",
+            entityType: "SalesOrder",
+            entityId: order.Id.ToString(),
+            branchId: order.BranchId.ToString(),
+            detailsJson: line.Id.ToString(),
+            ct);
+
+        await _idempotency.CompleteAsync(key, null, ct);
+        await session.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// SAL-041: reserves every line of a just-confirmed order through the
+    /// Inventory contract (warehouse already chosen per SAL-044), inside the
+    /// caller's ambient transaction. Fails closed with a domain error when
+    /// reservation is unavailable/disabled (agent default — unspecified by
+    /// the PRD; never silently skip, WORK 4 of SAL-RESERVE-1).
+    /// </summary>
+    private async Task ReserveStockAsync(SalesOrder order, string idempotencyKey, CancellationToken ct)
+    {
+        if (_stockReservation is null || !_stockReservation.IsEnabled)
+        {
+            throw new InvalidOperationException(
+                "Stock reservation is disabled (Inventory:Reservation:Enabled is false); " +
+                "confirmation requires a stock reservation (SAL-041).");
+        }
+
+        var command = new ReserveCommand(
+            order.Id,
+            order.BranchId,
+            order.ConfirmedAt!.Value,
+            order.Lines.Select(l => new ReservationLineInput(
+                l.Id, l.ProductId, l.WarehouseId!.Value, null, l.Qty)).ToList());
+
+        // Pass the caller's key through: ReservationService scopes its claim by
+        // (command, sales order, user) — embedding order/line ids here again
+        // would overflow the 200-char platform IdempotencyKey.Key column.
+        await _stockReservation.ReserveAsync(command, idempotencyKey, ct);
+    }
+
+    private async Task ReleaseStockAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct)
+    {
+        if (_stockReservation is null || !_stockReservation.IsEnabled)
+        {
+            throw new InvalidOperationException(
+                "Stock reservation is disabled (Inventory:Reservation:Enabled is false); " +
+                "cancellation requires releasing the stock reservation (SAL-052/INV-025).");
+        }
+
+        await _stockReservation.ReleaseAsync(salesOrderId, idempotencyKey, ct);
+    }
+
+    private async Task ReleaseStockLineAsync(
+        Guid salesOrderId, Guid salesOrderLineId, string idempotencyKey, CancellationToken ct)
+    {
+        if (_stockReservation is null || !_stockReservation.IsEnabled)
+        {
+            throw new InvalidOperationException(
+                "Stock reservation is disabled (Inventory:Reservation:Enabled is false); " +
+                "line cancellation requires releasing the stock reservation (SAL-042/INV-025).");
+        }
+
+        await _stockReservation.ReleaseLineAsync(salesOrderId, salesOrderLineId, idempotencyKey, ct);
     }
 
     /// <summary>

@@ -138,79 +138,101 @@ public sealed class CreditExposureService : ICreditExposureQuery, IReserveCredit
         if (customer is null)
             throw new InvalidOperationException($"Customer {customerId} not found (MOD-11).");
 
-        var exposure = await _db.CustomerCreditExposures
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(x => x.CustomerId == customerId, cancellationToken);
-
-        if (exposure is null)
+        // Concurrent-first-reserve race (MOD-12): two confirms for a customer
+        // with no exposure row yet can both take the create branch; the loser
+        // blocks on IX_CustomerCreditExposure_CustomerId and fails 2627 only
+        // after the winner commits — at which point this ambient TXN survives
+        // (statement aborted, TXN alive), detaches its losing inserts and
+        // retries against the now-visible row. One retry covers the race.
+        CustomerCreditExposure? exposure = null;
+        for (int reserveAttempt = 0; ; reserveAttempt++)
         {
-            exposure = new CustomerCreditExposure
+            exposure = await _db.CustomerCreditExposures
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.CustomerId == customerId, cancellationToken);
+
+            if (exposure is null)
             {
-                Id = Guid.NewGuid(),
-                CustomerId = customerId,
-                CreditLimit = customer.CreditLimit,
-                IsBlocked = customer.Status != "Active",
-                Version = 0,
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-                RowVersion = new byte[8],
-            };
-            _db.CustomerCreditExposures.Add(exposure);
-        }
-        else
-        {
-            // Refresh cached limit/status from master (MOD-11).
-            exposure.CreditLimit = customer.CreditLimit;
-            exposure.IsBlocked = customer.Status != "Active";
-        }
-
-        // MOD-12: atomic check-and-set. Fail closed (TD-3).
-        string? rejection = null;
-        if (exposure.IsBlocked)
-            rejection = "Blocked";
-        else
-        {
-            var remaining = exposure.CreditLimit - exposure.OutstandingInvoices - exposure.OpenOrderExposure;
-            if (amount > remaining)
-                rejection = remaining < 0m ? "Overdue" : "OverLimit";
-        }
-
-        if (rejection is not null)
-        {
-            await _idempotency.CompleteAsync(key, null, cancellationToken);
-            await session.CommitAsync(cancellationToken);
-            return new ReservationResultDto(false, 0m, exposure.OpenOrderExposure, rejection, exposure.Version.ToString());
-        }
-
-        // Upsert the per-(customer, sales order) reservation.
-        var reservation = await _db.CreditReservations
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(x => x.CustomerId == customerId && x.SalesOrderId == salesOrderId, cancellationToken);
-        if (reservation is null)
-        {
-            reservation = new CreditReservation
+                exposure = new CustomerCreditExposure
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerId = customerId,
+                    CreditLimit = customer.CreditLimit,
+                    IsBlocked = customer.Status != "Active",
+                    Version = 0,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    RowVersion = new byte[8],
+                };
+                _db.CustomerCreditExposures.Add(exposure);
+            }
+            else
             {
-                Id = Guid.NewGuid(),
-                CustomerId = customerId,
-                SalesOrderId = salesOrderId,
-                ReservedAmount = amount,
-                ReleasedAmount = 0m,
-                CorrelationId = correlationId.ToString(),
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-                RowVersion = new byte[8],
-            };
-            _db.CreditReservations.Add(reservation);
-        }
-        else
-        {
-            reservation.ReservedAmount += amount;
-            reservation.UpdatedAt = DateTimeOffset.UtcNow;
-        }
+                // Refresh cached limit/status from master (MOD-11).
+                exposure.CreditLimit = customer.CreditLimit;
+                exposure.IsBlocked = customer.Status != "Active";
+            }
 
-        exposure.OpenOrderExposure += amount;
-        exposure.Version += 1;
-        exposure.UpdatedAt = DateTimeOffset.UtcNow;
+            // MOD-12: atomic check-and-set. Fail closed (TD-3).
+            string? rejection = null;
+            if (exposure.IsBlocked)
+                rejection = "Blocked";
+            else
+            {
+                var remaining = exposure.CreditLimit - exposure.OutstandingInvoices - exposure.OpenOrderExposure;
+                if (amount > remaining)
+                    rejection = remaining < 0m ? "Overdue" : "OverLimit";
+            }
+
+            if (rejection is not null)
+            {
+                await _idempotency.CompleteAsync(key, null, cancellationToken);
+                await session.CommitAsync(cancellationToken);
+                return new ReservationResultDto(false, 0m, exposure.OpenOrderExposure, rejection, exposure.Version.ToString());
+            }
+
+            // Upsert the per-(customer, sales order) reservation.
+            var reservation = await _db.CreditReservations
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.CustomerId == customerId && x.SalesOrderId == salesOrderId, cancellationToken);
+            if (reservation is null)
+            {
+                reservation = new CreditReservation
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerId = customerId,
+                    SalesOrderId = salesOrderId,
+                    ReservedAmount = amount,
+                    ReleasedAmount = 0m,
+                    CorrelationId = correlationId.ToString(),
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    RowVersion = new byte[8],
+                };
+                _db.CreditReservations.Add(reservation);
+            }
+            else
+            {
+                reservation.ReservedAmount += amount;
+                reservation.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+
+            exposure.OpenOrderExposure += amount;
+            exposure.Version += 1;
+            exposure.UpdatedAt = DateTimeOffset.UtcNow;
+
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (reserveAttempt == 0 && IsUniqueViolation(ex))
+            {
+                _db.ChangeTracker.Clear();
+                continue;
+            }
+
+            break;
+        }
 
         await _audit.WriteAsync(
             actorType: "System",
@@ -221,11 +243,22 @@ public sealed class CreditExposureService : ICreditExposureQuery, IReserveCredit
             branchId: null,
             detailsJson: $"customerId: {customerId}; salesOrderId: {salesOrderId}; amount: {amount}",
             cancellationToken);
-
-        await _db.SaveChangesAsync(cancellationToken);
         await _idempotency.CompleteAsync(key, null, cancellationToken);
         await session.CommitAsync(cancellationToken);
-        return new ReservationResultDto(true, amount, exposure.OpenOrderExposure, null, exposure.Version.ToString());
+        return new ReservationResultDto(true, amount, exposure!.OpenOrderExposure, null, exposure.Version.ToString());
+    }
+
+    private static bool IsUniqueViolation(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is Microsoft.Data.SqlClient.SqlException sql && sql.Number is 2627 or 2601)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>MOD-14: atomic release. Idempotent; never below zero.</summary>
