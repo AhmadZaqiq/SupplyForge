@@ -21,6 +21,12 @@ public static class ApiRoutes
         public const string MarkSent = V1 + "/notifications/{id}/mark-sent";
     }
 
+    public static class Audit
+    {
+        /// <summary>AUDIT-READ-1 inc. 3: branch-scoped audit search (PLT-041/PLT-045).</summary>
+        public const string Search = V1 + "/audit";
+    }
+
     public static class Health
     {
         public const string Liveness = "/health";

@@ -12,6 +12,8 @@ namespace SupplyForge.PlatformCore.Contracts.Security;
 public static class PermissionCodes
 {
     public const string PlatformNotificationRead = "platform.notification.read";
+    /// <summary>AUDIT-READ-1 inc. 3: branch-scoped audit search (PLT-041/PLT-045).</summary>
+    public const string PlatformAuditRead = "platform.audit.read";
     public const string PlatformNotificationRaise = "platform.notification.raise";
     public const string PlatformApiKeyManage = "platform.apikey.manage";
     public const string PlatformUserManage = "platform.user.manage";

@@ -18,7 +18,9 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data;
 /// Bundle mappings are seeded only where the PRD states them: Company
 /// Administrator manages users (02b §2.6.1). Module permission codes and their
 /// bundle mappings arrive with each module's matrix (PRD §6.4.1) and are
-/// deliberately not pre-seeded.
+/// deliberately not pre-seeded. One recorded exception: AUDIT-READ-1 inc. 3
+/// grants platform.audit.read to Company Administrator only (agent default —
+/// owner review, Decision Register TD-11).
 /// </summary>
 public sealed class PlatformCatalogueSeed
 {
@@ -27,6 +29,7 @@ public sealed class PlatformCatalogueSeed
     private static readonly (string Code, string Name)[] CataloguePermissions =
     [
         (PermissionCodes.PlatformNotificationRead, "Read notifications"),
+        (PermissionCodes.PlatformAuditRead, "Read audit log"),
         (PermissionCodes.PlatformNotificationRaise, "Raise notifications"),
         (PermissionCodes.PlatformApiKeyManage, "Manage API keys"),
         (PermissionCodes.PlatformUserManage, "Manage user accounts"),
@@ -81,6 +84,15 @@ public sealed class PlatformCatalogueSeed
         await EnsureRolePermissionAsync(
             SystemRoleCodes.CompanyAdministrator,
             PermissionCodes.PlatformUserManage,
+            cancellationToken);
+
+        // AUDIT-READ-1 inc. 3 (PLT-045): the PRD states no bundle mapping
+        // for platform.audit.read (§2.6.1 is silent), so the most
+        // restrictive option is in force — Company Administrator only.
+        // Agent default — owner review (Decision Register TD-11).
+        await EnsureRolePermissionAsync(
+            SystemRoleCodes.CompanyAdministrator,
+            PermissionCodes.PlatformAuditRead,
             cancellationToken);
     }
 

@@ -56,6 +56,7 @@ app.MapGet(ApiRoutes.Health.Liveness, () => Results.Ok(new { status = "healthy" 
 app.MapAuthEndpoints();
 app.MapNotificationEndpoints();
 app.MapOutboxEndpoints();
+app.MapAuditEndpoints();
 app.MapApiKeyEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the

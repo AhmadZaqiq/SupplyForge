@@ -21,6 +21,8 @@ public static class SupplyForgeAuthorization
     // the catalogue row the resolver looks up; the startup seed
     // (PlatformCatalogueSeed) guarantees those rows exist.
     public const string NotificationReadPolicy = PermissionPolicyPrefix + PermissionCodes.PlatformNotificationRead;
+    /// <summary>AUDIT-READ-1 inc. 3: perm:platform.audit.read — audit search API (PLT-045).</summary>
+    public const string AuditReadPolicy = PermissionPolicyPrefix + PermissionCodes.PlatformAuditRead;
     public const string NotificationRaisePolicy = PermissionPolicyPrefix + PermissionCodes.PlatformNotificationRaise;
     public const string ApiKeyManagePolicy = PermissionPolicyPrefix + PermissionCodes.PlatformApiKeyManage;
 

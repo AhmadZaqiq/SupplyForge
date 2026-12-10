@@ -60,6 +60,7 @@ public sealed class CatalogueSeedTests : IAsyncLifetime
         var expectedCodes = new[]
         {
             SupplyForgeAuthorization.NotificationReadPolicy,
+            SupplyForgeAuthorization.AuditReadPolicy,
             SupplyForgeAuthorization.NotificationRaisePolicy,
             SupplyForgeAuthorization.ApiKeyManagePolicy,
         }
@@ -68,7 +69,7 @@ public sealed class CatalogueSeedTests : IAsyncLifetime
             .Distinct()
             .ToList();
 
-        Assert.Equal(4, expectedCodes.Count);
+        Assert.Equal(5, expectedCodes.Count);
 
         foreach (var code in expectedCodes)
         {
@@ -111,15 +112,19 @@ public sealed class CatalogueSeedTests : IAsyncLifetime
         Assert.Equal(expectedRoleCodes.Length, roles.Count);
         Assert.All(roles, role => Assert.True(role.IsSystem, $"'{role.Code}' must be a system role."));
 
-        // Only PRD-backed bundle mapping (02b §2.6.1): Company Administrator
+        // PRD-backed bundle mapping (02b §2.6.1): Company Administrator
         // manages users. Everything else stays unmapped until module
-        // permission matrices (PRD §6.4.1) define it.
+        // permission matrices (PRD §6.4.1) define it — except
+        // platform.audit.read (AUDIT-READ-1 inc. 3), granted admin-only as
+        // an agent default pending owner review (Decision Register TD-11).
         var adminRole = roles.Single(r => r.Code == SystemRoleCodes.CompanyAdministrator);
         var grantedCodes = await db.RolePermissions
             .Where(rp => rp.RoleId == adminRole.Id)
             .Select(rp => rp.Permission.Code)
             .ToListAsync();
-        Assert.Equal(new[] { PermissionCodes.PlatformUserManage }, grantedCodes);
+        Assert.Equal(
+            new[] { PermissionCodes.PlatformAuditRead, PermissionCodes.PlatformUserManage }.OrderBy(c => c),
+            grantedCodes.OrderBy(c => c));
     }
 
     [Fact]

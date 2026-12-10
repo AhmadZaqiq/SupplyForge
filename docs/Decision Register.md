@@ -75,6 +75,7 @@
 | TD-5 | WAC scale 8; reversal pending OD-03 | Architect+PO | Before A1 costing |
 | TD-6 | A5 money stub **SKIP** | PO | Start of B1 |
 | TD-10 | Shipment TXN2 idempotent by DispatchId (ADR-003) | Architect | Test before A4 |
+| TD-11 | `platform.audit.read` granted to Company Administrator only — agent default — owner review (PRD §2.6.1 states no bundle mapping for audit read; most restrictive option in force) | PO | AUDIT-READ-1 inc. 3 review |
 
 ---
 

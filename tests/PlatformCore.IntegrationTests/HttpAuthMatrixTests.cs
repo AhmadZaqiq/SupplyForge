@@ -161,6 +161,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         return new TheoryData<string, string>
         {
             { "GET", "/api/v1/notifications" },
+            { "GET", "/api/v1/audit" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },
