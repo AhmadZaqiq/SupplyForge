@@ -356,13 +356,13 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | INV-010 | Complete | StockMovement ledger | Inventory tests | — |
 | INV-011 | Complete | Movements immutable; read-only reconciliation service (`StockReconciliationService`) + periodic `StockReconciliationWorker` in Host (hourly default, system scope, log-only) | INV_011_* (StockReconciliationTests), INV_011_Worker_* (StockReconciliationWorkerTests) | — |
 | INV-012 | Complete | Returns guarded (INV-091) | Inventory tests | — |
-| INV-020 | Missing | Per-SO-line reservation (qty/warehouse/location/lot from available) | — | D-14 (Inventory ADR) |
-| INV-021 | Blocked | Atomic concurrent reservation (no over-commit/double-reserve) | — | D-14 (Inventory ADR) |
-| INV-022 | Missing | Serve in SO-confirmation order (FIFO) | — | D-14 |
-| INV-023 | Missing | Partial reservation; remainder → backorder | — | D-14 |
-| INV-024 | Missing | Reservation states (unpicked/partial/picked/consumed/released/expired) | — | D-14 |
-| INV-025 | Missing | Release on cancel/reduce | — | D-14 |
-| INV-026 | Missing | Consume picked-reserved on dispatch | — | D-14 |
+| INV-020 | Complete | Per-SO-line reservation (qty/warehouse/location/lot from available); outbound TransferOut/Issue refuse reserved stock (defect #3) | ReservationIntegrationTests (23 tests, ON-mode deterministically gated); `INV_020_Integration_TransferOutRefusesReservedStock`, `INV_020_Integration_IssueRefusesReservedStock` | — (D-14 ACCEPT-1; flag default OFF) |
+| INV-021 | Complete | Atomic concurrent reservation: sorted UPDLOCK wide locks + whole-TXN 1205 retry (ambient-first, fresh-scope replay); forced real-1205 test | ReservationIntegrationTests (23 tests, ON-mode deterministically gated); `D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce`, `D14_Integration_ReceiptVsReserveRace_NoOverReserve` | — (D-14 ACCEPT-1) |
+| INV-022 | Complete | Serve in SO-confirmation order (FIFO by `SalesOrder.ConfirmedAt` immutable + tie-breaks) | ReservationIntegrationTests (23 tests, ON-mode deterministically gated) (§12.1 older-backorder + `D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo`) | — (D-14 ACCEPT-1) |
+| INV-023 | Complete | Partial reservation; remainder → Inventory pending-demand `Backorder` ledger (Sales-side backorder ownership still open, see D-14 note below) | ReservationIntegrationTests (23 tests, ON-mode deterministically gated) (partial ×2 pre-existing) | — (D-14 ACCEPT-1) |
+| INV-024 | Partial | Reservation states implemented (Unpicked/PartiallyPicked/Picked/PartiallyConsumed/Consumed/Released/Expired); **pick transition deferred** — Fulfillment (FUL-010) not built, SAL-041 wiring unapproved (§12.15 of brief) | ReservationIntegrationTests (states via reserve/consume/release legs) | D-14 → Fulfillment (FUL-010) |
+| INV-025 | Complete | Release on cancel/reduce + same-TXN re-allocation to oldest pending demand | ReservationIntegrationTests (23 tests, ON-mode deterministically gated) (§12.14 pre-existing) | — (D-14 ACCEPT-1) |
+| INV-026 | Complete | Consume picked-reserved on dispatch (Inventory path, fail-closed guard on Reserved/OnHand drift — defect #4); end-to-end dispatch wiring via Fulfillment/SAL-041 pending | ReservationIntegrationTests (23 tests, ON-mode deterministically gated) (§12.7 pre-existing consume) | — (D-14 ACCEPT-1); FUL/SAL-041 wiring pending |
 | INV-027 | Missing (P2) | Expiry; multi-warehouse split lines — **P2 per PRD** (verified `05-03:43`) | — | D-14 (deferred) |
 
 > **D-14 status (2026-12-05):** strategy validated → **CONDITIONAL GO** = Option 2+
@@ -383,6 +383,18 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 > proves the design is implementable but **does NOT satisfy D-14** — INV-020…026 stay
 > **Missing/Blocked** above until the owner signs off the §14 five items and D-14 is Accepted in the
 > Decision Register. The draft must not be committed or presented as a completion claim.
+>
+> **D-14 implementation acceptance D14-ACCEPT-1 (2026-12-10) — design approved, enablement NOT
+> approved:** owner signed §13 items (1)–(5) of the brief (Option 2+ sorted wide locks + whole-TXN
+> 1205 retry; FIFO by `SalesOrder.ConfirmedAt`; partial+backorder; Reserved-cache invariant;
+> same-branch default). Hardening implemented + verified: poster wide-lock-before-single-row gated
+> on pending backorders, shared ambient-first/fresh-scope-replay 1205 retry at every poster-caller
+> TXN owner (Inventory + Inbound), fail-closed consume guard, 7 new deterministic tests covering
+> brief §12.2/5/6/8/9/12 (§12.15 pick deferred — Fulfillment empty). Evidence: build/format 0,
+> Architecture 22/22, migrations-from-scratch 1/1, test-all 1092/1092, Inventory Integration
+> 187/187 ×3, leaks 0→0 (brief §16). `Inventory:Reservation:Enabled` **remains OFF by default** —
+> flipping it is a separate owner decision. INV-020/021/022/023/025/026 → Complete, INV-024 →
+> Partial above; INV-027 stays Missing (P2).
 >
 > **Precise unresolved question (recorded, not invented):** the PRD (INV-023) says the remainder is a
 > "backorder to Sales". This draft stores Inventory's *stock-allocation* pending-demand ledger

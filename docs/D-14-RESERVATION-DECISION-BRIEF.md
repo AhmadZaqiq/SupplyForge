@@ -272,6 +272,9 @@ Use **two independent `DbContext`s** + a `TaskCompletionSource` gate to force or
 15. **Pick transition (INV-024):** reserve 5 (unpicked), pick 3 ⇒ `Unpicked=2, Picked=3`, Storage
     on-hand 2, Staging 3, `available=0`; the picked-reserved quantity stays linked to the reservation
     until dispatch or release; assert no unit is double-counted across unpicked/picked.
+    **Deferred in D14-ACCEPT-1 (2026-12-10):** picking is a Fulfillment operation (`FUL-010`) and the
+    Fulfillment module is empty; the SAL-041/D-14 consumption wiring was not approved for this
+    increment. Recorded here and in the test file — scenario 15 is exercised when Fulfillment lands.
 
 ---
 
@@ -320,3 +323,45 @@ availability as a read-only hint and never confirms an order.
 
 *Implementation acceptance criteria (entities, migration, outbound poster change, 1205 retry, passing
 integration tests) are defined in §11b and do not block design approval.*
+
+---
+
+## 16. Implementation record — D14-ACCEPT-1 (2026-12-10)
+
+Owner approved §13 items (1)–(5): Option 2+ sorted `UPDLOCK` wide locks + whole-TXN 1205 retry;
+FIFO by `SalesOrder.ConfirmedAt` (immutable) + `(SalesOrderId, SalesOrderLineId)` tie-breaks;
+partial reservation + backorder; `Reserved` cache invariant; same-branch default, cross-branch
+rejected. INV-027 remains P2 (deferred, §13 note). Implementation acceptance (§11b) executed as:
+
+- **WORK 1 (defects #1/#2):** `StockMovementPoster` takes the wide sorted balance lock
+  (`ORDER BY ProductId, WarehouseId, LocationId`, balances before `ProductCost`) before the
+  single-row lock when Qty > 0, flag ON, and a pending backorder exists for the
+  product+warehouse; `BackorderAllocator`/`ReservationService.LockBalancesAsync` lock in the
+  same sorted order. Legacy OFF-path unchanged.
+- **WORK 2 (defect #2):** shared `SupplyForge.Shared.Data.DeadlockRetry` (predicate-based, 5
+  attempts, 10–50 ms backoff). Every poster-caller TXN owner replays the WHOLE operation on a
+  genuine 1205 — `ReservationService` Reserve/Release/Consume, `AdjustmentOrchestrator`,
+  `OpeningImportOrchestrator`, `TransferOrchestrator` Ship/Receive, Inbound `GoodsReceiptService`,
+  `SupplierReturnService`, `PutawayService`. Attempt 0 runs in the ambient scope (same-context
+  caller semantics unchanged); only replays run fresh-scope, with branch scope propagated
+  (`BranchScopePropagation`). Rolled-back idempotency claims re-claim on replay.
+- **WORK 3/5 tests (7 new, deterministic — lock-manager polling, no sleeps):** §12.2
+  `D14_Integration_ReceiptToOtherWarehouse_NotBlockedByLock`; §12.5
+  `D14_Integration_ReceiptVsReserveRace_NoOverReserve`; §12.6/defect #3
+  `INV_020_Integration_TransferOutRefusesReservedStock` + `INV_020_Integration_IssueRefusesReservedStock`;
+  §12.8 drift leg `D14_Integration_Reconcile_DetectsForcedDrift` (corruption bounded by
+  `CK_StockBalance_Reserved_Lte_OnHand`: Reserved 7 vs Σactive 4); §12.9
+  `D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo`; §12.12
+  `D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce` (real 1205 lock cycle; SQL sort order
+  discovered in-test so the cycle is guaranteed). Pre-existing coverage kept, not duplicated:
+  §12.1/3/4/6 (adjustment-out)/7/10/11/13/14. §12.15 deferred (see §12 above).
+- **WORK 4 (defect #4):** `ConsumeOnceAsync` fails closed — throws on `Reserved < qty` (cache
+  drift) or `OnHand < qty`; decrement no longer clamped.
+- **Verify (2026-12-10):** build 0/0; format verify exit 0; ArchitectureTests 22/22;
+  `AllMigrationsApplyFromScratchTests` 1/1; `scripts/test-all.sh` exit 0 — **1092/1092** (17
+  projects); Inventory Integration **187/187 ×3 consecutive**; throwaway-DB leaks dry-run
+  **0 before → 0 after**. Logs `/tmp/test-run-100…115-*.txt`.
+
+**Not approved / not done in D14-ACCEPT-1:** flipping `Inventory:Reservation:Enabled` ON by
+default (remains OFF); any migration created/applied or existing migration edited; SAL wiring
+(SAL-041); Fulfillment (§12.15); OD-05/ADR-019; ADR-007; B-12.

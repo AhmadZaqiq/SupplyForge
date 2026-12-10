@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -88,7 +89,9 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
         sc.AddScoped<StockMovementPoster>();
         sc.AddScoped<ReservationService>();
         sc.AddScoped<IReservationCommand>(sp => sp.GetRequiredService<ReservationService>());
-        sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
+        // Singleton: retry scopes must see the same user so user-scoped
+        // idempotency keys stay stable across attempts (D-14 §6).
+        sc.AddSingleton<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
         sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
         sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
@@ -501,6 +504,457 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
         var service3 = scope3.ServiceProvider.GetRequiredService<ReservationService>();
         var drift = await service3.ReconcileReservedAsync();
         Assert.Empty(drift);
+    }
+
+
+    // ---------------------------------------------------------------------
+    // D14-ACCEPT-1 deterministic acceptance scenarios (brief §12) + §15
+    // defect #3 outbound coverage. Gated synchronization uses SQL
+    // lock-manager polling (WaitUntilLockWaitAsync) — no Thread.Sleep, no
+    // timing races. Scenario 15 (pick) is Fulfillment/SAL wiring and stays
+    // deferred: picking does not exist until SAL-041 is wired (owner
+    // decision), so INV-024/§12.15 cannot be exercised yet.
+    // ---------------------------------------------------------------------
+
+    private async Task<Guid> SeedSecondLocationAsync(decimal loc1OnHand, decimal loc2OnHand)
+    {
+        await using var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create());
+        var location2 = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "L2",
+            Name = "L2",
+            Type = "Storage",
+            WarehouseId = _warehouse1Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        md.StorageLocations.Add(location2);
+        await md.SaveChangesAsync();
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        inv.StockBalances.Add(new StockBalance
+        {
+            ProductId = _productId,
+            WarehouseId = _warehouse1Id,
+            LocationId = _location1Id,
+            OnHand = loc1OnHand,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        inv.StockBalances.Add(new StockBalance
+        {
+            ProductId = _productId,
+            WarehouseId = _warehouse1Id,
+            LocationId = location2.Id,
+            OnHand = loc2OnHand,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        inv.ProductCosts.Add(new ProductCost
+        {
+            ProductId = _productId,
+            WarehouseId = _warehouse1Id,
+            AvgCost = 10m,
+            QtyOnHand = loc1OnHand + loc2OnHand,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        await inv.SaveChangesAsync();
+        return location2.Id;
+    }
+
+    private async Task<Guid> SeedSecondWarehouseAsync()
+    {
+        await using var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create());
+        var warehouse2 = new Warehouse
+        {
+            Id = Guid.NewGuid(),
+            Code = "WH2",
+            Name = "W2",
+            BranchId = _branch1Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        var location = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "L-WH2",
+            Name = "L-WH2",
+            Type = "Storage",
+            WarehouseId = warehouse2.Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        md.Warehouses.Add(warehouse2);
+        md.StorageLocations.Add(location);
+        await md.SaveChangesAsync();
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        inv.StockBalances.Add(new StockBalance
+        {
+            ProductId = _productId,
+            WarehouseId = warehouse2.Id,
+            LocationId = location.Id,
+            OnHand = 10m,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        inv.ProductCosts.Add(new ProductCost
+        {
+            ProductId = _productId,
+            WarehouseId = warehouse2.Id,
+            AvgCost = 10m,
+            QtyOnHand = 10m,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        await inv.SaveChangesAsync();
+        return warehouse2.Id;
+    }
+
+    private StockMovementPoster ResolvePosterAsync(IServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<StockMovementPoster>();
+
+    private StockMovement OutboundMovement(string type, decimal qty, Guid warehouseId, Guid locationId) => new()
+    {
+        MovementId = Guid.NewGuid(),
+        MovementType = type,
+        ProductId = _productId,
+        WarehouseId = warehouseId,
+        LocationId = locationId,
+        Qty = qty,
+        UnitCost = 0m,
+        SourceDocumentType = "Test",
+        SourceDocumentId = Guid.NewGuid(),
+        CreatedAt = DateTimeOffset.UtcNow,
+    };
+
+    [Fact]
+    public async Task INV_020_Integration_TransferOutRefusesReservedStock()
+    {
+        // §12.6 / defect #3: a TransferOut may not consume reserved stock
+        // (OnHand 10, Reserved 8 → available 2; TransferOut -5 must refuse).
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 8m, DateTimeOffset.UtcNow), "k1");
+
+        var poster = ResolvePosterAsync(scope);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            poster.PostAsync(OutboundMovement(StockMovement.MovementTypes.TransferOut, -5m, _warehouse1Id, _location1Id), "xfer-out-1", "hash-xfer"));
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(10m, balance.OnHand);
+        Assert.Equal(8m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task INV_020_Integration_IssueRefusesReservedStock()
+    {
+        // §12.6 / defect #3: an Issue may not consume reserved stock either.
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 8m, DateTimeOffset.UtcNow), "k1");
+
+        var poster = ResolvePosterAsync(scope);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            poster.PostAsync(OutboundMovement(StockMovement.MovementTypes.Issue, -5m, _warehouse1Id, _location1Id), "issue-1", "hash-issue"));
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(10m, balance.OnHand);
+        Assert.Equal(8m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task D14_Integration_Reconcile_DetectsForcedDrift()
+    {
+        // §12.8 drift leg: corrupt the Reserved cache directly; the
+        // reconciliation must surface the drift instead of hiding it.
+        // 7 stays within CK_StockBalance_Reserved_Lte_OnHand (OnHand 10)
+        // but != the active Σ(Qty) of 4, so it is pure cache drift.
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow), "k1");
+
+        await using (var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            await inv.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE inventory.StockBalance SET Reserved = 7 WHERE ProductId = {_productId}");
+        }
+
+        using var scope2 = CreateSystemScope();
+        var checker = scope2.ServiceProvider.GetRequiredService<ReservationService>();
+        var drift = await checker.ReconcileReservedAsync();
+        var row = Assert.Single(drift);
+        Assert.Equal(_productId, row.ProductId);
+        Assert.Equal(7m, row.CachedReserved);
+        Assert.Equal(4m, row.ExpectedReserved);
+    }
+
+    [Fact]
+    public async Task D14_Integration_ReceiptToOtherWarehouse_NotBlockedByLock()
+    {
+        // §12.2 lock independence: a warehouse-1 balance lock held by an open
+        // transaction must not block a receipt into warehouse 2.
+        await SeedStockAsync(10m);
+        var warehouse2Id = await SeedSecondWarehouseAsync();
+        Guid warehouse2LocationId;
+        await using (var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            warehouse2LocationId = await inv.StockBalances
+                .Where(b => b.WarehouseId == warehouse2Id)
+                .Select(b => b.LocationId)
+                .SingleAsync();
+        }
+
+        await using var lockConn = new SqlConnection(ThrowawayDatabase.For(_dbName));
+        await lockConn.OpenAsync();
+        await using var lockTx = await lockConn.BeginTransactionAsync();
+        var lockCmd = new SqlCommand(
+            "SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = @p AND WarehouseId = @w AND LocationId = @l",
+            lockConn, (SqlTransaction)lockTx);
+        lockCmd.Parameters.AddWithValue("@p", _productId);
+        lockCmd.Parameters.AddWithValue("@w", _warehouse1Id);
+        lockCmd.Parameters.AddWithValue("@l", _location1Id);
+        await using (var reader = await lockCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync()) { }
+        }
+
+        try
+        {
+            using var scope = CreateSystemScope();
+            var poster = ResolvePosterAsync(scope);
+            var receiptTask = poster.PostAsync(new StockMovement
+            {
+                MovementId = Guid.NewGuid(),
+                MovementType = StockMovement.MovementTypes.Receipt,
+                ProductId = _productId,
+                WarehouseId = warehouse2Id,
+                LocationId = warehouse2LocationId,
+                Qty = 3m,
+                UnitCost = 10m,
+                SourceDocumentType = "Test",
+                SourceDocumentId = Guid.NewGuid(),
+                CreatedAt = DateTimeOffset.UtcNow,
+            }, "rcpt-wh2", "hash-wh2");
+
+            var completed = await Task.WhenAny(receiptTask, Task.Delay(TimeSpan.FromSeconds(15)));
+            Assert.Same(receiptTask, completed);
+            await receiptTask;
+        }
+        finally
+        {
+            await lockTx.RollbackAsync();
+        }
+    }
+
+    [Fact]
+    public async Task D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo()
+    {
+        // §12.9 opposite-order protocol: two concurrent receipts into the same
+        // product+warehouse (wide sorted lock + allocator) serialize without
+        // deadlock; the pending backorder is satisfied FIFO exactly once.
+        await SeedStockAsync(0m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 15m, DateTimeOffset.UtcNow), "k1");
+
+        using var scopeA = CreateSystemScope();
+        using var scopeB = CreateSystemScope();
+        var posterA = ResolvePosterAsync(scopeA);
+        var posterB = ResolvePosterAsync(scopeB);
+
+        var receiptA = OutboundMovement(StockMovement.MovementTypes.Receipt, 10m, _warehouse1Id, _location1Id);
+        var receiptB = OutboundMovement(StockMovement.MovementTypes.Receipt, 10m, _warehouse1Id, _location1Id);
+        receiptB.UnitCost = 10m;
+        receiptA.UnitCost = 10m;
+
+        await Task.WhenAll(
+            posterA.PostAsync(receiptA, "rcpt-conc-a", "hash-a"),
+            posterB.PostAsync(receiptB, "rcpt-conc-b", "hash-b"));
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(20m, balance.OnHand);
+        Assert.Equal(15m, balance.Reserved);
+        var backorder = await inv.Backorders.SingleAsync(b => b.SalesOrderId == orderId);
+        Assert.Equal(BackorderStatus.Fulfilled, backorder.Status);
+        Assert.Equal(15m, backorder.AllocatedQty);
+    }
+
+    private async Task WaitUntilLockWaitAsync()
+    {
+        // Poll the lock manager until some session is WAITING (the reserve
+        // task blocked on the gate lock). Bounded: fails the test if the
+        // wait never materializes instead of hanging.
+        await using var conn = new SqlConnection(ThrowawayDatabase.For(_dbName));
+        await conn.OpenAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var cmd = new SqlCommand(
+                "SELECT COUNT(*) FROM sys.dm_tran_locks WHERE request_status = 'WAIT' AND resource_type <> 'DATABASE'",
+                conn);
+            int waits = (int)(await cmd.ExecuteScalarAsync())!;
+            if (waits >= 1)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException("No lock wait observed within 20s — gate synchronization failed.");
+    }
+
+    [Fact]
+    public async Task D14_Integration_ReceiptVsReserveRace_NoOverReserve()
+    {
+        // §12.5: reserve blocks on the gated balance lock; a receipt queues
+        // behind the same lock; on release exactly one consistent outcome
+        // emerges (no oversell, reconciliation invariant holds).
+        await SeedStockAsync(0m);
+        Guid orderId = Guid.NewGuid();
+
+        await using var lockConn = new SqlConnection(ThrowawayDatabase.For(_dbName));
+        await lockConn.OpenAsync();
+        await using var lockTx = await lockConn.BeginTransactionAsync();
+        var lockCmd = new SqlCommand(
+            "SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = @p AND WarehouseId = @w AND LocationId = @l",
+            lockConn, (SqlTransaction)lockTx);
+        lockCmd.Parameters.AddWithValue("@p", _productId);
+        lockCmd.Parameters.AddWithValue("@w", _warehouse1Id);
+        lockCmd.Parameters.AddWithValue("@l", _location1Id);
+        await using (var reader = await lockCmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync()) { }
+        }
+
+        using var reserveScope = CreateSystemScope();
+        var reserveService = reserveScope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        var reserveTask = reserveService.ReserveAsync(
+            CommandFor(orderId, _productId, _warehouse1Id, 8m, DateTimeOffset.UtcNow), "k-race");
+
+        await WaitUntilLockWaitAsync();
+
+        using var receiptScope = CreateSystemScope();
+        var poster = ResolvePosterAsync(receiptScope);
+        var receiptTask = PostReceiptAsync(poster, 5m, "rcpt-race", "hash-race");
+        _ = receiptTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+
+        await lockTx.CommitAsync();
+        await lockConn.CloseAsync();
+
+        var result = await reserveTask;
+        await receiptTask;
+
+        Assert.Equal(8m, result.Lines[0].ReservedQty + result.Lines[0].BackorderedQty);
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        var activeStatuses = new[]
+        {
+            ReservationStatus.Unpicked, ReservationStatus.PartiallyPicked,
+            ReservationStatus.Picked, ReservationStatus.PartiallyConsumed,
+        };
+        decimal activeSum = await inv.Reservations
+            .Where(r => activeStatuses.Contains(r.Status))
+            .SumAsync(r => r.Qty);
+        Assert.Equal(activeSum, balance.Reserved);
+        Assert.True(balance.Reserved <= balance.OnHand);
+    }
+
+    [Fact]
+    public async Task D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce()
+    {
+        // §12.12: a REAL forced 1205. Gate TXN locks location-2's balance;
+        // ReserveAsync (sorted lock protocol) locks location-1 then blocks on
+        // location-2; the gate then requests location-1 — a lock cycle SQL
+        // Server resolves by victimizing one transaction (1205). The reserve
+        // must whole-TXN retry (fresh scope, same idempotency key) and succeed
+        // exactly once; gate damage is rolled back either way.
+        _ = await SeedSecondLocationAsync(10m, 10m);
+
+        // SQL Server Guid ordering is not .NET Guid.CompareTo ordering, so ask
+        // the server which location sorts first; gate on the second so the
+        // reserve (sorted protocol) holds the first and blocks on the second,
+        // while the gate blocks requesting the first — a guaranteed cycle.
+        var orderedLocationIds = new List<Guid>();
+        await using (var orderConn = new SqlConnection(ThrowawayDatabase.For(_dbName)))
+        {
+            await orderConn.OpenAsync();
+            var orderCmd = new SqlCommand(
+                "SELECT LocationId FROM inventory.StockBalance WHERE ProductId = @p AND WarehouseId = @w ORDER BY ProductId, WarehouseId, LocationId",
+                orderConn);
+            orderCmd.Parameters.AddWithValue("@p", _productId);
+            orderCmd.Parameters.AddWithValue("@w", _warehouse1Id);
+            await using var reader = await orderCmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                orderedLocationIds.Add(reader.GetGuid(0));
+            }
+        }
+
+        Assert.Equal(2, orderedLocationIds.Count);
+        Guid orderId = Guid.NewGuid();
+
+        await using var gateConn = new SqlConnection(ThrowawayDatabase.For(_dbName));
+        await gateConn.OpenAsync();
+        await using var gateTx = await gateConn.BeginTransactionAsync();
+
+        async Task LockBalanceAsync(Guid locationId)
+        {
+            var cmd = new SqlCommand(
+                "SELECT * FROM inventory.StockBalance WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ProductId = @p AND WarehouseId = @w AND LocationId = @l",
+                gateConn, (SqlTransaction)gateTx);
+            cmd.Parameters.AddWithValue("@p", _productId);
+            cmd.Parameters.AddWithValue("@w", _warehouse1Id);
+            cmd.Parameters.AddWithValue("@l", locationId);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) { }
+        }
+
+        await LockBalanceAsync(orderedLocationIds[1]);
+
+        using var reserveScope = CreateSystemScope();
+        var reserveService = reserveScope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        var reserveTask = reserveService.ReserveAsync(
+            CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow), "k-deadlock");
+
+        await WaitUntilLockWaitAsync();
+
+        try
+        {
+            await LockBalanceAsync(orderedLocationIds[0]);
+            await gateTx.CommitAsync();
+        }
+        catch (SqlException ex) when (ex.Number == 1205)
+        {
+            // Gate was the victim: its TXN is already rolled back by SQL Server.
+        }
+        finally
+        {
+            await gateConn.CloseAsync();
+        }
+
+        var result = await reserveTask;
+        Assert.Equal(4m, result.Lines[0].ReservedQty);
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        Assert.Equal(1, await inv.Reservations.CountAsync(r => r.SalesOrderId == orderId && r.Status == ReservationStatus.Unpicked));
+        var balances = await inv.StockBalances.Where(b => b.WarehouseId == _warehouse1Id).ToListAsync();
+        Assert.Equal(20m, balances.Sum(b => b.OnHand));
+        Assert.Equal(4m, balances.Sum(b => b.Reserved));
+        Assert.Equal(4m, (await inv.StockBalances.SingleAsync(b => b.LocationId == orderedLocationIds[0])).Reserved);
     }
 
     private async Task PostReceiptAsync(StockMovementPoster poster, decimal qty, string key, string hash)

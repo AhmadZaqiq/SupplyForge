@@ -679,3 +679,42 @@ which the reconciliation service alone did not cover:
   ArchitectureTests 22/22; Inventory Unit 49/49, Integration 180/180
   (unchanged); `scripts/test-all.sh` exit 0 (1082→1085 with all
   CLEANUP-BATCH-1 tests); leaked DBs 0 → 0. Logs `/tmp/test-run-71…84`.
+
+---
+
+## D14-ACCEPT-1 — reservation hardening (2026-12-10)
+
+Owner-approved D-14 design (brief §13 items 1–5) implementation acceptance. Flag
+`Inventory:Reservation:Enabled` remains **OFF by default** (flip not approved); legacy poster
+path unchanged when OFF. No migration created/applied; existing D14 migrations untouched.
+
+- **WORK 1:** `StockMovementPoster` takes the wide sorted balance lock
+  (`ORDER BY ProductId, WarehouseId, LocationId`, before `ProductCost`) before its single-row
+  lock when Qty > 0, flag ON, and a pending backorder exists; `BackorderAllocator` and
+  `ReservationService.LockBalancesAsync` use the same sorted order (brief §15 defects #1/#2).
+- **WORK 2:** new `SupplyForge.Shared.Data.DeadlockRetry` (predicate-based; attempt-aware
+  overloads) + `BranchScopePropagation`. Whole-operation 1205 replay at every poster-caller
+  TXN owner: Reservation Reserve/Release/Consume, Adjustment, OpeningImport, Transfer
+  Ship/Receive, Inbound GoodsReceipt/SupplierReturn/Putaway. **Ambient-first:** attempt 0 runs
+  in the caller's scope/context (same-context semantics preserved); only genuine-1205 replays
+  run fresh-scope (victim tracker discarded), branch scope propagated. Optional ctor params
+  keep manual test constructions compiling.
+- **WORK 4:** `ConsumeOnceAsync` fail-closed guard (throws on `Reserved < qty` drift or
+  `OnHand < qty`; clamp removed) — brief §15 defect #4.
+- **WORK 3/5 tests (+7, `ReservationIntegrationTests` 16→23):**
+  `INV_020_Integration_TransferOutRefusesReservedStock`,
+  `INV_020_Integration_IssueRefusesReservedStock` (defect #3),
+  `D14_Integration_Reconcile_DetectsForcedDrift` (§12.8; corruption bounded by
+  `CK_StockBalance_Reserved_Lte_OnHand`),
+  `D14_Integration_ReceiptToOtherWarehouse_NotBlockedByLock` (§12.2),
+  `D14_Integration_ReceiptVsReserveRace_NoOverReserve` (§12.5),
+  `D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo` (§12.9),
+  `D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce` (§12.12, real 1205 cycle).
+  Synchronization by SQL lock-manager polling (`sys.dm_tran_locks` WAIT), no sleeps.
+  **§12.15 pick deferred:** Fulfillment empty, SAL-041 wiring unapproved (recorded in brief
+  §12/§16 and the test file).
+- **Verification (2026-12-10):** build 0/0; `dotnet format --verify-no-changes` exit 0;
+  ArchitectureTests 22/22; `AllMigrationsApplyFromScratchTests` 1/1;
+  `scripts/test-all.sh` exit 0 — **1092/1092** across 17 projects (1085 + 7 new);
+  Inventory Integration **187/187 ×3 consecutive**; leaked throwaway DBs **0 before → 0 after**.
+  Logs `/tmp/test-run-100…115-*.txt`.
