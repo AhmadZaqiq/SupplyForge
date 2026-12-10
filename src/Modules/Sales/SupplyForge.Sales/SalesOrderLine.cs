@@ -20,6 +20,13 @@ public class SalesOrderLine
     /// <summary>Product ordered (identifier only, no cross-schema FK, DM-4).</summary>
     public Guid ProductId { get; set; }
 
+    /// <summary>
+    /// Warehouse chosen for this line at confirmation (SAL-044 selection;
+    /// identifier only, no cross-schema FK, DM-4). Null while the order is a
+    /// Draft; set once when the order confirms, inside the selling branch.
+    /// </summary>
+    public Guid? WarehouseId { get; set; }
+
     /// <summary>Quantity, scale 4 (DM-2), strictly positive.</summary>
     public decimal Qty { get; set; }
 

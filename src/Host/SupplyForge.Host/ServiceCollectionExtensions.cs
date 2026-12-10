@@ -372,6 +372,9 @@ public static class ServiceCollectionExtensions
         // A1-5 Increment 2: warehouse branch resolver for cross-branch validation.
         services.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        // SAL-044: warehouses of the selling branch for confirm-time selection.
+        services.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseQuery,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseQuery>();
 
         // A1-8: availability query (INV-100)
         services.AddScoped<SupplyForge.Inventory.Infrastructure.AvailabilityCalculator>();

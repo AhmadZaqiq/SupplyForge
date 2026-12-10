@@ -5,6 +5,9 @@ using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Data;
+using SupplyForge.Inventory.Domain;
+using SupplyForge.Inventory.Infrastructure;
+using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Contracts.Customer;
 using SupplyForge.MasterData.Contracts.Product;
 using SupplyForge.MasterData.Contracts.Tax;
@@ -44,6 +47,8 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
     private Guid _branchId;
     private Guid _customerId;
     private Guid _productId;
+    private Guid _warehouseId;
+    private Guid _locationId;
 
     public async Task InitializeAsync()
     {
@@ -81,6 +86,10 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         {
             await sales.Database.MigrateAsync();
         }
+        await using (var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create()))
+        {
+            await inv.Database.MigrateAsync();
+        }
 
         await SeedAsync();
 
@@ -106,6 +115,21 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         sc.AddScoped<ICreditExposureQuery>(sp => sp.GetRequiredService<CreditExposureService>());
         sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
         sc.AddScoped<SalesOrderService>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseQuery,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseQuery>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
+            SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.AvailabilityCalculator>();
+        sc.AddScoped<SupplyForge.Inventory.Contracts.Availability.IAvailabilityQueryService,
+            SupplyForge.Inventory.Infrastructure.AvailabilityQueryService>();
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(
+            new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = true }));
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
+        sc.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand>(
+            sp => sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.ReservationService>());
         sc.AddScoped<ISalesOrderQuery, SalesOrderQueryService>();
 
         sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
@@ -116,12 +140,15 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
             sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema)));
         sc.AddDbContext<SalesDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", SalesDbContext.Schema)));
+        sc.AddDbContext<InventoryDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
 
         sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
             sp.GetRequiredService<PlatformCoreDbContext>(),
             sp.GetRequiredService<MasterDataDbContext>(),
             sp.GetRequiredService<SalesDbContext>(),
-            sp.GetRequiredService<FinanceDbContext>()));
+            sp.GetRequiredService<FinanceDbContext>(),
+            sp.GetRequiredService<InventoryDbContext>()));
 
         _services = sc.BuildServiceProvider();
     }
@@ -151,6 +178,11 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         new DbContextOptionsBuilder<SalesDbContext>()
             .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", SalesDbContext.Schema)).Options;
+
+    private DbContextOptions<InventoryDbContext> InventoryOptions() =>
+        new DbContextOptionsBuilder<InventoryDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)).Options;
 
     private async Task SeedAsync()
     {
@@ -203,11 +235,34 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
             CreatedAt = DateTimeOffset.UtcNow,
         };
         md.Products.Add(product);
+        var warehouse = new Warehouse
+        {
+            Id = Guid.NewGuid(),
+            Code = "WH1",
+            Name = "W1",
+            BranchId = branch.Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        var location = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "L1",
+            Name = "L1",
+            Type = "Storage",
+            WarehouseId = warehouse.Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        md.Warehouses.Add(warehouse);
+        md.StorageLocations.Add(location);
         await md.SaveChangesAsync();
 
         _branchId = branch.Id;
         _customerId = customer.Id;
         _productId = product.Id;
+        _warehouseId = warehouse.Id;
+        _locationId = location.Id;
     }
 
     private IServiceScope CreateScope(ICurrentBranchScope scope)
@@ -488,6 +543,21 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         sc.AddScoped<IReleaseCredit>(sp => sp.GetRequiredService<CreditExposureService>());
         sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
         sc.AddScoped<SalesOrderService>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseQuery,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseQuery>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
+            SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.AvailabilityCalculator>();
+        sc.AddScoped<SupplyForge.Inventory.Contracts.Availability.IAvailabilityQueryService,
+            SupplyForge.Inventory.Infrastructure.AvailabilityQueryService>();
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(
+            new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = true }));
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
+        sc.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand>(
+            sp => sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.ReservationService>());
         sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema)));
         sc.AddDbContext<MasterDataDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
@@ -496,11 +566,14 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
             sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema)));
         sc.AddDbContext<SalesDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", SalesDbContext.Schema)));
+        sc.AddDbContext<InventoryDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
         sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
             sp.GetRequiredService<PlatformCoreDbContext>(),
             sp.GetRequiredService<MasterDataDbContext>(),
             sp.GetRequiredService<SalesDbContext>(),
-            sp.GetRequiredService<FinanceDbContext>()));
+            sp.GetRequiredService<FinanceDbContext>(),
+            sp.GetRequiredService<InventoryDbContext>()));
         using var failing = sc.BuildServiceProvider();
 
         using var scope = failing.CreateScope();
@@ -515,6 +588,169 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         var order = await sales.SalesOrders.IgnoreQueryFilters().SingleAsync(o => o.Id == orderId);
         Assert.Equal(SalesOrderStatus.Draft, order.Status);
         Assert.Null(order.ConfirmedAt);
+    }
+
+    // ---------------------------------------------------------------------
+    // SAL-044 warehouse selection (agent-default rule — see SalesOrderService):
+    // best availability inside the selling branch, ties by (Code, Id) order,
+    // inactive warehouses excluded, no warehouse => domain-error rollback.
+    // ---------------------------------------------------------------------
+
+    private async Task<(Guid WarehouseId, Guid LocationId)> SeedWarehouseAsync(string code, bool isActive = true)
+    {
+        await using var md = new MasterDataDbContext(MasterDataOptions(), SystemBranchScope.Create());
+        var warehouse = new Warehouse
+        {
+            Id = Guid.NewGuid(),
+            Code = code,
+            Name = code,
+            BranchId = _branchId,
+            IsActive = isActive,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        var location = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "L-" + code,
+            Name = "L-" + code,
+            Type = "Storage",
+            WarehouseId = warehouse.Id,
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        md.Warehouses.Add(warehouse);
+        md.StorageLocations.Add(location);
+        await md.SaveChangesAsync();
+        return (warehouse.Id, location.Id);
+    }
+
+    private async Task SeedStockAsync(Guid warehouseId, Guid locationId, decimal qty)
+    {
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        inv.StockBalances.Add(new StockBalance
+        {
+            ProductId = _productId,
+            WarehouseId = warehouseId,
+            LocationId = locationId,
+            OnHand = qty,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        inv.ProductCosts.Add(new ProductCost
+        {
+            ProductId = _productId,
+            WarehouseId = warehouseId,
+            AvgCost = 10m,
+            QtyOnHand = qty,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        await inv.SaveChangesAsync();
+    }
+
+    private async Task<Guid?> ChosenWarehouseAsync(Guid orderId)
+    {
+        await using var sales = new SalesDbContext(SalesOptions(), SystemBranchScope.Create());
+        var line = await sales.SalesOrderLines.SingleAsync(l => l.SalesOrderId == orderId);
+        return line.WarehouseId;
+    }
+
+    [Fact]
+    public async Task SAL_044_Confirm_SelectsWarehouseWithBestAvailability()
+    {
+        var (warehouse2Id, location2Id) = await SeedWarehouseAsync("WH2");
+        await SeedStockAsync(_warehouseId, _locationId, 3m);
+        await SeedStockAsync(warehouse2Id, location2Id, 10m);
+
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 2m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-sel-best");
+
+        Assert.Equal(warehouse2Id, await ChosenWarehouseAsync(orderId));
+    }
+
+    [Fact]
+    public async Task SAL_044_Confirm_TieBreaksByWarehouseCodeOrder()
+    {
+        var (warehouse2Id, location2Id) = await SeedWarehouseAsync("WH2");
+        await SeedStockAsync(_warehouseId, _locationId, 5m);
+        await SeedStockAsync(warehouse2Id, location2Id, 5m);
+
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 2m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-sel-tie");
+
+        Assert.Equal(_warehouseId, await ChosenWarehouseAsync(orderId));
+    }
+
+    [Fact]
+    public async Task SAL_044_Confirm_AllZeroAvailability_FirstActiveWarehouse()
+    {
+        await SeedWarehouseAsync("WH2");
+
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 2m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-sel-zero");
+
+        Assert.Equal(_warehouseId, await ChosenWarehouseAsync(orderId));
+    }
+
+    [Fact]
+    public async Task SAL_044_Confirm_InactiveWarehouseExcluded()
+    {
+        var (inactiveId, inactiveLocationId) = await SeedWarehouseAsync("WH0", isActive: false);
+        await SeedStockAsync(inactiveId, inactiveLocationId, 99m);
+
+        Guid orderId = await CreateDraftAsync(SystemBranchScope.Create(), billing: Guid.NewGuid(), qty: 2m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        await service.ConfirmAsync(orderId, "k-sel-inactive");
+
+        Assert.Equal(_warehouseId, await ChosenWarehouseAsync(orderId));
+    }
+
+    [Fact]
+    public async Task SAL_044_Confirm_NoWarehouseInSellingBranch_RejectedAndRolledBack()
+    {
+        Guid bareBranchId;
+        await using (var md = new MasterDataDbContext(MasterDataOptions(), SystemBranchScope.Create()))
+        {
+            var bareBranch = new Branch
+            {
+                Id = Guid.NewGuid(),
+                Code = "BR-BARE",
+                Name = "Bare",
+                IsActive = true,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            md.Branches.Add(bareBranch);
+            await md.SaveChangesAsync();
+            bareBranchId = bareBranch.Id;
+        }
+
+        Guid orderId;
+        using (var s = CreateSystemScope())
+        {
+            var service = s.ServiceProvider.GetRequiredService<SalesOrderService>();
+            orderId = await service.CreateDraftAsync(
+                new CreateSalesOrderCommand(
+                    bareBranchId, _customerId, Guid.NewGuid(), null, "Net 30", null, "n",
+                    new[] { new SalesOrderLineInput(_productId, 2m, "ea", 0m, null) }),
+                Guid.NewGuid().ToString());
+        }
+
+        using var scope = CreateSystemScope();
+        var confirm = scope.ServiceProvider.GetRequiredService<SalesOrderService>();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => confirm.ConfirmAsync(orderId, "k-sel-none"));
+        Assert.Contains("SAL-044", ex.Message);
+
+        await using var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create());
+        Assert.Empty(await fin.CustomerCreditExposures.IgnoreQueryFilters().ToListAsync());
+        Assert.Null(await ChosenWarehouseAsync(orderId));
     }
 
     private sealed class TestCurrentUser : ICurrentUser

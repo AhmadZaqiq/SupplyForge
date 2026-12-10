@@ -30,6 +30,9 @@
     <ProjectReference Include="..\..\src\Modules\Finance\SupplyForge.Finance.Infrastructure\SupplyForge.Finance.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Modules\PlatformCore\SupplyForge.PlatformCore.Infrastructure\SupplyForge.PlatformCore.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Host\SupplyForge.Host\SupplyForge.Host.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Inventory\SupplyForge.Inventory\SupplyForge.Inventory.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Inventory\SupplyForge.Inventory.Contracts\SupplyForge.Inventory.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Inventory\SupplyForge.Inventory.Infrastructure\SupplyForge.Inventory.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
   </ItemGroup>
 

@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.Credit;
+using SupplyForge.Inventory.Contracts.Availability;
 using SupplyForge.MasterData.Contracts.Customer;
 using SupplyForge.MasterData.Contracts.Product;
 using SupplyForge.MasterData.Contracts.Tax;
+using SupplyForge.MasterData.Contracts.Warehouse;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Sales.Infrastructure.Data;
 using SupplyForge.Shared.Auditing;
@@ -56,6 +58,8 @@ public sealed class SalesOrderService
     private readonly IReserveCredit _reserveCredit;
     private readonly IReleaseCredit _releaseCredit;
     private readonly IDocumentSequenceService _sequences;
+    private readonly IWarehouseQuery? _warehouseQuery;
+    private readonly IAvailabilityQueryService? _availability;
 
     public SalesOrderService(
         SalesDbContext db,
@@ -69,7 +73,9 @@ public sealed class SalesOrderService
         IDbSessionFactory sessionFactory,
         IReserveCredit reserveCredit,
         IReleaseCredit releaseCredit,
-        IDocumentSequenceService sequences)
+        IDocumentSequenceService sequences,
+        IWarehouseQuery? warehouseQuery = null,
+        IAvailabilityQueryService? availability = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -83,6 +89,8 @@ public sealed class SalesOrderService
         _reserveCredit = reserveCredit;
         _releaseCredit = releaseCredit;
         _sequences = sequences;
+        _warehouseQuery = warehouseQuery;
+        _availability = availability;
     }
 
     /// <summary>
@@ -360,6 +368,14 @@ public sealed class SalesOrderService
                 $"Credit reservation declined: {credit.RejectionReason} (SAL-060).");
         }
 
+        // SAL-044: choose the warehouse per line inside the selling branch and
+        // persist the choice on the line. Selection is read-only; a failure
+        // here rolls the credit reservation back with the ambient transaction.
+        foreach (SalesOrderLine line in order.Lines)
+        {
+            line.WarehouseId = await SelectWarehouseAsync(line.ProductId, order.BranchId, ct);
+        }
+
         // SAL-024/SAL-031: prices are already frozen at draft; set ConfirmedAt once.
         order.ConfirmedAt = DateTimeOffset.UtcNow;
         order.OrderNumber = await _sequences.NextAsync(SequenceScope, SequencePrefix, SequencePadWidth, ct);
@@ -464,6 +480,58 @@ public sealed class SalesOrderService
 
         await _idempotency.CompleteAsync(key, null, ct);
         await session.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// SAL-044 warehouse selection (agent default — owner review). The PRD rule
+    /// is "customer default or best availability per company rule
+    /// (configurable; default document warehouse)", but neither a customer
+    /// default warehouse nor a document warehouse exists in the data model, so
+    /// the deterministic in-branch rule is: among the selling branch's ACTIVE
+    /// warehouses (enumerated in Code, Id order), pick the one with the
+    /// greatest available quantity for the product; ties keep the earliest
+    /// warehouse in that order. When every warehouse reports zero available
+    /// the first active warehouse wins and the shortfall backorders there
+    /// (SAL-042). No active warehouse in the selling branch is a domain error.
+    /// </summary>
+    private async Task<Guid> SelectWarehouseAsync(Guid productId, Guid sellingBranchId, CancellationToken ct)
+    {
+        if (_warehouseQuery is null || _availability is null)
+        {
+            throw new InvalidOperationException(
+                "Warehouse selection is unavailable (SAL-044): confirmation requires the warehouse and availability queries.");
+        }
+
+        IReadOnlyList<WarehouseDto> warehouses =
+            await _warehouseQuery.GetWarehousesByBranchAsync(sellingBranchId, ct);
+
+        WarehouseDto? best = null;
+        decimal bestAvailable = 0m;
+        foreach (WarehouseDto warehouse in warehouses.Where(w => w.IsActive))
+        {
+            decimal available;
+            try
+            {
+                AvailabilityResultDto availability =
+                    await _availability.GetAvailabilityAsync(productId, warehouse.Id, ct);
+                available = availability.Available;
+            }
+            catch (InvalidOperationException)
+            {
+                // Warehouse vanished or left caller scope between listing and
+                // querying — it simply cannot win selection.
+                continue;
+            }
+
+            if (best is null || available > bestAvailable)
+            {
+                best = warehouse;
+                bestAvailable = available;
+            }
+        }
+
+        return best?.Id ?? throw new InvalidOperationException(
+            $"No active warehouse exists in selling branch {sellingBranchId} to fulfil this line (SAL-044).");
     }
 
     /// <summary>
