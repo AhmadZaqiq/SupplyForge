@@ -43,6 +43,37 @@ public sealed class ShipmentQueryService : IShipmentQuery
         return shipments.Select(Map).ToList();
     }
 
+    public async Task<IReadOnlyList<TrackingEventDto>> GetTimelineAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var events = await _db.TrackingEvents
+            .AsNoTracking()
+            .Where(e => e.ShipmentId == shipmentId)
+            .OrderBy(e => e.OccurredAt)
+            .ThenBy(e => e.CreatedAt)
+            .ToListAsync(cancellationToken);
+        return events
+            .Select(e => new TrackingEventDto(
+                e.Id, e.ShipmentId, e.OccurredAt, e.Location,
+                e.CarrierCode, e.CarrierStatusCode, e.MappedStatus.ToString()))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<CarrierStatusMappingDto>> GetCarrierStatusMappingsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var mappings = await _db.CarrierStatusMappings
+            .AsNoTracking()
+            .OrderBy(m => m.CarrierCode)
+            .ThenBy(m => m.CarrierStatusCode)
+            .ToListAsync(cancellationToken);
+        return mappings
+            .Select(m => new CarrierStatusMappingDto(
+                m.Id, m.CarrierCode, m.CarrierStatusCode, m.CommonStatus.ToString()))
+            .ToList();
+    }
+
     private static ShipmentDto Map(Shipment shipment) => new(
         shipment.Id,
         shipment.DispatchId,

@@ -578,6 +578,9 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
             (SalesOrderStatus.InFulfillment, SalesOrderStatus.Shipped) => true,
             (SalesOrderStatus.PartiallyShipped, SalesOrderStatus.Shipped) => true,
             (SalesOrderStatus.PartiallyShipped, SalesOrderStatus.PartiallyShipped) => true,
+            // SHIP-1 (SHP-031): Shipping advances Shipped → Delivered once
+            // every shipment of the order is delivered.
+            (SalesOrderStatus.Shipped, SalesOrderStatus.Delivered) => true,
             _ => false,
         };
         if (!allowed)

@@ -1,5 +1,4 @@
 using System.Globalization;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
@@ -217,10 +216,6 @@ public sealed partial class ShipmentService
             string.Join(',', lines));
         return Hash(canonical);
     }
-
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is SqlException sql &&
-        (sql.Number == 2627 || sql.Number == 2601);
 }
 
 /// <summary>One dispatched line of the <c>ShipmentDispatched</c> v1 payload (SHP-010).</summary>

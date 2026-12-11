@@ -20,6 +20,21 @@ public interface IShipmentQuery
     Task<IReadOnlyList<ShipmentDto>> GetShipmentsBySalesOrderAsync(
         Guid salesOrderId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the tracking timeline of one shipment (SHP-020), oldest event
+    /// first. Empty when the shipment is unknown/out of scope or has no events.
+    /// </summary>
+    Task<IReadOnlyList<TrackingEventDto>> GetTimelineAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns all carrier status mappings (SHP-022), ordered by carrier code
+    /// then carrier status code. Company-wide master data.
+    /// </summary>
+    Task<IReadOnlyList<CarrierStatusMappingDto>> GetCarrierStatusMappingsAsync(
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Read-only shipment projection for cross-module reads (SHP-010…014, SHP-030…032).</summary>
@@ -53,3 +68,20 @@ public sealed record ShipmentLineDto(
     Guid SalesOrderLineId,
     Guid ProductId,
     decimal Qty);
+
+/// <summary>Read-only tracking-event projection (SHP-020), with the common status it mapped to (SHP-022).</summary>
+public sealed record TrackingEventDto(
+    Guid Id,
+    Guid ShipmentId,
+    DateTimeOffset OccurredAt,
+    string? Location,
+    string CarrierCode,
+    string CarrierStatusCode,
+    string MappedStatus);
+
+/// <summary>Read-only carrier status mapping projection (SHP-022; CarrierCode "*" is the global fallback).</summary>
+public sealed record CarrierStatusMappingDto(
+    Guid Id,
+    string CarrierCode,
+    string CarrierStatusCode,
+    string CommonStatus);

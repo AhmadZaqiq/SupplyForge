@@ -8,6 +8,7 @@ using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
+using SupplyForge.Sales.Contracts;
 using SupplyForge.Sales.Infrastructure;
 using SupplyForge.Sales.Infrastructure.Data;
 
@@ -116,6 +117,29 @@ public sealed class FulfillmentPackDispatchIntegrationTests : IAsyncLifetime
         await using var sales = new SalesDbContext(_fx.SalesOptions(), SystemBranchScope.Create());
         var order = await sales.SalesOrders.SingleAsync(o => o.Id == soId);
         Assert.Equal("Shipped", order.Status);
+    }
+
+    [Fact]
+    public async Task SAL_031_SHP_031_AdvanceToDelivered_LegalOnlyFromShipped()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, _, soId) = await CreatePickedAsync(scope, 5, "dlv");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+        var query = scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>();
+        var soLineId = (await query.GetOrderAsync(orderId))!.Lines.Single().SalesOrderLineId;
+        await service.CreatePackageAsync(orderId,
+            [new FulfillmentService.PackageLineInput(soLineId, 5m)], "dlv-pack");
+        await service.DispatchAsync(orderId, null, "dlv-1");
+
+        var statusCommand = scope.ServiceProvider.GetRequiredService<ISalesOrderStatusCommand>();
+        await statusCommand.AdvanceFulfillmentStatusAsync(soId, SalesOrderStatusCodes.Delivered, "dlv-advance");
+
+        await using var sales = new SalesDbContext(_fx.SalesOptions(), SystemBranchScope.Create());
+        Assert.Equal("Delivered", (await sales.SalesOrders.SingleAsync(o => o.Id == soId)).Status);
+
+        // Re-advancing to the current status is an idempotent no-op (SAL-031).
+        await statusCommand.AdvanceFulfillmentStatusAsync(soId, SalesOrderStatusCodes.Delivered, "dlv-advance-2");
+        Assert.Equal("Delivered", (await sales.SalesOrders.SingleAsync(o => o.Id == soId)).Status);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Sales.Contracts;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -33,6 +34,8 @@ public sealed partial class ShipmentService
     private readonly IAuditWriter _audit;
     private readonly IDbSessionFactory _sessionFactory;
     private readonly IOutbox? _outbox;
+    private readonly ISalesOrderStatusCommand? _salesStatus;
+    private readonly ISalesOrderQuery? _salesQuery;
     private readonly TimeProvider _clock;
 
     public ShipmentService(
@@ -43,7 +46,9 @@ public sealed partial class ShipmentService
         IAuditWriter audit,
         IDbSessionFactory sessionFactory,
         TimeProvider clock,
-        IOutbox? outbox = null)
+        IOutbox? outbox = null,
+        ISalesOrderStatusCommand? salesStatus = null,
+        ISalesOrderQuery? salesQuery = null)
     {
         _db = db;
         _branchGuard = branchGuard;
@@ -53,6 +58,8 @@ public sealed partial class ShipmentService
         _sessionFactory = sessionFactory;
         _clock = clock;
         _outbox = outbox;
+        _salesStatus = salesStatus;
+        _salesQuery = salesQuery;
     }
 
     private string BuildKey(string commandType, string idempotencyKey)
