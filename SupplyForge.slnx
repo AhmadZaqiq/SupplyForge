@@ -50,6 +50,11 @@
     <Project Path="src/Modules/Shipping/SupplyForge.Shipping/SupplyForge.Shipping.csproj" />
     <Project Path="src/Modules/Shipping/SupplyForge.Shipping.Infrastructure/SupplyForge.Shipping.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Fulfillment/">
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment.Contracts/SupplyForge.Fulfillment.Contracts.csproj" />
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment/SupplyForge.Fulfillment.csproj" />
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment.Infrastructure/SupplyForge.Fulfillment.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
   </Folder>

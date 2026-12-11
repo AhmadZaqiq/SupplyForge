@@ -78,6 +78,12 @@ public class AllMigrationsApplyFromScratchTests
                 Assert.False(db.Database.HasPendingModelChanges());
             }
 
+            await using (var db = new SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext(ThrowawayDatabase.Fulfillment(dbName), SystemBranchScope.Create()))
+            {
+                await db.Database.MigrateAsync();
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+
             // IsCompanyWide must exist on platform.User.
             await using var conn = new Microsoft.Data.SqlClient.SqlConnection(ThrowawayDatabase.For(dbName));
             await conn.OpenAsync();

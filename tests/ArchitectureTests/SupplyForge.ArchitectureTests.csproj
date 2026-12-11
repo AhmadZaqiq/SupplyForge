@@ -33,6 +33,9 @@
     <ProjectReference Include="..\..\src\Modules\Procurement\SupplyForge.Procurement\SupplyForge.Procurement.csproj" />
     <ProjectReference Include="..\..\src\Modules\Procurement\SupplyForge.Procurement.Infrastructure\SupplyForge.Procurement.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Host\SupplyForge.Host\SupplyForge.Host.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Fulfillment\SupplyForge.Fulfillment.Contracts\SupplyForge.Fulfillment.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Fulfillment\SupplyForge.Fulfillment\SupplyForge.Fulfillment.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Fulfillment\SupplyForge.Fulfillment.Infrastructure\SupplyForge.Fulfillment.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

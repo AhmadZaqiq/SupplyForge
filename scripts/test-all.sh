@@ -7,8 +7,8 @@
 # and drop throwaway databases concurrently.
 #
 # Usage:
-#   scripts/test-all.sh                     # run all 17 test projects
-#   scripts/test-all.sh --integration-only  # run only the eight SQL Server integration test projects
+#   scripts/test-all.sh                     # run all 18 test projects
+#   scripts/test-all.sh --integration-only  # run only the nine SQL Server integration test projects
 #   scripts/test-all.sh --unit-only         # run only the eight unit projects + architecture
 #
 # Exit codes:
@@ -29,7 +29,7 @@ for arg in "$@"; do
     --unit-only) UNIT_ONLY=true ;;
     --help|-h)
       echo "Usage: $0 [--integration-only | --unit-only]"
-      echo "  --integration-only  Run only the eight SQL Server integration test projects."
+      echo "  --integration-only  Run only the nine SQL Server integration test projects."
       echo "  --unit-only         Run only the eight unit test projects + ArchitectureTests."
       exit 0
       ;;
@@ -76,6 +76,7 @@ INTEGRATION_PROJECTS=(
   "tests/Finance.IntegrationTests"
   "tests/Sales.IntegrationTests"
   "tests/Shipping.IntegrationTests"
+  "tests/Fulfillment.IntegrationTests"
 )
 
 if [ "$INTEGRATION_ONLY" = true ]; then

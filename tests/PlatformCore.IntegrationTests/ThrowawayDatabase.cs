@@ -250,6 +250,12 @@ internal static class ThrowawayDatabase
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext.Schema))
             .Options;
 
+    public static DbContextOptions<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext> Fulfillment(string dbName) =>
+        new DbContextOptionsBuilder<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext>()
+            .UseSqlServer(For(dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext.Schema))
+            .Options;
+
     private static string MasterConnectionString() =>
         new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "master" }.ConnectionString;
 

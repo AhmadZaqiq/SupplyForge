@@ -220,6 +220,12 @@ public class BranchScopeArchitectureTests
             if (relPath.EndsWith("SupplyForge.Sales.Infrastructure/Data/SalesDbContext.cs"))
                 continue;
 
+            // FulfillmentDbContext uses ICurrentBranchScope.IsSystem/IsCompanyWide
+            // for the global query filter and write-scope enforcement (not
+            // business branch checks); exempt it, same as MasterDataDbContext.
+            if (relPath.EndsWith("SupplyForge.Fulfillment.Infrastructure/Data/FulfillmentDbContext.cs"))
+                continue;
+
             var text = File.ReadAllText(csFile);
             foreach (var pattern in scopeFlagPatterns)
             {

@@ -119,6 +119,14 @@ public static class ServiceCollectionExtensions
                     "__EFMigrationsHistory",
                     SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext.Schema)));
 
+        // A4: Fulfillment module DbContext (pick/pack/dispatch, FUL-001…035).
+        // Same single connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext.Schema)));
+
         services.AddScoped<PlatformSharedServices>();
         // PLT-041/PLT-045: branch-scoped audit search (service layer only;
         // HTTP exposure is a separate, later step).
@@ -438,7 +446,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Data.FinanceDbContext>(),
             sp.GetRequiredService<SupplyForge.Inbound.Infrastructure.Data.InboundDbContext>(),
             sp.GetRequiredService<SupplyForge.Sales.Infrastructure.Data.SalesDbContext>(),
-            sp.GetRequiredService<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext>()));
+            sp.GetRequiredService<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext>(),
+            sp.GetRequiredService<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext>()));
 
         // SEC-10 / ADR-004 / ADR-006: standard JWT Bearer handler, HS256 only,
         // explicit 2-minute clock skew.
