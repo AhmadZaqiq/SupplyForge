@@ -421,6 +421,14 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 > (P1B/P2 remainder deferred); SHP-010 shipment row deferred (migration budget —
 > outbox-only handoff). Verified: test-all 1165/1165 exit 0, leaks 0. Evidence:
 > `docs/A4-PROGRESS.md` + Decision Register 2026-12-10/11 FULFILL-1 rows.
+>
+> **SHIP-1 update (2026-12-11):** owner approved P1 Shipping (SHP-010 + P1A
+> SHP-011…032) consuming `ShipmentDispatched`, up to two additive file-only
+> migrations (one used: `20261211112326_A4B2ShipmentsTracking`, never applied to
+> the dev DB). Built INC1–INC4: shipment row + idempotent consumer,
+> lifecycle/tracking/delivery, HTTP surface (15 endpoints, CompanyAdmin-only
+> seed), SHP-023 notify consumer. SHP P1A → Complete; P2/P3 deferred. Verified:
+> test-all 1231/1231 exit 0, leaks 0. Evidence: `docs/SHIP-1-PROGRESS.md`.
 | INV-030 | Complete | Adjustment | Inventory tests | — |
 | INV-040 | Complete | Movement reason/comment/lines/status | Inventory tests | — |
 | INV-041 | Partial | Approval-gated adjustment | Inventory tests | ADR-007 |
@@ -506,13 +514,13 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 ### Fulfillment (FUL) — A4 (P1 pick/pack/dispatch built in FULFILL-1; remainder deferred)
 | ID | Status | Evidence | Tests | Blocker |
 |---|---|---|---|---|
-| FUL-001…040 | Partial | Fulfillment module built (FULFILL-1 INC1–5): create-from-reservations per warehouse (FUL-001), status machine (FUL-002), claim/release (FUL-011), pick list in path order (FUL-010), scan-verified pick + short-pick backorder with reason (FUL-012/013), staging resolution (FUL-014), packages with data (FUL-020/021/022-data), dispatch TXN1 with `ShipmentDispatched` outbox + consume (FUL-030/031/032/034-data/035), partial dispatch (FUL-033), cancel returns picked + releases (FUL-040); HTTP surface `/api/v1/fulfillment` (10 routes) + `fulfillment.read/pick.execute/dispatch.execute` (CompanyAdmin-only seed) | Fulfillment integration 20; Inventory INV-024 legs; SEC-13/INT-052 matrix rows | SHP-010 shipment row (migration budget), FUL-036…038 (P1B), FUL-004 (ADR-007), FUL-015/041 + print rendering (P2 scope), B-12 |
+| FUL-001…040 | Partial | Fulfillment module built (FULFILL-1 INC1–5): create-from-reservations per warehouse (FUL-001), status machine (FUL-002), claim/release (FUL-011), pick list in path order (FUL-010), scan-verified pick + short-pick backorder with reason (FUL-012/013), staging resolution (FUL-014), packages with data (FUL-020/021/022-data), dispatch TXN1 with `ShipmentDispatched` outbox + consume (FUL-030/031/032/034-data/035), partial dispatch (FUL-033), cancel returns picked + releases (FUL-040); HTTP surface `/api/v1/fulfillment` (10 routes) + `fulfillment.read/pick.execute/dispatch.execute` (CompanyAdmin-only seed) | Fulfillment integration 21; Inventory INV-024 legs; SEC-13/INT-052 matrix rows | FUL-036…038 (P1B), FUL-004 (ADR-007), FUL-015/041 + print rendering (P2 scope), B-12; SHP-010 built in SHIP-1 |
 
-### Shipping (SHP) — A4 (SHP-001 done; dispatch handoff live, shipment row deferred)
+### Shipping (SHP) — A4 (P1A built in SHIP-1; P2/P3 deferred)
 | ID | Status | Evidence | Tests | Blocker |
 |---|---|---|---|---|
-| SHP-001 | Complete | Shipping module (Domain/Contracts/Infrastructure); `Carrier` company-wide master + `CarrierService` create/update (permission `shipping.carrier.manage`, unique immutable code, idempotent IDEM-01…05, audit) + `CarrierQueryService`; migration `A4B1InitialShipping` (file-only) | Shipping unit 11 + integration 5 | — |
-| SHP-010…032 | Partial | Dispatch handoff live: FULFILL-1 dispatch enqueues `ShipmentDispatched` v1 (FUL-032) consumed by B1 invoice generation; the **Shipment entity row (SHP-010) is deferred** — it needs a Shipping migration beyond FULFILL-1's approved budget; SHP-011…032 (tracking/delivery lifecycle) still missing | Fulfillment `FUL_031/033` dispatch + outbox legs | SHP-010 row: new owner migration approval; FUL-036…038 P1B |
+| SHP-001 | Complete | Shipping module (Domain/Contracts/Infrastructure); `Carrier` company-wide master + `CarrierService` create/update (permission `shipping.carrier.manage`, unique immutable code, idempotent IDEM-01…05, audit) + `CarrierQueryService`; migration `A4B1InitialShipping` (file-only); P1 manual form has no credential fields (encrypted-credentials leg applies with P2 automated adapters) | Shipping unit 11 + integration 5 | — |
+| SHP-010…032 | Complete (P1A) | SHIP-1 built: SHP-010 shipment row per DispatchId (UNIQUE anchor, idempotent `ShippingDispatchedConsumer`, file-only migration `A4B2ShipmentsTracking`), SHP-011 manual tracking number, SHP-013 shipping cost (never touches stock value), SHP-014 status machine, SHP-020/021/022 tracking events + timeline + carrier mapping table, SHP-023 overdue sweep → Exception + audit + `ShipmentException` event + broadcast notification, SHP-030/031 delivery confirm with proof → SO Delivered, SHP-032 failed delivery; HTTP surface `/api/v1/shipping` (15 endpoints), `shipping.shipment.read/manage` CompanyAdmin-only seed (agent defaults) | Shipping integration 25; Fulfillment `SAL_031_SHP_031_AdvanceToDelivered_LegalOnlyFromShipped`; PlatformCore `SHP_023_ShipmentExceptionConsumer_RaisesBroadcastNotification`; SEC-13/INT-052 matrix rows | P2: SHP-002/003/012/024/033 + automated carrier adapters/webhooks; P3: SHP-034 |
 
 ### Finance (FIN) — B1/B2
 | ID | Status | Evidence | Tests | Blocker |

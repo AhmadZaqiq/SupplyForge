@@ -17,33 +17,34 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-11T10:25:54Z (SHIP-1 PART 0)
-- Active agent: Kilo (Muse Ember)
-- Current branch: `fix/d14-inert-by-default` at `10e6717` (FULFILL-1 complete);
-  SHIP-1 PART 0 commit carries this rotation. HEAD == origin `10e6717` at start.
+- Last refreshed: 2026-12-11T15:52:04Z (SHIP-1 complete)
+- Active agent: none
+- Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
+  plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
+  this docs commit is HEAD (== origin at checkpoint).
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-11.
 - Tests baseline (2026-12-11): `scripts/test-all.sh` exit 0, 18 projects,
-  1165/1165 (Unit 484 + Architecture 22 + Integration 659). Leaks 0.
-- Current focus: SHIP-1 — P1 Shipping (SHP-010…032 as PRD marks P1) consuming
-  Fulfillment's `ShipmentDispatched` outbox event. PART 0 (this commit):
-  HANDOFF rotation + throwaway-DB CREATE timeout hardening.
-  Plan: `docs/SHIP-1-PLAN.md`.
+  1231/1231 (baseline at SHIP-1 start 1165; +66). Leaks 0.
+- Current focus: none active. SHIP-1 complete: P1A Shipping built
+  (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
+  Fulfillment `ShipmentDispatched`; HTTP `/api/v1/shipping` (15 endpoints);
+  evidence `docs/SHIP-1-PROGRESS.md`, plan `docs/SHIP-1-PLAN.md`.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
-  NONE applied to the dev DB. Approval-tracked file-only pending (5):
+  NONE applied to the dev DB. Approval-tracked file-only pending (6):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
   `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
-  `inventory/ReservationPickTransition`.
-  Read-only dev-DB history check 2026-12-11: only schemas integrations/inventory/
-  master_data/platform exist there (partially applied); earlier module migrations
-  are also unapplied on that DB — full enumeration in `docs/SHIP-1-PROGRESS.md`.
-- Next action: SHIP-1 PLAN, then INC1 (Shipment schema/migration + idempotent
-  `ShipmentDispatched` consumer). Open owner decisions: OD-05/ADR-019 (SAL-061),
-  ADR-007 (approval engine), B-12 (HTTP permission matrix), FIN-020 brief.
-  Merge to main not approved.
+  `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking`.
+  Full read-only dev-DB enumeration (30 pending of 45 files) in
+  `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
+- Next action: owner review of SHIP-1 agent defaults (permissions
+  CompanyAdmin-only, Idempotency-Key on POSTs except overdue sweep,
+  Delivered-only-with-proof, 7-day SHP-023 window). No next slice approved.
+  Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
+  B-12 (HTTP permission matrix), FIN-020 brief. Merge to main not approved.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
