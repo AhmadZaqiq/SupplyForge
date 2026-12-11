@@ -109,7 +109,7 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         {
             await integ.Database.MigrateAsync();
         }
-        await using (var ship = new ShippingDbContext(ShippingOptions()))
+        await using (var ship = new ShippingDbContext(ShippingOptions(), SystemBranchScope.Create()))
         {
             await ship.Database.MigrateAsync();
         }

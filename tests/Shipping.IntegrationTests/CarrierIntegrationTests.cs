@@ -43,7 +43,7 @@ public sealed class CarrierIntegrationTests : IAsyncLifetime
     private async Task InitializeCoreAsync()
     {
         await ThrowawayDatabase.CreateAsync(_dbName);
-        _db = new ShippingDbContext(ThrowawayDatabase.Shipping(_dbName));
+        _db = new ShippingDbContext(ThrowawayDatabase.Shipping(_dbName), BranchScopeDefaults.NoScope);
         await _db.Database.MigrateAsync();
     }
 

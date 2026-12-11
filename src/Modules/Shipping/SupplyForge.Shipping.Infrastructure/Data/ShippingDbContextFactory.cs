@@ -16,5 +16,5 @@ public sealed class ShippingDbContextFactory : IDesignTimeDbContextFactory<Shipp
             .UseSqlServer(
                 "Server=localhost,1433;Database=SupplyForge;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True",
                 sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", ShippingDbContext.Schema))
-            .Options);
+            .Options, BranchScopeDefaults.NoScope);
 }

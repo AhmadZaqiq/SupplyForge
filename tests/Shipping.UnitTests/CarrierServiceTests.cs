@@ -21,7 +21,8 @@ public sealed class CarrierServiceTests
         var db = new ShippingDbContext(
             new DbContextOptionsBuilder<ShippingDbContext>()
                 .UseInMemoryDatabase(Guid.NewGuid().ToString())
-                .Options);
+                .Options,
+            BranchScopeDefaults.NoScope);
         var service = new CarrierService(
             db,
             new FakeCurrentUser(Guid.NewGuid()),

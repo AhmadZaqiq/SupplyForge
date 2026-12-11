@@ -351,6 +351,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SupplyForge.Shipping.Infrastructure.CarrierService>();
         services.AddScoped<SupplyForge.Shipping.Contracts.ICarrierQuery,
             SupplyForge.Shipping.Infrastructure.CarrierQueryService>();
+        // SHIP-1 INC1: shipment creation from dispatch (SHP-010) + reads.
+        services.AddScoped<SupplyForge.Shipping.Infrastructure.ShipmentService>();
+        services.AddScoped<SupplyForge.Shipping.Contracts.IShipmentQuery,
+            SupplyForge.Shipping.Infrastructure.ShipmentQueryService>();
 
         // B1: invoice generation service + ShipmentDispatched outbox consumer.
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.InvoiceGenerationService>();
@@ -389,6 +393,10 @@ public static class ServiceCollectionExtensions
             SupplyForge.Host.Integrations.SupplierReturnPostedConsumer>();
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
             SupplyForge.Host.Integrations.ShipmentDispatchedConsumer>();
+        // SHIP-1 INC1: second ShipmentDispatched consumer (SHP-010 shipment
+        // creation) — the dispatcher invokes every matching consumer.
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShippingDispatchedConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();

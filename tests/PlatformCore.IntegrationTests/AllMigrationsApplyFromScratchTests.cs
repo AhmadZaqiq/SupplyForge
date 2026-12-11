@@ -72,7 +72,8 @@ public class AllMigrationsApplyFromScratchTests
                 Assert.False(db.Database.HasPendingModelChanges());
             }
 
-            await using (var db = new ShippingDbContext(ThrowawayDatabase.Shipping(dbName)))
+            await using (var db = new ShippingDbContext(
+                ThrowawayDatabase.Shipping(dbName), SystemBranchScope.Create()))
             {
                 await db.Database.MigrateAsync();
                 Assert.False(db.Database.HasPendingModelChanges());
