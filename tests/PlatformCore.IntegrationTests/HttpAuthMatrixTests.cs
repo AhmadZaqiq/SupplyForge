@@ -174,6 +174,24 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/ready-for-dispatch" },
             { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/dispatch" },
             { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/cancel" },
+            // SHIP-1 INC3 (SHP-001, SHP-010…032): shipping surface — carrier
+            // writes, shipment reads/lifecycle commands and mapping reads are
+            // perm:* protected (SEC-13).
+            { "POST", "/api/v1/shipping/carriers" },
+            { "PUT", "/api/v1/shipping/carriers/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/carriers/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/shipments/by-sales-order/7b3f0000-0000-4000-8000-000000000004" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/tracking-number" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/tracking-events" },
+            { "GET", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/timeline" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/confirm-delivery" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/delivery-failure" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/cancel" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/costs" },
+            { "POST", "/api/v1/shipping/shipments/detect-overdue" },
+            { "GET", "/api/v1/shipping/carrier-status-mappings" },
+            { "POST", "/api/v1/shipping/carrier-status-mappings" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },
@@ -725,6 +743,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         {
             "GET" => HttpMethod.Get,
             "POST" => HttpMethod.Post,
+            "PUT" => HttpMethod.Put,
             "DELETE" => HttpMethod.Delete,
             _ => throw new ArgumentOutOfRangeException(nameof(method), method, "unsupported matrix method"),
         };

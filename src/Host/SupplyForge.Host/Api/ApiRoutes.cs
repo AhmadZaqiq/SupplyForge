@@ -68,6 +68,57 @@ public static class ApiRoutes
         public const string Cancel = Base + "/{id:guid}/cancel";
     }
 
+    /// <summary>A4/SHIP-1 Shipping P1 surface (SHP-001, SHP-010…032).</summary>
+    public static class Shipping
+    {
+        public const string Base = V1 + "/shipping";
+
+        /// <summary>SHP-001: create a carrier master record.</summary>
+        public const string CreateCarrier = Base + "/carriers";
+
+        /// <summary>SHP-001: update a carrier master record.</summary>
+        public const string UpdateCarrier = Base + "/carriers/{id:guid}";
+
+        /// <summary>SHP-001: read one carrier.</summary>
+        public const string GetCarrier = Base + "/carriers/{id:guid}";
+
+        /// <summary>SHP-010: read one shipment with its lines.</summary>
+        public const string GetShipment = Base + "/shipments/{id:guid}";
+
+        /// <summary>SHP-010: list shipments of a Sales Order.</summary>
+        public const string BySalesOrder = Base + "/shipments/by-sales-order/{salesOrderId:guid}";
+
+        /// <summary>SHP-011: set manual tracking number / expected delivery date.</summary>
+        public const string SetTrackingNumber = Base + "/shipments/{id:guid}/tracking-number";
+
+        /// <summary>SHP-020…022: record a manual tracking event.</summary>
+        public const string RecordTrackingEvent = Base + "/shipments/{id:guid}/tracking-events";
+
+        /// <summary>SHP-020: read the tracking timeline.</summary>
+        public const string Timeline = Base + "/shipments/{id:guid}/timeline";
+
+        /// <summary>SHP-030/031: confirm delivery with proof.</summary>
+        public const string ConfirmDelivery = Base + "/shipments/{id:guid}/confirm-delivery";
+
+        /// <summary>SHP-032: record a failed delivery (retry date or return).</summary>
+        public const string DeliveryFailure = Base + "/shipments/{id:guid}/delivery-failure";
+
+        /// <summary>SHP-014: cancel a shipment before pickup.</summary>
+        public const string CancelShipment = Base + "/shipments/{id:guid}/cancel";
+
+        /// <summary>SHP-013: record estimated/actual shipping cost.</summary>
+        public const string SetShippingCost = Base + "/shipments/{id:guid}/costs";
+
+        /// <summary>SHP-023: run the overdue-exception sweep.</summary>
+        public const string DetectOverdue = Base + "/shipments/detect-overdue";
+
+        /// <summary>SHP-022: read the carrier status mapping table.</summary>
+        public const string CarrierStatusMappings = Base + "/carrier-status-mappings";
+
+        /// <summary>SHP-022: create/update one carrier status mapping.</summary>
+        public const string UpsertCarrierStatusMapping = Base + "/carrier-status-mappings";
+    }
+
     public static class Outbox
     {
         /// <summary>OUT-03 / PLT-071: dead-letter read API (E1).</summary>

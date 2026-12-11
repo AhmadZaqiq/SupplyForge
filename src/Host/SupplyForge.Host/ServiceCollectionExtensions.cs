@@ -15,6 +15,7 @@ using SupplyForge.Host.Auth;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.Fulfillment;
 using SupplyForge.Host.Integrations;
+using SupplyForge.Host.Shipping;
 using SupplyForge.Host.Notifications;
 using SupplyForge.Host.RateLimiting;
 using SupplyForge.PlatformCore.Application.Email;
@@ -258,6 +259,10 @@ public static class ServiceCollectionExtensions
         // A4 INC5: Fulfillment module permission codes + CompanyAdministrator
         // mappings, same Host-composition-root pattern as IntegrationsSeed.
         services.AddScoped<FulfillmentSeed>();
+
+        // SHIP-1 INC3: Shipping module permission codes + CompanyAdministrator
+        // mappings, same Host-composition-root pattern as FulfillmentSeed.
+        services.AddScoped<ShippingSeed>();
 
         // A1-1: company singleton + three-branch first-run seed (MD-001,
         // MD-002), next to the platform catalogue seed in Program.cs.

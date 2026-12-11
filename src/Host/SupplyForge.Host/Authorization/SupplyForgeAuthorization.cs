@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Integrations.Contracts.Security;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Shipping.Contracts;
 
 namespace SupplyForge.Host.Authorization;
 
@@ -41,6 +42,15 @@ public static class SupplyForgeAuthorization
 
     /// <summary>A4: perm:fulfillment.dispatch.execute — pack/ready/dispatch (FUL-020…035).</summary>
     public const string FulfillmentDispatchExecutePolicy = PermissionPolicyPrefix + FulfillmentPermissionCodes.DispatchExecute;
+
+    /// <summary>SHIP-1: perm:shipping.carrier.manage — carrier master writes (SHP-001).</summary>
+    public const string ShippingCarrierManagePolicy = PermissionPolicyPrefix + ShippingPermissionCodes.CarrierManage;
+
+    /// <summary>SHIP-1: perm:shipping.shipment.read — shipment/timeline/mapping reads (SHP-010…022).</summary>
+    public const string ShippingShipmentReadPolicy = PermissionPolicyPrefix + ShippingPermissionCodes.ShipmentRead;
+
+    /// <summary>SHIP-1: perm:shipping.shipment.manage — shipment lifecycle commands (SHP-011…032).</summary>
+    public const string ShippingShipmentManagePolicy = PermissionPolicyPrefix + ShippingPermissionCodes.ShipmentManage;
 
     /// <summary>
     /// Configures fail-closed FallbackPolicy + DefaultPolicy and named policies.
