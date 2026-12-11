@@ -46,4 +46,18 @@ public sealed class LocationQuery : ILocationQuery
             l => l.Id,
             l => new LocationInfo(l.Id, l.WarehouseId, l.Type, l.IsBlocked, l.IsActive));
     }
+
+    public async Task<IReadOnlyList<WarehouseLocationDto>> GetLocationsByWarehouseAsync(
+        Guid warehouseId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _masterData.StorageLocations
+            .AsNoTracking()
+            .Where(l => l.WarehouseId == warehouseId)
+            .OrderBy(l => l.Code)
+            .ThenBy(l => l.Id)
+            .Select(l => new WarehouseLocationDto(
+                l.Id, l.WarehouseId, l.Code, l.Name, l.Type, l.IsBlocked, l.IsActive))
+            .ToListAsync(cancellationToken);
+    }
 }

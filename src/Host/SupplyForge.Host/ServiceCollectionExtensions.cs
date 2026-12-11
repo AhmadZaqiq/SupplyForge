@@ -332,6 +332,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SupplyForge.MasterData.Contracts.Tax.ITaxRateQuery,
             SupplyForge.MasterData.Infrastructure.TaxRateQuery>();
 
+        // A4: Fulfillment command/query services (FUL-001…). Reads reservations
+        // and locations through contracts only (MOD-2).
+        services.AddScoped<SupplyForge.Fulfillment.Infrastructure.FulfillmentService>();
+        services.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery,
+            SupplyForge.Fulfillment.Infrastructure.FulfillmentQueryService>();
+        services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationQuery,
+            SupplyForge.Inventory.Infrastructure.ReservationQueryService>();
+
         // A4: carrier master command + query services (SHP-001).
         services.AddScoped<SupplyForge.Shipping.Infrastructure.CarrierService>();
         services.AddScoped<SupplyForge.Shipping.Contracts.ICarrierQuery,

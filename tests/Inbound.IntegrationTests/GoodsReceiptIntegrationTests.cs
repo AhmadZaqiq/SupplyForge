@@ -1318,6 +1318,13 @@ public sealed class GoodsReceiptIntegrationTests : IAsyncLifetime
             Task.FromResult<IReadOnlyDictionary<Guid, LocationInfo>>(
                 locationIds.Where(id => _locations.TryGetValue(id, out var info))
                     .ToDictionary(id => id, id => _locations[id]));
+        public Task<IReadOnlyList<WarehouseLocationDto>> GetLocationsByWarehouseAsync(
+            Guid warehouseId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<WarehouseLocationDto>>(_locations.Values
+                .Where(l => l.WarehouseId == warehouseId)
+                .Select(l => new WarehouseLocationDto(l.LocationId, l.WarehouseId, l.LocationId.ToString(), string.Empty, l.Type, l.IsBlocked, l.IsActive))
+                .ToList());
     }
 
     #endregion
