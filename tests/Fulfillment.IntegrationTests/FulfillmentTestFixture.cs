@@ -5,6 +5,8 @@ using SupplyForge.Fulfillment.Infrastructure;
 using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.Host.Data;
 using SupplyForge.Inventory.Domain;
+using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Domain;
 using SupplyForge.MasterData.Infrastructure.Data;
@@ -14,6 +16,7 @@ using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Sales;
 using SupplyForge.Sales.Infrastructure.Data;
+using SupplyForge.Shipping.Infrastructure.Data;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -98,6 +101,18 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         {
             await ful.Database.MigrateAsync();
         }
+        await using (var fin = new FinanceDbContext(FinanceOptions(), SystemBranchScope.Create()))
+        {
+            await fin.Database.MigrateAsync();
+        }
+        await using (var integ = new IntegrationsDbContext(IntegrationsOptions()))
+        {
+            await integ.Database.MigrateAsync();
+        }
+        await using (var ship = new ShippingDbContext(ShippingOptions()))
+        {
+            await ship.Database.MigrateAsync();
+        }
 
         await SeedMasterDataAsync();
 
@@ -131,8 +146,23 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
         sc.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand>(
             sp => sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.ReservationService>());
-        sc.AddScoped<FulfillmentService>();
+        sc.AddScoped<SupplyForge.Shared.Sequencing.IDocumentSequenceService>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Customer.ICustomerQuery,
+            SupplyForge.MasterData.Infrastructure.CustomerQuery>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Product.IProductQuery,
+            SupplyForge.MasterData.Infrastructure.ProductQuery>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Tax.ITaxRateQuery,
+            SupplyForge.MasterData.Infrastructure.TaxRateQuery>();
+        sc.AddScoped<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>();
+        sc.AddScoped<SupplyForge.Finance.Contracts.Credit.IReserveCredit>(sp => sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>());
+        sc.AddScoped<SupplyForge.Finance.Contracts.Credit.IReleaseCredit>(sp => sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>());
         sc.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery, FulfillmentQueryService>();
+        sc.AddScoped<SupplyForge.Sales.Infrastructure.SalesOrderService>();
+        sc.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderStatusCommand>(sp => sp.GetRequiredService<SupplyForge.Sales.Infrastructure.SalesOrderService>());
+        sc.AddScoped<SupplyForge.Shipping.Contracts.ICarrierQuery, SupplyForge.Shipping.Infrastructure.CarrierQueryService>();
+        sc.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox>(sp => sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
+        sc.AddScoped<FulfillmentService>();
 
         sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema)));
@@ -144,12 +174,20 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
             sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
         sc.AddDbContext<FulfillmentDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", FulfillmentDbContext.Schema)));
+        sc.AddDbContext<FinanceDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema)));
+        sc.AddDbContext<IntegrationsDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema)));
+        sc.AddDbContext<ShippingDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", ShippingDbContext.Schema)));
 
         sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
             sp.GetRequiredService<PlatformCoreDbContext>(),
             sp.GetRequiredService<MasterDataDbContext>(),
             sp.GetRequiredService<SalesDbContext>(),
             sp.GetRequiredService<InventoryDbContext>(),
+            sp.GetRequiredService<FinanceDbContext>(),
+            sp.GetRequiredService<IntegrationsDbContext>(),
             sp.GetRequiredService<FulfillmentDbContext>()));
 
         _services = sc.BuildServiceProvider();
@@ -384,6 +422,21 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         new DbContextOptionsBuilder<InventoryDbContext>()
             .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)).Options;
+
+    public DbContextOptions<FinanceDbContext> FinanceOptions() =>
+        new DbContextOptionsBuilder<FinanceDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", FinanceDbContext.Schema)).Options;
+
+    public DbContextOptions<IntegrationsDbContext> IntegrationsOptions() =>
+        new DbContextOptionsBuilder<IntegrationsDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema)).Options;
+
+    public DbContextOptions<ShippingDbContext> ShippingOptions() =>
+        new DbContextOptionsBuilder<ShippingDbContext>()
+            .UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", ShippingDbContext.Schema)).Options;
 
     public DbContextOptions<FulfillmentDbContext> FulfillmentOptions() =>
         new DbContextOptionsBuilder<FulfillmentDbContext>()

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.MasterData.Contracts.Location;
+using SupplyForge.Sales.Contracts;
 using SupplyForge.Shared.Idempotency;
 
 namespace SupplyForge.Fulfillment.Infrastructure;
@@ -129,6 +130,14 @@ public sealed partial class FulfillmentService
             ? FulfillmentOrderStatus.Picked
             : FulfillmentOrderStatus.Picking;
         order.UpdatedAt = DateTimeOffset.UtcNow;
+
+        // SAL-031: the first pick confirm moves the Sales Order to
+        // "In Fulfillment" in this same transaction (no-op when already there).
+        if (_salesStatus is not null)
+        {
+            await _salesStatus.AdvanceFulfillmentStatusAsync(
+                order.SalesOrderId, SalesOrderStatusCodes.InFulfillment, idempotencyKey, ct);
+        }
 
         await _db.SaveChangesAsync(ct);
         await _audit.WriteAsync(

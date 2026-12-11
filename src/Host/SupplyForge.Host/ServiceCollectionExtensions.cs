@@ -323,6 +323,8 @@ public static class ServiceCollectionExtensions
 
         // A3: Sales order command + query services (SAL-030 draft creation).
         services.AddScoped<SupplyForge.Sales.Infrastructure.SalesOrderService>();
+        services.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderStatusCommand>(sp =>
+            sp.GetRequiredService<SupplyForge.Sales.Infrastructure.SalesOrderService>());
         services.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderQuery,
             SupplyForge.Sales.Infrastructure.SalesOrderQueryService>();
         // A3: Sales availability query (SAL-033/040) — delegates to Inventory contract.

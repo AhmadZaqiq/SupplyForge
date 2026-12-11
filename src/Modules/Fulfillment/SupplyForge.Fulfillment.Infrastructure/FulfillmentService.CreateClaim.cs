@@ -11,6 +11,8 @@ using SupplyForge.Sales.Contracts;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
+using SupplyForge.Shared.Outbox;
+using SupplyForge.Shipping.Contracts;
 
 namespace SupplyForge.Fulfillment.Infrastructure;
 
@@ -35,6 +37,9 @@ public sealed partial class FulfillmentService
     private readonly IReservationCommand? _reservationCommand;
     private readonly ILocationQuery _locationQuery;
     private readonly IWarehouseQuery _warehouseQuery;
+    private readonly IOutbox? _outbox;
+    private readonly ISalesOrderStatusCommand? _salesStatus;
+    private readonly ICarrierQuery? _carrierQuery;
 
     public FulfillmentService(
         FulfillmentDbContext db,
@@ -47,7 +52,10 @@ public sealed partial class FulfillmentService
         IReservationQuery reservationQuery,
         ILocationQuery locationQuery,
         IWarehouseQuery warehouseQuery,
-        IReservationCommand? reservationCommand = null)
+        IReservationCommand? reservationCommand = null,
+        IOutbox? outbox = null,
+        ISalesOrderStatusCommand? salesStatus = null,
+        ICarrierQuery? carrierQuery = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -60,6 +68,9 @@ public sealed partial class FulfillmentService
         _locationQuery = locationQuery;
         _warehouseQuery = warehouseQuery;
         _reservationCommand = reservationCommand;
+        _outbox = outbox;
+        _salesStatus = salesStatus;
+        _carrierQuery = carrierQuery;
     }
 
     /// <summary>

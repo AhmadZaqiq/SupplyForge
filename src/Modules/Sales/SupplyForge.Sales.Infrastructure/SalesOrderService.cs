@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.Credit;
+using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Inventory.Contracts.Availability;
 using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.MasterData.Contracts.Customer;
@@ -9,6 +10,7 @@ using SupplyForge.MasterData.Contracts.Product;
 using SupplyForge.MasterData.Contracts.Tax;
 using SupplyForge.MasterData.Contracts.Warehouse;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Sales.Contracts;
 using SupplyForge.Sales.Infrastructure.Data;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
@@ -41,7 +43,7 @@ namespace SupplyForge.Sales.Infrastructure;
 /// key and payload returns the same id without a second insert (IDEM-03).
 /// </para>
 /// </summary>
-public sealed class SalesOrderService
+public sealed class SalesOrderService : ISalesOrderStatusCommand
 {
     private const decimal MoneyScale = 2m;
     private const string SequenceScope = "sales";
@@ -63,6 +65,7 @@ public sealed class SalesOrderService
     private readonly IWarehouseQuery? _warehouseQuery;
     private readonly IAvailabilityQueryService? _availability;
     private readonly IReservationCommand? _stockReservation;
+    private readonly IFulfillmentQuery? _fulfillmentQuery;
 
     public SalesOrderService(
         SalesDbContext db,
@@ -79,7 +82,8 @@ public sealed class SalesOrderService
         IDocumentSequenceService sequences,
         IWarehouseQuery? warehouseQuery = null,
         IAvailabilityQueryService? availability = null,
-        IReservationCommand? stockReservation = null)
+        IReservationCommand? stockReservation = null,
+        IFulfillmentQuery? fulfillmentQuery = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -96,6 +100,7 @@ public sealed class SalesOrderService
         _warehouseQuery = warehouseQuery;
         _availability = availability;
         _stockReservation = stockReservation;
+        _fulfillmentQuery = fulfillmentQuery;
     }
 
     /// <summary>
@@ -465,7 +470,14 @@ public sealed class SalesOrderService
 
         _branchGuard.RequireAccess(order.BranchId);
 
-        if (order.Status != SalesOrderStatus.Confirmed)
+        // SAL-051: once picking has started, cancel needs warehouse
+        // confirmation through Fulfillment (FUL-040 returns picked goods).
+        await EnsureNoPickingStartedAsync(order, ct);
+
+        // In Fulfillment reaches here only when picking has NOT started (the
+        // SAL-051 guard above passed) — e.g. after a FUL-040 fulfillment
+        // cancel released the warehouse work — so cancellation may proceed.
+        if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.InFulfillment))
         {
             throw new InvalidOperationException(
                 "Only a Confirmed sales order can be cancelled (SAL-052).");
@@ -493,6 +505,99 @@ public sealed class SalesOrderService
             entityId: order.Id.ToString(),
             branchId: order.BranchId.ToString(),
             detailsJson: reason,
+            ct);
+
+        await _idempotency.CompleteAsync(key, null, ct);
+        await session.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// SAL-051 guard: fails closed once Fulfillment picking has started for
+    /// the order, so Sales-side cancel/reduce can never strand picked goods.
+    /// </summary>
+    private async Task EnsureNoPickingStartedAsync(SalesOrder order, CancellationToken ct)
+    {
+        if (_fulfillmentQuery is not null &&
+            await _fulfillmentQuery.HasPickingStartedAsync(order.Id, ct))
+        {
+            throw new InvalidOperationException(
+                $"Sales order {order.Id} picking has already started; cancellation requires warehouse confirmation through Fulfillment (SAL-051/FUL-040).");
+        }
+    }
+
+    /// <summary>
+    /// Fulfillment-driven status advancement (SAL-031): Confirmed → In
+    /// Fulfillment → Partially Shipped / Shipped. Joins the caller's ambient
+    /// transaction (MOD-12) so pick/dispatch and the Sales status commit
+    /// together. Re-advancing to the current status is a no-op success.
+    /// </summary>
+    public async Task AdvanceFulfillmentStatusAsync(
+        Guid salesOrderId, string targetStatus, string idempotencyKey, CancellationToken ct = default)
+    {
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey($"fulfillment-status:{salesOrderId}:{targetStatus}", idempotencyKey);
+        string hash = $"fulfillment-status:{salesOrderId}:{targetStatus}";
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on fulfillment status advance (IDEM-04).");
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this status advance (IDEM-05).");
+        }
+
+        SalesOrder? order = await _db.SalesOrders
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(o => o.Id == salesOrderId, ct);
+        if (order is null)
+        {
+            throw new InvalidOperationException(
+                $"Sales order {salesOrderId} was not found (SAL-031).");
+        }
+
+        _branchGuard.RequireAccess(order.BranchId);
+
+        if (order.Status == targetStatus)
+        {
+            await _idempotency.CompleteAsync(key, null, ct);
+            await session.CommitAsync(ct);
+            return;
+        }
+
+        bool allowed = (order.Status, targetStatus) switch
+        {
+            (SalesOrderStatus.Confirmed, SalesOrderStatus.InFulfillment) => true,
+            (SalesOrderStatus.InFulfillment, SalesOrderStatus.PartiallyShipped) => true,
+            (SalesOrderStatus.InFulfillment, SalesOrderStatus.Shipped) => true,
+            (SalesOrderStatus.PartiallyShipped, SalesOrderStatus.Shipped) => true,
+            (SalesOrderStatus.PartiallyShipped, SalesOrderStatus.PartiallyShipped) => true,
+            _ => false,
+        };
+        if (!allowed)
+        {
+            throw new InvalidOperationException(
+                $"Sales order status '{order.Status}' cannot advance to '{targetStatus}' (SAL-031).");
+        }
+
+        order.Status = targetStatus;
+        order.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.WriteAsync(
+            actorType: "User",
+            actorId: _currentUser.UserId?.ToString(),
+            action: "SalesOrderFulfillmentStatusAdvanced",
+            entityType: "SalesOrder",
+            entityId: order.Id.ToString(),
+            branchId: order.BranchId.ToString(),
+            detailsJson: targetStatus,
             ct);
 
         await _idempotency.CompleteAsync(key, null, ct);
@@ -597,7 +702,11 @@ public sealed class SalesOrderService
 
         _branchGuard.RequireAccess(order.BranchId);
 
-        if (order.Status != SalesOrderStatus.Confirmed)
+        // SAL-051: once picking has started, cancel needs warehouse
+        // confirmation through Fulfillment (FUL-040 returns picked goods).
+        await EnsureNoPickingStartedAsync(order, ct);
+
+        if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.InFulfillment))
         {
             throw new InvalidOperationException(
                 "Only a Confirmed sales order can have a line cancelled before picking (SAL-042/SAL-050).");
