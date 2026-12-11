@@ -162,6 +162,18 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         {
             { "GET", "/api/v1/notifications" },
             { "GET", "/api/v1/audit" },
+            // A4 INC5 (FULFILL-1): fulfillment P1 surface — reads, pick
+            // execution and dispatch execution are perm:* protected (SEC-13).
+            { "POST", "/api/v1/fulfillment/from-sales-order" },
+            { "GET", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/fulfillment/by-sales-order/7b3f0000-0000-4000-8000-000000000004" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/claim" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/pick-confirmations" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/lines/7b3f0000-0000-4000-8000-000000000005/return-picked" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/packages" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/ready-for-dispatch" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/dispatch" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/cancel" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },
@@ -324,13 +336,49 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // Bearer requirement, matching its observed 401/403 behavior.
         using var doc = await GetOpenApiDocumentAsync();
 
-        // The matrix addresses a concrete id; the document keys the route
-        // template — map any GUID segment onto {id} for the lookup.
-        var templatePath = Regex.Replace(
-            path,
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-            "{id}");
-        var operation = doc.RootElement.GetProperty("paths").GetProperty(templatePath)
+        // The matrix addresses concrete ids; the document keys route
+        // templates — match segment-wise (literal segments equal, a
+        // {parameter} segment matches any GUID) instead of assuming the
+        // parameter is named {id} (A4 routes use {salesOrderId}/{lineId}).
+        var paths = doc.RootElement.GetProperty("paths");
+        var concreteSegments = path.Split('/');
+        string? templatePath = null;
+        foreach (var candidate in paths.EnumerateObject())
+        {
+            var templateSegments = candidate.Name.Split('/');
+            if (templateSegments.Length != concreteSegments.Length)
+            {
+                continue;
+            }
+
+            var matches = true;
+            for (var i = 0; i < templateSegments.Length; i++)
+            {
+                var templateSegment = templateSegments[i];
+                if (templateSegment.StartsWith('{'))
+                {
+                    if (!Guid.TryParse(concreteSegments[i], out _))
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                else if (!string.Equals(templateSegment, concreteSegments[i], StringComparison.Ordinal))
+                {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (matches)
+            {
+                templatePath = candidate.Name;
+                break;
+            }
+        }
+
+        Assert.NotNull(templatePath);
+        var operation = paths.GetProperty(templatePath!)
             .GetProperty(method.ToLowerInvariant());
         var security = operation.GetProperty("security");
         Assert.Single(security.EnumerateArray());

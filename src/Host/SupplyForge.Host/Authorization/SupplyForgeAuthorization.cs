@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Integrations.Contracts.Security;
 using SupplyForge.PlatformCore.Contracts.Security;
 
@@ -31,6 +32,15 @@ public static class SupplyForgeAuthorization
 
     /// <summary>E2: perm:integrations.outbox.retry — manual dead-letter retry API.</summary>
     public const string OutboxRetryPolicy = PermissionPolicyPrefix + IntegrationsPermissionCodes.OutboxRetry;
+
+    /// <summary>A4: perm:fulfillment.read — fulfillment order/pick-list reads (FUL-001/FUL-010).</summary>
+    public const string FulfillmentReadPolicy = PermissionPolicyPrefix + FulfillmentPermissionCodes.Read;
+
+    /// <summary>A4: perm:fulfillment.pick.execute — create/claim/pick/return/cancel (FUL-001…014, FUL-040).</summary>
+    public const string FulfillmentPickExecutePolicy = PermissionPolicyPrefix + FulfillmentPermissionCodes.PickExecute;
+
+    /// <summary>A4: perm:fulfillment.dispatch.execute — pack/ready/dispatch (FUL-020…035).</summary>
+    public const string FulfillmentDispatchExecutePolicy = PermissionPolicyPrefix + FulfillmentPermissionCodes.DispatchExecute;
 
     /// <summary>
     /// Configures fail-closed FallbackPolicy + DefaultPolicy and named policies.

@@ -32,6 +32,42 @@ public static class ApiRoutes
         public const string Liveness = "/health";
     }
 
+    /// <summary>A4 Fulfillment P1 surface (FUL-001…040): pick/pack/dispatch.</summary>
+    public static class Fulfillment
+    {
+        public const string Base = V1 + "/fulfillment";
+
+        /// <summary>FUL-001: create fulfillment order(s) from a confirmed Sales Order.</summary>
+        public const string FromSalesOrder = Base + "/from-sales-order";
+
+        /// <summary>FUL-001/FUL-010: read one fulfillment order with its pick list.</summary>
+        public const string GetById = Base + "/{id:guid}";
+
+        /// <summary>FUL-001: list fulfillment orders for a Sales Order.</summary>
+        public const string BySalesOrder = Base + "/by-sales-order/{salesOrderId:guid}";
+
+        /// <summary>FUL-011: claim a pending order (Pending→Released).</summary>
+        public const string Claim = Base + "/{id:guid}/claim";
+
+        /// <summary>FUL-012…014: confirm a pick (or short-pick with reason).</summary>
+        public const string PickConfirmations = Base + "/{id:guid}/pick-confirmations";
+
+        /// <summary>FUL-040: return picked goods Staging→Storage for one line.</summary>
+        public const string ReturnPicked = Base + "/{id:guid}/lines/{lineId:guid}/return-picked";
+
+        /// <summary>FUL-020/FUL-021: create a package from picked goods.</summary>
+        public const string Packages = Base + "/{id:guid}/packages";
+
+        /// <summary>FUL-002: mark a fully packed order ready for dispatch.</summary>
+        public const string ReadyForDispatch = Base + "/{id:guid}/ready-for-dispatch";
+
+        /// <summary>FUL-030…035: dispatch packed goods (TXN1, FUL-032).</summary>
+        public const string Dispatch = Base + "/{id:guid}/dispatch";
+
+        /// <summary>FUL-040: cancel a fulfillment order before dispatch.</summary>
+        public const string Cancel = Base + "/{id:guid}/cancel";
+    }
+
     public static class Outbox
     {
         /// <summary>OUT-03 / PLT-071: dead-letter read API (E1).</summary>

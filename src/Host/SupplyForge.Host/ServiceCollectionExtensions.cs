@@ -13,6 +13,7 @@ using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Auth;
 using SupplyForge.Host.Authorization;
+using SupplyForge.Host.Fulfillment;
 using SupplyForge.Host.Integrations;
 using SupplyForge.Host.Notifications;
 using SupplyForge.Host.RateLimiting;
@@ -253,6 +254,10 @@ public static class ServiceCollectionExtensions
         // mappings, seeded into PlatformCoreDbContext by the Host composition
         // root (no Integrations.Infrastructure → PlatformCore.Infrastructure reference).
         services.AddScoped<IntegrationsSeed>();
+
+        // A4 INC5: Fulfillment module permission codes + CompanyAdministrator
+        // mappings, same Host-composition-root pattern as IntegrationsSeed.
+        services.AddScoped<FulfillmentSeed>();
 
         // A1-1: company singleton + three-branch first-run seed (MD-001,
         // MD-002), next to the platform catalogue seed in Program.cs.

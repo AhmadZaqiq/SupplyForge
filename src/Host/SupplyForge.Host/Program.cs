@@ -57,6 +57,7 @@ app.MapAuthEndpoints();
 app.MapNotificationEndpoints();
 app.MapOutboxEndpoints();
 app.MapAuditEndpoints();
+app.MapFulfillmentEndpoints();
 app.MapApiKeyEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the
@@ -88,6 +89,11 @@ using (var seedScope = app.Services.CreateScope())
     // get-or-insert; safe on every restart.
     var integrationsSeed = seedScope.ServiceProvider.GetRequiredService<IntegrationsSeed>();
     await integrationsSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
+
+    // A4 INC5: Fulfillment module permission codes + CompanyAdministrator
+    // mappings (agent default — owner review). Idempotent get-or-insert.
+    var fulfillmentSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Fulfillment.FulfillmentSeed>();
+    await fulfillmentSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
 }
 
 app.Run();
