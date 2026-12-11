@@ -360,9 +360,9 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | INV-021 | Complete | Atomic concurrent reservation: sorted UPDLOCK wide locks + whole-TXN 1205 retry (ambient-first, fresh-scope replay); forced real-1205 test | ReservationIntegrationTests (25 tests, ON-mode deterministically gated); `D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce`, `D14_Integration_ReceiptVsReserveRace_NoOverReserve`; Sales `SAL_041_ConcurrentConfirms_NeverOverReserve` | — (D-14 ACCEPT-1; Sales legs SAL-RESERVE-1) |
 | INV-022 | Complete | Serve in SO-confirmation order (FIFO by `SalesOrder.ConfirmedAt` immutable + tie-breaks) | ReservationIntegrationTests (25 tests, ON-mode deterministically gated) (§12.1 older-backorder + `D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo`) | — (D-14 ACCEPT-1) |
 | INV-023 | Complete | Partial reservation; remainder → Inventory pending-demand `Backorder` ledger (Sales-side backorder ownership still open, see D-14 note below) | ReservationIntegrationTests (25 tests, ON-mode deterministically gated) (partial ×2 pre-existing); Sales `SAL_042_PartialReservation_BackordersRemainder_StillConfirms` | — (D-14 ACCEPT-1; Sales leg SAL-RESERVE-1) |
-| INV-024 | Partial | Reservation states implemented (Unpicked/PartiallyPicked/Picked/PartiallyConsumed/Consumed/Released/Expired); **pick transition deferred** — Fulfillment (FUL-010) not built (§12.15 of brief; SAL-041 confirm wiring completed in SAL-RESERVE-1) | ReservationIntegrationTests (states via reserve/consume/release legs) | D-14 → Fulfillment (FUL-010) |
+| INV-024 | Complete | Reservation states (Unpicked/PartiallyPicked/Picked/PartiallyConsumed/Consumed/Released/Expired) + **pick transition implemented in FULFILL-1 INC3**: pick moves Storage→Staging reserved (on-hand leaves at dispatch, INV-026), short-pick remainder → FIFO backorder, picked-return Staging→Storage; §12.15 closed | ReservationIntegrationTests (§12.15 split leg, concurrent-pick bound, short/return/release legs); Fulfillment `FUL_012/013/040` | — (FULFILL-1) |
 | INV-025 | Complete | Release on cancel/reduce + same-TXN re-allocation to oldest pending demand | ReservationIntegrationTests (25 tests, ON-mode deterministically gated) (§12.14 pre-existing) | — (D-14 ACCEPT-1) |
-| INV-026 | Complete | Consume picked-reserved on dispatch (Inventory path, fail-closed guard on Reserved/OnHand drift — defect #4); end-to-end dispatch wiring via Fulfillment pending (SAL-041 confirm wiring done in SAL-RESERVE-1) | ReservationIntegrationTests (25 tests, ON-mode deterministically gated) (§12.7 pre-existing consume) | — (D-14 ACCEPT-1; SAL-041 wiring SAL-RESERVE-1); Fulfillment dispatch wiring pending |
+| INV-026 | Complete | Consume picked-reserved on dispatch (Inventory path, fail-closed guard on Reserved/OnHand drift — defect #4); end-to-end dispatch wiring via Fulfillment `ConsumePickedAsync` inside dispatch TXN1 (FULFILL-1 INC4) | ReservationIntegrationTests (§12.7 consume legs + picked-consume legs); Fulfillment `FUL_031_Dispatch_*` | — (D-14 ACCEPT-1; SAL-041 wiring SAL-RESERVE-1; dispatch wiring FULFILL-1) |
 | INV-027 | Missing (P2) | Expiry; multi-warehouse split lines — **P2 per PRD** (verified `05-03:43`) | — | D-14 (deferred) |
 
 > **D-14 status (2026-12-05):** strategy validated → **CONDITIONAL GO** = Option 2+
@@ -410,6 +410,17 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 > *Sales-side* backorder (customer order management) is a downstream concern. Whether Sales must be
 > the system of record (requiring a Sales query contract for Inventory to drain) is the open
 > question — it does not block the reservation foundation.
+>
+> **FULFILL-1 update (2026-12-11):** owner approved the Fulfillment module + one initial
+> file-only migration (+ one additive other-module slot, used by Inventory pick transition)
+> + PRD P1 pick/pack/dispatch scope. Built: pick-task creation from active reservations,
+> claim, INV-024 pick Storage→Staging (on-hand leaves at dispatch), short-pick backorder,
+> pack, dispatch TXN1 (consume + Sales status advance SAL-031 + `ShipmentDispatched`
+> outbox), SAL-051 cancel guard, HTTP surface with CompanyAdmin-only permission seed
+> (agent default). INV-024 → Complete above; SAL-051 legs in the SAL row; FUL row Partial
+> (P1B/P2 remainder deferred); SHP-010 shipment row deferred (migration budget —
+> outbox-only handoff). Verified: test-all 1165/1165 exit 0, leaks 0. Evidence:
+> `docs/A4-PROGRESS.md` + Decision Register 2026-12-10/11 FULFILL-1 rows.
 | INV-030 | Complete | Adjustment | Inventory tests | — |
 | INV-040 | Complete | Movement reason/comment/lines/status | Inventory tests | — |
 | INV-041 | Partial | Approval-gated adjustment | Inventory tests | ADR-007 |
@@ -490,18 +501,18 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 ### Sales (SAL) — A3 (foundation + confirm credit path in progress)
 | ID | Status | Evidence | Tests | Blocker |
 |---|---|---|---|---|
-| SAL-001…074 | Partial | Sales module + draft SO create/retrieve/edit + availability hint (SAL-030/031/020/022/023/001/074/050/033/040); Confirm/Cancel with credit reservation (SAL-031/032/060/024/052-credit/PLT-073a) on the real ambient TXN (`ConfirmedAt` immutable, order number on confirm, `IReserveCredit`/`IReleaseCredit`, reentrant ambient session, migration `20261206173112_SalesConfirm` file-only); **SAL-041 stock reservation on confirm (same TXN as credit, MOD-12), SAL-042 partial→backorder + cancel-line, SAL-044 warehouse selection (agent-default rule; chosen warehouse persisted on `SalesOrderLine.WarehouseId`, migration `20261210215332_SalesLineChosenWarehouse` file-only) implemented in SAL-RESERVE-1 with `Inventory:Reservation:Enabled` ON by default**; credit override (SAL-061), ship-partial (Fulfillment), invoice allocation missing | Sales unit 12 + integration 34 | OD-05/ADR-019 (SAL-061), Q-E, OD-04 (SAL-022), Fulfillment (SAL-051/ship-partial) |
+| SAL-001…074 | Partial | Sales module + draft SO create/retrieve/edit + availability hint (SAL-030/031/020/022/023/001/074/050/033/040); Confirm/Cancel with credit reservation (SAL-031/032/060/024/052-credit/PLT-073a) on the real ambient TXN (`ConfirmedAt` immutable, order number on confirm, `IReserveCredit`/`IReleaseCredit`, reentrant ambient session, migration `20261206173112_SalesConfirm` file-only); **SAL-041 stock reservation on confirm (same TXN as credit, MOD-12), SAL-042 partial→backorder + cancel-line, SAL-044 warehouse selection (agent-default rule; chosen warehouse persisted on `SalesOrderLine.WarehouseId`, migration `20261210215332_SalesLineChosenWarehouse` file-only) implemented in SAL-RESERVE-1 with `Inventory:Reservation:Enabled` ON by default**; **SAL-051: Sales cancel/cancel-line fail closed once picking started, status advance on pick/dispatch (InFulfillment/PartiallyShipped/Shipped) implemented in FULFILL-1**; credit override (SAL-061) and invoice allocation still missing | Sales unit 12 + integration 34; Fulfillment `SAL_051_SalesCancel_*` | OD-05/ADR-019 (SAL-061), Q-E, OD-04 (SAL-022) |
 
-### Fulfillment (FUL) — A4 (blocked on D-14)
+### Fulfillment (FUL) — A4 (P1 pick/pack/dispatch built in FULFILL-1; remainder deferred)
 | ID | Status | Evidence | Tests | Blocker |
 |---|---|---|---|---|
-| FUL-001…040 | Missing | Fulfillment module not built; every FUL requirement (reserved lines FUL-001, pick move unpicked→picked-reserved FUL-010/014, reservation consumption FUL-031/032, short-pick release FUL-013) depends on stock reservation (now available: SAL-041 wired, flag ON) | — | Fulfillment module build (next slice) |
+| FUL-001…040 | Partial | Fulfillment module built (FULFILL-1 INC1–5): create-from-reservations per warehouse (FUL-001), status machine (FUL-002), claim/release (FUL-011), pick list in path order (FUL-010), scan-verified pick + short-pick backorder with reason (FUL-012/013), staging resolution (FUL-014), packages with data (FUL-020/021/022-data), dispatch TXN1 with `ShipmentDispatched` outbox + consume (FUL-030/031/032/034-data/035), partial dispatch (FUL-033), cancel returns picked + releases (FUL-040); HTTP surface `/api/v1/fulfillment` (10 routes) + `fulfillment.read/pick.execute/dispatch.execute` (CompanyAdmin-only seed) | Fulfillment integration 20; Inventory INV-024 legs; SEC-13/INT-052 matrix rows | SHP-010 shipment row (migration budget), FUL-036…038 (P1B), FUL-004 (ADR-007), FUL-015/041 + print rendering (P2 scope), B-12 |
 
-### Shipping (SHP) — A4 (SHP-001 done; rest blocked on D-14)
+### Shipping (SHP) — A4 (SHP-001 done; dispatch handoff live, shipment row deferred)
 | ID | Status | Evidence | Tests | Blocker |
 |---|---|---|---|---|
 | SHP-001 | Complete | Shipping module (Domain/Contracts/Infrastructure); `Carrier` company-wide master + `CarrierService` create/update (permission `shipping.carrier.manage`, unique immutable code, idempotent IDEM-01…05, audit) + `CarrierQueryService`; migration `A4B1InitialShipping` (file-only) | Shipping unit 11 + integration 5 | — |
-| SHP-010…032 | Missing | Shipment/tracking/delivery need Dispatch (FUL-030…032) which consumes reservations | — | Dispatch/Fulfillment not built |
+| SHP-010…032 | Partial | Dispatch handoff live: FULFILL-1 dispatch enqueues `ShipmentDispatched` v1 (FUL-032) consumed by B1 invoice generation; the **Shipment entity row (SHP-010) is deferred** — it needs a Shipping migration beyond FULFILL-1's approved budget; SHP-011…032 (tracking/delivery lifecycle) still missing | Fulfillment `FUL_031/033` dispatch + outbox legs | SHP-010 row: new owner migration approval; FUL-036…038 P1B |
 
 ### Finance (FIN) — B1/B2
 | ID | Status | Evidence | Tests | Blocker |

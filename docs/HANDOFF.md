@@ -1,6 +1,6 @@
 # SupplyForge — Handoff (read this first)
 
-Written: 2026-11-16. Last updated: 2026-12-08. Put this file at `docs/HANDOFF.md` in the project.
+Written: 2026-11-16. Last updated: 2026-12-11. Put this file at `docs/HANDOFF.md` in the project.
 If you are an AI picking this work up: read this file fully, then follow section 10. Do not assume any step in section 2 "Pending" has been done. Check the disk.
 
 ## 1. What the owner is doing
@@ -17,39 +17,42 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-10T23:28:55Z
+- Last refreshed: 2026-12-11T05:04:39Z
 - Active agent: none
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at `5e97c7d` (on D14-ACCEPT-1
-  `3590e02`): PART 0 `8fdcb83`, SAL-044 `dcb2bad`, SAL-041/042 `df4085c`,
-  flag flip `5e97c7d`, plus this docs commit (HANDOFF rides last per owner
-  rule); HEAD == origin after checkpoint push. Clean tree.
+- Current branch: `fix/d14-inert-by-default` at `9bdf344` (FULFILL-1 INC5):
+  PART 0 `4aeebe4`, INC1 `c02e2f6`, INC2 `08b64d0`, INC3 `744b932`,
+  INC4 `4b51ab1`, INC5 `9bdf344`, plus this docs commit (HANDOFF rides last
+  per owner rule); HEAD == origin after checkpoint push. Clean tree.
 - Branch `fix/plt-032-failclosed`: at `1c4656d`
   (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
   not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d`
   (created from `fix/plt-032-failclosed` HEAD).
-- Build: **0 errors / 0 warnings** — verified 2026-12-10 (AUDIT-READ-1 inc. 1–3).
+- Build: **0 errors** (16 pre-existing NU1903 restore-audit warnings) —
+  verified 2026-12-11 (FULFILL-1 INC5).
 - Format: `dotnet format SupplyForge.slnx --verify-no-changes` exit 0
-  — verified 2026-12-10.
+  — verified 2026-12-11.
 - Migrations: all modules apply from scratch
   (`AllMigrationsApplyFromScratchTests` 1/1 in PlatformCore.IntegrationTests);
   SAL-RESERVE-1 added ONE additive file-only Sales migration
-  (`20261210215332_SalesLineChosenWarehouse`, nullable `WarehouseId`) —
-  never applied to the dev DB (throwaway test DBs only). No other migration
-  created/applied since AUDIT-READ-1.
-- Current focus: A3 Sales — SAL-RESERVE-1 complete: SAL-041/042/044 wired
-  (confirm reserves stock in the credit TXN, partial→backorder, cancel-line
-  + cancel release/re-allocate) and `Inventory:Reservation:Enabled` flipped
-  **ON by default** (owner approval 2026-12-10; verified green OFF and ON).
-  Fulfillment/picking (SAL-051, INV-024 pick) not built — next slice.
-  FIN-020 `CustomerInvoice` blocked.
-- Tests (measured 2026-12-10, `scripts/test-all.sh` exit 0, 17 projects):
-  **1109/1109 passed** (Unit 484 + Architecture 22 + Integration 603) with
-  the flag OFF **and** ON. After D14-ACCEPT-1 (1092): +2 PART 0 tests
-  (Inventory Integration 187→189) and +15 SAL-RESERVE-1 tests (Sales
-  Integration 19→34). Sales 34/34 ×3 and Inventory 189/189 ×3 consecutive
-  ON runs. Leaks 0→0 both modes.
+  (`20261210215332_SalesLineChosenWarehouse`, nullable `WarehouseId`).
+  FULFILL-1 added TWO file-only migrations within the owner-approved budget:
+  `20261210235054_A4InitialFulfillment` (new `fulfillment` schema) and
+  `20261211013139_ReservationPickTransition` (Inventory pick quantities).
+  None ever applied to the dev DB (throwaway test DBs only).
+- Current focus: A4 Fulfillment P1 — FULFILL-1 complete: Fulfillment module
+  built (pick-task creation from reservations, claim, INV-024 pick
+  Storage→Staging, short-pick backorder, pack, dispatch TXN1 with
+  `ShipmentDispatched` outbox, SAL-051 cancel guard, HTTP surface +
+  CompanyAdmin-only permission seed). `Inventory:Reservation:Enabled` remains
+  ON by default. FIN-020 `CustomerInvoice` blocked.
+- Tests (measured 2026-12-11, `scripts/test-all.sh` exit 0, 18 projects):
+  **1165/1165 passed** (Unit 484 + Architecture 22 + Integration 659), flag ON.
+  After SAL-RESERVE-1 (1109): +56 FULFILL-1 (Finance gated 2627 test,
+  Fulfillment integration 20, Inventory pick legs, SEC-13 ×20 + INT-052 ×10
+  auth-matrix rows). Leaks 0→0 (one SQL-timeout flake in throwaway-DB creation
+  passed on isolated rerun).
 - B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
   wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
   Process/Retry with the 7-day retention; claim read `AsNoTracking`.
@@ -105,10 +108,21 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   SAL-052/INV-025 cancel release + re-allocation; flag-OFF fail-closed;
   Finance MOD-12 concurrent-first-reserve retry fix; flag flipped ON.
   Evidence: `docs/A3-PROGRESS.md`; Register 2026-12-10 SAL-RESERVE-1 row.
-- Next action: Fulfillment module (SAL-051 ship-partial, INV-024 pick,
-  A4 dispatch FUL-030…032). Remaining owner decisions: OD-05/ADR-019
-  (SAL-061 credit override), ADR-007 (approval engine), B-12 (HTTP
-  permission matrix). FIN-020 §7 items remain open owner items.
+- FULFILL-1 COMPLETE (2026-12-11, owner approvals 2026-12-10): PART 0 Finance
+  2627 retry proven insert-or-get (gated test, no prod change); INC1 module
+  skeleton + file-only Fulfillment migration; INC2 create-from-reservations +
+  claim; INC3 INV-024 pick transition (§12.15 closed; Inventory pick-qty
+  migration used the one other-module slot); INC4 pack + dispatch TXN1
+  (consume/Sales-advance/`ShipmentDispatched` outbox) + SAL-051 guard;
+  INC5 HTTP endpoints + permission seed (CompanyAdmin-only agent default).
+  SHP-010 shipment row deferred (migration budget — outbox handoff only).
+  Evidence: `docs/A4-PROGRESS.md`; Register 2026-12-10/11 FULFILL-1 rows;
+  traceability INV-024→Complete, FUL→Partial, SHP→Partial.
+- Next action: owner picks the next slice. Remaining approved-scope items:
+  SHP-010 shipment row (needs a new migration approval), FUL-036…038 P1B
+  invoice link (B1 consumer exists), FIN-020 brief. Still blocked on owner
+  decisions: OD-05/ADR-019 (SAL-061 credit override), ADR-007 (approval
+  engine), B-12 (HTTP permission matrix). Merge to main not approved.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09) moved
