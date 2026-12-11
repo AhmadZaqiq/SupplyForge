@@ -15,14 +15,13 @@ namespace SupplyForge.Fulfillment.IntegrationTests;
 /// foreign-branch fail-closed — plus claim-to-floor semantics. Requirement
 /// IDs in test names (NFR-051).
 /// </summary>
-public sealed class FulfillmentCreateClaimIntegrationTests : IClassFixture<FulfillmentTestFixture>
+public sealed class FulfillmentCreateClaimIntegrationTests : IAsyncLifetime
 {
-    private readonly FulfillmentTestFixture _fx;
+    private readonly FulfillmentTestFixture _fx = new();
 
-    public FulfillmentCreateClaimIntegrationTests(FulfillmentTestFixture fx)
-    {
-        _fx = fx;
-    }
+    public Task InitializeAsync() => _fx.InitializeAsync();
+
+    public Task DisposeAsync() => _fx.DisposeAsync();
 
     [Fact]
     public async Task FUL_001_Create_OneOrderPerWarehouse_PickListInPathOrder()

@@ -1059,6 +1059,21 @@ public sealed class SalesConfirmIntegrationTests : IAsyncLifetime
         public Task ConsumeAsync(
             Guid salesOrderId, string idempotencyKey, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task<SupplyForge.Inventory.Contracts.Reservation.PickReservationResultDto> PickAsync(
+            SupplyForge.Inventory.Contracts.Reservation.PickReservationCommand command,
+            string idempotencyKey, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("forced reservation failure (test)");
+
+        public Task ReturnPickedAsync(
+            Guid salesOrderId, Guid salesOrderLineId, decimal qty, string idempotencyKey,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task ConsumePickedAsync(
+            Guid salesOrderId, Guid salesOrderLineId, decimal qty, Guid dispatchId, string idempotencyKey,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private sealed class TestCurrentUser : ICurrentUser

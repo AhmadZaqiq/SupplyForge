@@ -29,8 +29,30 @@ public class Reservation
     /// <summary>Selling branch that owns the demand (BRN-010, D-14 same-branch default).</summary>
     public Guid SellingBranchId { get; set; }
 
-    /// <summary>Outstanding reserved quantity (base units, scale 4).</summary>
+    /// <summary>Outstanding reserved quantity (base units, scale 4). Total originally reserved for the line.</summary>
     public decimal Qty { get; set; }
+
+    /// <summary>
+    /// Picked-reserved quantity currently in Staging (INV-024/FUL-014): subset of
+    /// <see cref="Qty"/> moved Storage→Staging at pick confirmation, not yet consumed
+    /// at dispatch (INV-026) or returned (FUL-040).
+    /// </summary>
+    public decimal PickedQty { get; set; }
+
+    /// <summary>Quantity already consumed at dispatch (INV-026); subset of <see cref="Qty"/>.</summary>
+    public decimal ConsumedQty { get; set; }
+
+    /// <summary>
+    /// Quantity released to backorder at short pick (FUL-013): subset of
+    /// <see cref="Qty"/> whose demand lives on as a pending <see cref="Backorder"/>.
+    /// </summary>
+    public decimal ShortQty { get; set; }
+
+    /// <summary>Staging location holding the picked quantity (INV-024); null until first pick.</summary>
+    public Guid? StagingLocationId { get; set; }
+
+    /// <summary>Unpicked outstanding = Qty − PickedQty − ConsumedQty − ShortQty (≥ 0).</summary>
+    public decimal UnpickedQty => Qty - PickedQty - ConsumedQty - ShortQty;
 
     public ReservationStatus Status { get; set; } = ReservationStatus.Unpicked;
 
@@ -44,7 +66,7 @@ public class Reservation
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 
-    /// <summary>Statuses whose <see cref="Qty"/> contributes to the reserved cache.</summary>
+    /// <summary>Statuses that still hold reserved (unpicked or picked) quantity.</summary>
     public static bool IsActive(ReservationStatus status) =>
         status is ReservationStatus.Unpicked
             or ReservationStatus.PartiallyPicked

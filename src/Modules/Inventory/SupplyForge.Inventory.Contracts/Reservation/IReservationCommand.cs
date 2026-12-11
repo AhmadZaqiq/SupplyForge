@@ -52,12 +52,50 @@ public interface IReservationCommand
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Consumes picked-reserved quantity on dispatch (INV-026): reduces both
-    /// Staging on-hand and the reservation in the same transaction.
-    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// Consumes picked-reserved quantities for a Sales Order at dispatch
+    /// (INV-026): issues each picked quantity from its Staging location and
+    /// reduces picked-reserved in the same transaction. Unpicked remainders
+    /// stay reserved. Idempotent by <paramref name="idempotencyKey"/>.
     /// </summary>
     Task ConsumeAsync(
         Guid salesOrderId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Confirms picking for one Sales Order line (INV-024/FUL-010…014): moves
+    /// <see cref="PickReservationCommand.QtyToPick"/> Storage→Staging and
+    /// transfers unpicked-reserved to picked-reserved in one transaction;
+    /// <see cref="PickReservationCommand.QtyToBackorder"/> is released to a
+    /// pending backorder keeping the reservation Priority (FUL-013).
+    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// </summary>
+    Task<PickReservationResultDto> PickAsync(
+        PickReservationCommand command,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns picked goods Staging→Storage (FUL-040): picked-reserved moves
+    /// back to unpicked-reserved in one transaction. Idempotent by key.
+    /// </summary>
+    Task ReturnPickedAsync(
+        Guid salesOrderId,
+        Guid salesOrderLineId,
+        decimal qty,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Consumes one line's picked quantity at dispatch (INV-026/FUL-031/033):
+    /// issues from Staging against the reservation; partial quantities allowed.
+    /// Idempotent by <paramref name="idempotencyKey"/>.
+    /// </summary>
+    Task ConsumePickedAsync(
+        Guid salesOrderId,
+        Guid salesOrderLineId,
+        decimal qty,
+        Guid dispatchId,
         string idempotencyKey,
         CancellationToken cancellationToken = default);
 }

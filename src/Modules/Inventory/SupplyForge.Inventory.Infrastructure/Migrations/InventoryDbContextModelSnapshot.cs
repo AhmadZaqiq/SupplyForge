@@ -385,6 +385,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("ConsumedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -393,6 +397,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
 
                     b.Property<Guid>("LocationId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("PickedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
 
                     b.Property<DateTimeOffset>("Priority")
                         .HasColumnType("datetimeoffset");
@@ -417,6 +425,13 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("SellingBranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ShortQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid?>("StagingLocationId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("Status")

@@ -1,9 +1,9 @@
 namespace SupplyForge.Inventory.Contracts.Reservation;
 
 /// <summary>
-/// A reservation request line (INV-020). Quantity must be positive; the warehouse
-/// is the stock branch; location is optional (the service picks an eligible one when
-/// null, matching the availability eligibility rule).
+/// One line of a reserve request (INV-020). <paramref name="LocationId"/> is
+/// optional: when null, Inventory selects the storage location with the most
+/// available quantity (deterministic tie-break by location id).
 /// </summary>
 public sealed record ReservationLineInput(
     Guid SalesOrderLineId,
@@ -11,6 +11,23 @@ public sealed record ReservationLineInput(
     Guid WarehouseId,
     Guid? LocationId,
     decimal Qty);
+
+/// <summary>
+/// Pick confirmation for one Sales Order line (INV-024). Quantities are
+/// validated against the reservation's unpicked outstanding quantity.
+/// </summary>
+public sealed record PickReservationCommand(
+    Guid SalesOrderId,
+    Guid SalesOrderLineId,
+    Guid StagingLocationId,
+    decimal QtyToPick,
+    decimal QtyToBackorder);
+
+/// <summary>Outcome of a pick confirmation (INV-024/FUL-013).</summary>
+public sealed record PickReservationResultDto(
+    decimal QtyPicked,
+    decimal QtyBackordered,
+    string Status);
 
 /// <summary>
 /// Command to reserve stock for a confirmed Sales Order line (INV-020…023, D-14).

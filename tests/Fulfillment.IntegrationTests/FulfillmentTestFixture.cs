@@ -122,6 +122,15 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
             SupplyForge.Sales.Infrastructure.SalesOrderQueryService>();
         sc.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationQuery,
             SupplyForge.Inventory.Infrastructure.ReservationQueryService>();
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.AvailabilityCalculator>();
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(
+            new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = true }));
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
+        sc.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand>(
+            sp => sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.ReservationService>());
         sc.AddScoped<FulfillmentService>();
         sc.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery, FulfillmentQueryService>();
 
@@ -300,6 +309,49 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         }
 
         return salesOrderId;
+    }
+
+    /// <summary>Seeds (or tops up) a StockBalance row for balance assertions.</summary>
+    public async Task SeedBalanceAsync(Guid productId, Guid warehouseId, Guid locationId, decimal onHand, decimal reserved = 0m)
+    {
+        await using var inv = new InventoryDbContext(InventoryOptions(), SystemBranchScope.Create());
+        var balance = await inv.StockBalances.FirstOrDefaultAsync(b =>
+            b.ProductId == productId && b.WarehouseId == warehouseId && b.LocationId == locationId);
+        if (balance is null)
+        {
+            inv.StockBalances.Add(new SupplyForge.Inventory.Domain.StockBalance
+            {
+                ProductId = productId,
+                WarehouseId = warehouseId,
+                LocationId = locationId,
+                OnHand = onHand,
+                Reserved = reserved,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+        }
+        else
+        {
+            balance.OnHand = onHand;
+            balance.Reserved = reserved;
+            balance.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+
+        await inv.SaveChangesAsync();
+
+        // The poster refuses outbound movements without a ProductCost (WAC-04).
+        if (!await inv.ProductCosts.AnyAsync(c => c.ProductId == productId && c.WarehouseId == warehouseId))
+        {
+            inv.ProductCosts.Add(new SupplyForge.Inventory.Domain.ProductCost
+            {
+                ProductId = productId,
+                WarehouseId = warehouseId,
+                AvgCost = 10m,
+                QtyOnHand = onHand,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            await inv.SaveChangesAsync();
+        }
     }
 
     public IServiceScope CreateScope(ICurrentBranchScope scope)

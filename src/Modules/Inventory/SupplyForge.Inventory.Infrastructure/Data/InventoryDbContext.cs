@@ -116,6 +116,10 @@ public class InventoryDbContext : DbContext
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Qty).HasPrecision(18, 4);
+            // INV-024 pick-transition quantities (FULFILL-1): additive columns.
+            e.Property(x => x.PickedQty).HasPrecision(18, 4);
+            e.Property(x => x.ConsumedQty).HasPrecision(18, 4);
+            e.Property(x => x.ShortQty).HasPrecision(18, 4);
             e.Property(x => x.Status).HasConversion<int>().IsRequired();
             e.Property(x => x.Priority).IsRequired();
             e.Property(x => x.RowVersion).IsRowVersion();

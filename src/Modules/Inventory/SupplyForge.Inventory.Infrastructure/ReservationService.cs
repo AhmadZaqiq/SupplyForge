@@ -371,11 +371,22 @@ public sealed class ReservationService : IReservationCommand
         var affected = new List<(Guid ProductId, Guid WarehouseId)>();
         foreach (Reservation reservation in active)
         {
+            // FUL-040/INV-024: picked goods in Staging must be returned to
+            // Storage through Fulfillment before the reservation can release —
+            // releasing here would strand their Reserved cache on the staging
+            // balance. Fail closed instead of corrupting the cache split.
+            if (reservation.PickedQty > 0m)
+            {
+                throw new InvalidOperationException(
+                    $"Reservation {reservation.Id} holds picked quantity {reservation.PickedQty} in Staging; " +
+                    "return it to Storage via Fulfillment (FUL-040) before releasing (INV-024).");
+            }
+
             StockBalance? balance = await LockBalanceAsync(
                 reservation.ProductId, reservation.WarehouseId, reservation.LocationId, ct);
             if (balance is not null)
             {
-                balance.Reserved = Math.Max(0m, balance.Reserved - reservation.Qty);
+                balance.Reserved = Math.Max(0m, balance.Reserved - reservation.UnpickedQty);
                 balance.UpdatedAt = DateTimeOffset.UtcNow;
                 affected.Add((reservation.ProductId, reservation.WarehouseId));
             }
@@ -447,6 +458,95 @@ public sealed class ReservationService : IReservationCommand
         }, IsDeadlock, MaxDeadlockRetries, ct);
     }
 
+    /// <summary>
+    /// Pick confirmation (INV-024/FUL-010…014): Storage→Staging transfer plus
+    /// unpicked→picked transfer in one transaction (D-14 §12.15). A short-picked
+    /// remainder becomes a pending backorder at the reservation Priority (FUL-013).
+    /// </summary>
+    public Task<PickReservationResultDto> PickAsync(
+        PickReservationCommand command,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(
+                token => PickOnceAsync(command, idempotencyKey, token), ct: cancellationToken);
+        }
+
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                return await PickOnceAsync(command, idempotencyKey, token);
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            return await self.PickOnceAsync(command, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, cancellationToken);
+    }
+
+    /// <summary>Return picked goods to Storage (FUL-040, INV-024 inverse).</summary>
+    public Task ReturnPickedAsync(
+        Guid salesOrderId,
+        Guid salesOrderLineId,
+        decimal qty,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(
+                token => ReturnPickedOnceAsync(salesOrderId, salesOrderLineId, qty, idempotencyKey, token), ct: cancellationToken);
+        }
+
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ReturnPickedOnceAsync(salesOrderId, salesOrderLineId, qty, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            await self.ReturnPickedOnceAsync(salesOrderId, salesOrderLineId, qty, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, cancellationToken);
+    }
+
+    /// <summary>Consume one line's picked quantity at dispatch (INV-026).</summary>
+    public Task ConsumePickedAsync(
+        Guid salesOrderId,
+        Guid salesOrderLineId,
+        decimal qty,
+        Guid dispatchId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (_scopeFactory is null)
+        {
+            return RunWithDeadlockRetryAsync(
+                token => ConsumePickedOnceAsync(salesOrderId, salesOrderLineId, qty, dispatchId, idempotencyKey, token), ct: cancellationToken);
+        }
+
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await ConsumePickedOnceAsync(salesOrderId, salesOrderLineId, qty, dispatchId, idempotencyKey, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<ReservationService>();
+            await self.ConsumePickedOnceAsync(salesOrderId, salesOrderLineId, qty, dispatchId, idempotencyKey, token);
+        }, IsDeadlock, MaxDeadlockRetries, cancellationToken);
+    }
+
     private async Task ConsumeOnceAsync(Guid salesOrderId, string idempotencyKey, CancellationToken ct)
     {
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
@@ -473,51 +573,14 @@ public sealed class ReservationService : IReservationCommand
             .Where(r => r.SalesOrderId == salesOrderId && ActiveStatuses.Contains(r.Status))
             .ToListAsync(ct);
 
-        foreach (Reservation reservation in active)
+        // INV-026 (FULFILL-1 pick model): consume the PICKED quantities from
+        // Staging. Unpicked remainders stay reserved for later dispatch
+        // (partial dispatch, FUL-033); nothing is consumed for unpicked lines.
+        foreach (Reservation reservation in active.Where(r => r.PickedQty > 0m))
         {
-            StockBalance? balance = await LockBalanceAsync(
-                reservation.ProductId, reservation.WarehouseId, reservation.LocationId, ct);
-            if (balance is null)
-            {
-                continue;
-            }
-
-            decimal qty = reservation.Qty;
-            // D-14 defect #4 (brief §15): consuming must keep
-            // Reserved == Σ(active Reservation.Qty) and OnHand >= Reserved.
-            // A cache below the consumed quantity is drift — fail closed with
-            // an explicit guard instead of silently clamping to zero, which
-            // would mask the drift and break the reconciliation invariant.
-            if (balance.Reserved < qty)
-            {
-                throw new InvalidOperationException(
-                    $"Reserved cache drift on balance ({balance.ProductId}, {balance.WarehouseId}, {balance.LocationId}): " +
-                    $"Reserved {balance.Reserved} < consume qty {qty} (D-14 §4/§15 fail-closed).");
-            }
-            if (balance.OnHand < qty)
-            {
-                throw new InvalidOperationException(
-                    $"OnHand {balance.OnHand} < consume qty {qty} on balance " +
-                    $"({balance.ProductId}, {balance.WarehouseId}, {balance.LocationId}) (INV-NEG, D-14 §4).");
-            }
-            // Decrement Reserved BEFORE posting the Issue so the poster's outbound
-            // check (skipped via consumeReservation) sees a consistent balance.
-            balance.Reserved -= qty;
-            reservation.Status = ReservationStatus.Consumed;
-
-            var movement = new StockMovement
-            {
-                MovementId = Guid.NewGuid(),
-                MovementType = StockMovement.MovementTypes.Issue,
-                ProductId = reservation.ProductId,
-                WarehouseId = reservation.WarehouseId,
-                LocationId = reservation.LocationId,
-                Qty = -qty,
-                SourceDocumentType = "SalesOrder",
-                SourceDocumentId = salesOrderId,
-                CreatedAt = DateTimeOffset.UtcNow,
-            };
-            await _poster.PostAsync(movement, $"{key}:{reservation.Id}", hash, consumeReservation: true, ct);
+            _branchGuard.RequireAccess(reservation.SellingBranchId);
+            await ConsumePickedCoreAsync(
+                reservation, reservation.PickedQty, "SalesOrder", salesOrderId, key, hash, ct);
         }
 
         await _db.SaveChangesAsync(ct);
@@ -536,22 +599,465 @@ public sealed class ReservationService : IReservationCommand
         await session.CommitAsync(ct);
     }
 
+    private async Task<PickReservationResultDto> PickOnceAsync(
+        PickReservationCommand command, string idempotencyKey, CancellationToken ct)
+    {
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey($"pick:{command.SalesOrderLineId}", command.SalesOrderId, idempotencyKey);
+        string hash = ComputeHash(command);
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                {
+                    Reservation done = await LoadActiveReservationAsync(
+                        command.SalesOrderId, command.SalesOrderLineId, ct, allowInactive: true);
+                    await session.CommitAsync(ct);
+                    return new PickReservationResultDto(command.QtyToPick, command.QtyToBackorder, done.Status.ToString());
+                }
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException("Idempotency payload mismatch on reservation pick (IDEM-04).");
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this reservation pick (IDEM-05).");
+        }
+
+        if (command.QtyToPick < 0m || command.QtyToBackorder < 0m ||
+            (command.QtyToPick == 0m && command.QtyToBackorder == 0m))
+        {
+            throw new InvalidOperationException(
+                "Pick confirmation requires a positive picked or backordered quantity (INV-024).");
+        }
+
+        Reservation reservation = await LoadActiveReservationAsync(
+            command.SalesOrderId, command.SalesOrderLineId, ct);
+
+        // Staging must be an active, unblocked Staging location in the same warehouse.
+        var stagingInfos = await _locationQuery.GetLocationInfosAsync(
+            new[] { command.StagingLocationId }, ct);
+        if (!stagingInfos.TryGetValue(command.StagingLocationId, out var stagingInfo) ||
+            stagingInfo.WarehouseId != reservation.WarehouseId ||
+            stagingInfo.Type != LocationTypes.Staging ||
+            !stagingInfo.IsActive || stagingInfo.IsBlocked)
+        {
+            throw new InvalidOperationException(
+                $"Location {command.StagingLocationId} is not an eligible Staging location in warehouse {reservation.WarehouseId} (INV-024/FUL-014).");
+        }
+
+        decimal unpicked = reservation.UnpickedQty;
+        if (command.QtyToPick > unpicked || command.QtyToBackorder > unpicked - command.QtyToPick)
+        {
+            throw new InvalidOperationException(
+                $"Pick quantity exceeds the unpicked-reserved quantity {unpicked} for Sales Order line {command.SalesOrderLineId} (INV-024).");
+        }
+
+        // Lock every balance of (product, warehouse) in sorted order first, so
+        // concurrent picks serialize on one global lock order (D-14 §6).
+        List<StockBalance> balances = await LockBalancesAsync(
+            reservation.ProductId, reservation.WarehouseId, null, ct);
+        StockBalance storage = balances.FirstOrDefault(b => b.LocationId == reservation.LocationId)
+            ?? throw new InvalidOperationException(
+                $"Reserved cache drift: no storage balance for reservation {reservation.Id} (D-14 §4 fail-closed).");
+        decimal leavingStorage = command.QtyToPick + command.QtyToBackorder;
+        if (storage.Reserved < leavingStorage)
+        {
+            throw new InvalidOperationException(
+                $"Reserved cache drift on balance ({storage.ProductId}, {storage.WarehouseId}, {storage.LocationId}): " +
+                $"Reserved {storage.Reserved} < pick qty {leavingStorage} (D-14 §4 fail-closed).");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (command.QtyToPick > 0m)
+        {
+            storage.Reserved -= command.QtyToPick;
+            storage.UpdatedAt = now;
+
+            await _poster.PostAsync(new StockMovement
+            {
+                MovementId = Guid.NewGuid(),
+                MovementType = StockMovement.MovementTypes.TransferOut,
+                ProductId = reservation.ProductId,
+                WarehouseId = reservation.WarehouseId,
+                LocationId = reservation.LocationId,
+                Qty = -command.QtyToPick,
+                SourceDocumentType = "SalesOrder",
+                SourceDocumentId = command.SalesOrderId,
+                CreatedAt = now,
+            }, $"{key}:out", hash, consumeReservation: true, ct);
+
+            await _poster.PostAsync(new StockMovement
+            {
+                MovementId = Guid.NewGuid(),
+                MovementType = StockMovement.MovementTypes.TransferIn,
+                ProductId = reservation.ProductId,
+                WarehouseId = reservation.WarehouseId,
+                LocationId = command.StagingLocationId,
+                Qty = command.QtyToPick,
+                SourceDocumentType = "SalesOrder",
+                SourceDocumentId = command.SalesOrderId,
+                CreatedAt = now,
+            }, $"{key}:in", hash, consumeReservation: false, ct);
+
+            StockBalance staging = await LockBalanceAsync(
+                reservation.ProductId, reservation.WarehouseId, command.StagingLocationId, ct)
+                ?? throw new InvalidOperationException(
+                    $"Staging balance ({reservation.ProductId}, {reservation.WarehouseId}, {command.StagingLocationId}) was not created by the pick transfer (INV-024).");
+            staging.Reserved += command.QtyToPick;
+            staging.UpdatedAt = now;
+
+            reservation.PickedQty += command.QtyToPick;
+            reservation.StagingLocationId = command.StagingLocationId;
+        }
+
+        if (command.QtyToBackorder > 0m)
+        {
+            storage.Reserved -= command.QtyToBackorder;
+            storage.UpdatedAt = now;
+            reservation.ShortQty += command.QtyToBackorder;
+
+            // FUL-013: the short remainder returns to the backorder queue at the
+            // reservation's FIFO Priority (D-14 §3a) — never silently dropped.
+            _db.Backorders.Add(new Backorder
+            {
+                Id = Guid.NewGuid(),
+                SalesOrderId = reservation.SalesOrderId,
+                SalesOrderLineId = reservation.SalesOrderLineId,
+                SellingBranchId = reservation.SellingBranchId,
+                ProductId = reservation.ProductId,
+                WarehouseId = reservation.WarehouseId,
+                LocationId = reservation.LocationId,
+                Qty = command.QtyToBackorder,
+                AllocatedQty = 0m,
+                Status = BackorderStatus.Pending,
+                Priority = reservation.Priority,
+                CreatedAt = now,
+            });
+        }
+
+        reservation.Status = RecomputeStatus(reservation);
+        await _db.SaveChangesAsync(ct);
+
+        if (command.QtyToBackorder > 0m)
+        {
+            await BackorderAllocator.AllocateAsync(_db, _locationQuery, reservation.ProductId, reservation.WarehouseId, ct);
+            await _db.SaveChangesAsync(ct);
+        }
+
+        await _audit.WriteAsync(
+            actorType: "User",
+            actorId: _currentUser.UserId?.ToString(),
+            action: "StockPicked",
+            entityType: "SalesOrder",
+            entityId: command.SalesOrderId.ToString(),
+            branchId: reservation.SellingBranchId.ToString(),
+            detailsJson: command.SalesOrderLineId.ToString(),
+            ct);
+
+        await _idempotency.CompleteAsync(key, null, ct);
+        await session.CommitAsync(ct);
+        return new PickReservationResultDto(
+            command.QtyToPick, command.QtyToBackorder, reservation.Status.ToString());
+    }
+
+    private async Task ReturnPickedOnceAsync(
+        Guid salesOrderId, Guid salesOrderLineId, decimal qty, string idempotencyKey, CancellationToken ct)
+    {
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey($"return-picked:{salesOrderLineId}", salesOrderId, idempotencyKey);
+        string hash = $"return:{qty}";
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException("Idempotency payload mismatch on picked return (IDEM-04).");
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this picked return (IDEM-05).");
+        }
+
+        if (qty <= 0m)
+        {
+            throw new InvalidOperationException("Returned picked quantity must be positive (FUL-040).");
+        }
+
+        Reservation reservation = await LoadActiveReservationAsync(salesOrderId, salesOrderLineId, ct);
+        if (qty > reservation.PickedQty || reservation.StagingLocationId is null)
+        {
+            throw new InvalidOperationException(
+                $"Return quantity {qty} exceeds picked-reserved {reservation.PickedQty} for Sales Order line {salesOrderLineId} (FUL-040/INV-024).");
+        }
+
+        Guid stagingLocationId = reservation.StagingLocationId.Value;
+        List<StockBalance> balances = await LockBalancesAsync(
+            reservation.ProductId, reservation.WarehouseId, null, ct);
+        StockBalance staging = balances.FirstOrDefault(b => b.LocationId == stagingLocationId)
+            ?? throw new InvalidOperationException(
+                $"Reserved cache drift: no staging balance for reservation {reservation.Id} (D-14 §4 fail-closed).");
+        StockBalance storage = balances.FirstOrDefault(b => b.LocationId == reservation.LocationId)
+            ?? throw new InvalidOperationException(
+                $"Reserved cache drift: no storage balance for reservation {reservation.Id} (D-14 §4 fail-closed).");
+        if (staging.Reserved < qty || staging.OnHand < qty)
+        {
+            throw new InvalidOperationException(
+                $"Staging balance ({staging.ProductId}, {staging.WarehouseId}, {staging.LocationId}) cannot return {qty}: " +
+                $"Reserved {staging.Reserved}, OnHand {staging.OnHand} (FUL-040 fail-closed).");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+
+        // Order matters for CK_StockBalance_Reserved_Lte_OnHand: the inbound
+        // transfer lands (OnHand up) BEFORE the Reserved caches move, so no
+        // intermediate flush ever shows Reserved > OnHand on storage.
+        await _poster.PostAsync(new StockMovement
+        {
+            MovementId = Guid.NewGuid(),
+            MovementType = StockMovement.MovementTypes.TransferIn,
+            ProductId = reservation.ProductId,
+            WarehouseId = reservation.WarehouseId,
+            LocationId = reservation.LocationId,
+            Qty = qty,
+            SourceDocumentType = "SalesOrder",
+            SourceDocumentId = salesOrderId,
+            CreatedAt = now,
+        }, $"{key}:in", hash, consumeReservation: false, ct);
+
+        staging.Reserved -= qty;
+        storage.Reserved += qty;
+        staging.UpdatedAt = now;
+        storage.UpdatedAt = now;
+
+        await _poster.PostAsync(new StockMovement
+        {
+            MovementId = Guid.NewGuid(),
+            MovementType = StockMovement.MovementTypes.TransferOut,
+            ProductId = reservation.ProductId,
+            WarehouseId = reservation.WarehouseId,
+            LocationId = stagingLocationId,
+            Qty = -qty,
+            SourceDocumentType = "SalesOrder",
+            SourceDocumentId = salesOrderId,
+            CreatedAt = now,
+        }, $"{key}:out", hash, consumeReservation: true, ct);
+
+        reservation.PickedQty -= qty;
+        reservation.Status = RecomputeStatus(reservation);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.WriteAsync(
+            actorType: "User",
+            actorId: _currentUser.UserId?.ToString(),
+            action: "StockPickedReturned",
+            entityType: "SalesOrder",
+            entityId: salesOrderId.ToString(),
+            branchId: reservation.SellingBranchId.ToString(),
+            detailsJson: salesOrderLineId.ToString(),
+            ct);
+
+        await _idempotency.CompleteAsync(key, null, ct);
+        await session.CommitAsync(ct);
+    }
+
+    private async Task ConsumePickedOnceAsync(
+        Guid salesOrderId, Guid salesOrderLineId, decimal qty, Guid dispatchId, string idempotencyKey, CancellationToken ct)
+    {
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey($"consume-picked:{salesOrderLineId}", salesOrderId, idempotencyKey);
+        string hash = $"consume-picked:{dispatchId}:{qty}";
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException("Idempotency payload mismatch on picked consume (IDEM-04).");
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this picked consume (IDEM-05).");
+        }
+
+        if (qty <= 0m)
+        {
+            throw new InvalidOperationException("Consumed picked quantity must be positive (INV-026).");
+        }
+
+        Reservation reservation = await LoadActiveReservationAsync(salesOrderId, salesOrderLineId, ct);
+        await ConsumePickedCoreAsync(reservation, qty, "Dispatch", dispatchId, key, hash, ct);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.WriteAsync(
+            actorType: "User",
+            actorId: _currentUser.UserId?.ToString(),
+            action: "StockPickedConsumed",
+            entityType: "SalesOrder",
+            entityId: salesOrderId.ToString(),
+            branchId: reservation.SellingBranchId.ToString(),
+            detailsJson: salesOrderLineId.ToString(),
+            ct);
+
+        await _idempotency.CompleteAsync(key, null, ct);
+        await session.CommitAsync(ct);
+    }
+
     /// <summary>
-    /// Reconciliation invariant (D-14 §4): asserts
-    /// <c>StockBalance.Reserved == Σ(active Reservation.Qty)</c> per balance.
+    /// Shared consume core (INV-026): issues <paramref name="qty"/> from the
+    /// reservation's Staging balance, guarded fail-closed on Reserved/OnHand
+    /// drift (D-14 defect #4), then moves picked→consumed on the reservation.
+    /// Caller owns the transaction, save and audit.
+    /// </summary>
+    private async Task ConsumePickedCoreAsync(
+        Reservation reservation, decimal qty, string sourceDocumentType, Guid sourceDocumentId,
+        string key, string hash, CancellationToken ct)
+    {
+        if (qty > reservation.PickedQty || reservation.StagingLocationId is null)
+        {
+            throw new InvalidOperationException(
+                $"Consume quantity {qty} exceeds picked-reserved {reservation.PickedQty} for Sales Order line {reservation.SalesOrderLineId} (INV-026).");
+        }
+
+        Guid stagingLocationId = reservation.StagingLocationId!.Value;
+
+        // Serialize against concurrent picks/consumes on one lock order.
+        _ = await LockBalancesAsync(reservation.ProductId, reservation.WarehouseId, null, ct);
+        StockBalance staging = await LockBalanceAsync(
+            reservation.ProductId, reservation.WarehouseId, stagingLocationId, ct)
+            ?? throw new InvalidOperationException(
+                $"Reserved cache drift: no staging balance for reservation {reservation.Id} (D-14 §4 fail-closed).");
+
+        if (staging.Reserved < qty)
+        {
+            throw new InvalidOperationException(
+                $"Reserved cache drift on staging balance ({staging.ProductId}, {staging.WarehouseId}, {staging.LocationId}): " +
+                $"Reserved {staging.Reserved} < consume qty {qty} (D-14 §4/§15 fail-closed).");
+        }
+        if (staging.OnHand < qty)
+        {
+            throw new InvalidOperationException(
+                $"OnHand {staging.OnHand} < consume qty {qty} on staging balance " +
+                $"({staging.ProductId}, {staging.WarehouseId}, {staging.LocationId}) (INV-NEG, D-14 §4).");
+        }
+
+        staging.Reserved -= qty;
+        staging.UpdatedAt = DateTimeOffset.UtcNow;
+        reservation.PickedQty -= qty;
+        reservation.ConsumedQty += qty;
+        reservation.Status = RecomputeStatus(reservation);
+
+        await _poster.PostAsync(new StockMovement
+        {
+            MovementId = Guid.NewGuid(),
+            MovementType = StockMovement.MovementTypes.Issue,
+            ProductId = reservation.ProductId,
+            WarehouseId = reservation.WarehouseId,
+            LocationId = stagingLocationId,
+            Qty = -qty,
+            SourceDocumentType = sourceDocumentType,
+            SourceDocumentId = sourceDocumentId,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, $"{key}:{reservation.Id}", hash, consumeReservation: true, ct);
+    }
+
+    private async Task<Reservation> LoadActiveReservationAsync(
+        Guid salesOrderId, Guid salesOrderLineId, CancellationToken ct, bool allowInactive = false)
+    {
+        Reservation? reservation = allowInactive
+            ? await _db.Reservations
+                .Where(r => r.SalesOrderId == salesOrderId && r.SalesOrderLineId == salesOrderLineId)
+                .FirstOrDefaultAsync(ct)
+            : await _db.Reservations
+                .Where(r => r.SalesOrderId == salesOrderId && r.SalesOrderLineId == salesOrderLineId
+                    && ActiveStatuses.Contains(r.Status))
+                .FirstOrDefaultAsync(ct);
+        if (reservation is null)
+        {
+            throw new InvalidOperationException(
+                $"No {(allowInactive ? "" : "active ")}reservation exists for Sales Order {salesOrderId} line {salesOrderLineId} (INV-024).");
+        }
+
+        _branchGuard.RequireAccess(reservation.SellingBranchId);
+        return reservation;
+    }
+
+    /// <summary>
+    /// Status from the quantity split (INV-024): Consumed when consumed+short
+    /// resolves the whole quantity with nothing picked outstanding; otherwise
+    /// PartiallyConsumed / Picked / PartiallyPicked / Unpicked by partition.
+    /// </summary>
+    private static ReservationStatus RecomputeStatus(Reservation reservation)
+    {
+        if (reservation.PickedQty == 0m && reservation.ConsumedQty + reservation.ShortQty >= reservation.Qty)
+        {
+            return ReservationStatus.Consumed;
+        }
+
+        if (reservation.ConsumedQty > 0m)
+        {
+            return ReservationStatus.PartiallyConsumed;
+        }
+
+        decimal outstanding = reservation.Qty - reservation.ConsumedQty - reservation.ShortQty;
+        if (reservation.PickedQty >= outstanding)
+        {
+            return ReservationStatus.Picked;
+        }
+
+        return reservation.PickedQty > 0m
+            ? ReservationStatus.PartiallyPicked
+            : ReservationStatus.Unpicked;
+    }
+
+    private static string ComputeHash(PickReservationCommand command)
+    {
+        var sb = new StringBuilder();
+        sb.Append(command.SalesOrderId).Append('|')
+          .Append(command.SalesOrderLineId).Append('|')
+          .Append(command.StagingLocationId).Append('|')
+          .Append(command.QtyToPick).Append('|')
+          .Append(command.QtyToBackorder);
+        byte[] bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        return Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    /// <summary>
+    /// Reconciliation invariant (D-14 §4, INV-024 split): asserts
+    /// <c>StockBalance.Reserved == Σ(active unpicked portion)</c> on storage
+    /// balances and <c>== Σ(active PickedQty)</c> on staging balances.
     /// Returns the list of drifting balances (empty ⇒ consistent). Drift is an error
     /// (logged, fail-closed — never silently trusted).
     /// </summary>
     public async Task<IReadOnlyList<ReservedDrift>> ReconcileReservedAsync(CancellationToken ct = default)
     {
         var balances = await _db.StockBalances.ToListAsync(ct);
+        // INV-024 split: storage balances carry the UNPICKED portion
+        // (Qty - PickedQty - ConsumedQty - ShortQty); staging balances carry
+        // the picked portion. Both feed one expected map keyed by balance.
         var activeSums = await _db.Reservations
             .Where(r => ActiveStatuses.Contains(r.Status))
             .GroupBy(r => new { r.ProductId, r.WarehouseId, r.LocationId })
-            .Select(g => new { g.Key.ProductId, g.Key.WarehouseId, g.Key.LocationId, Sum = g.Sum(r => r.Qty) })
+            .Select(g => new { g.Key.ProductId, g.Key.WarehouseId, g.Key.LocationId, Sum = g.Sum(r => r.Qty - r.PickedQty - r.ConsumedQty - r.ShortQty) })
             .ToListAsync(ct);
         var byKey = activeSums.ToDictionary(
             x => (x.ProductId, x.WarehouseId, x.LocationId), x => x.Sum);
+
+        var stagingSums = await _db.Reservations
+            .Where(r => ActiveStatuses.Contains(r.Status) && r.StagingLocationId != null && r.PickedQty > 0m)
+            .GroupBy(r => new { r.ProductId, r.WarehouseId, StagingLocationId = r.StagingLocationId })
+            .Select(g => new { g.Key.ProductId, g.Key.WarehouseId, g.Key.StagingLocationId, Sum = g.Sum(r => r.PickedQty) })
+            .ToListAsync(ct);
+        foreach (var s in stagingSums)
+        {
+            var key = (s.ProductId, s.WarehouseId, s.StagingLocationId!.Value);
+            byKey[key] = byKey.TryGetValue(key, out decimal existing) ? existing + s.Sum : s.Sum;
+        }
 
         var drift = new List<ReservedDrift>();
         foreach (StockBalance balance in balances)

@@ -249,21 +249,237 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task INV_026_Integration_Consume_ReducesOnHandAndReserved()
     {
+        // FULFILL-1 (INV-024/026): consume acts on the PICKED quantity in
+        // Staging — the old reserve→consume flow now goes reserve→pick→consume.
         await SeedStockAsync(10m);
+        var stagingId = await SeedStagingLocationAsync();
         using var scope = CreateSystemScope();
         var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
         Guid orderId = Guid.NewGuid();
         await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow), "k1");
 
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            var lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+            await service.PickAsync(new PickReservationCommand(orderId, lineId, stagingId, 4m, 0m), "pick-k");
+        }
+
         await service.ConsumeAsync(orderId, "k2");
 
         await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
-        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.LocationId == _location1Id);
         Assert.Equal(6m, balance.OnHand);
         Assert.Equal(0m, balance.Reserved);
+        var stagingBalance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.LocationId == stagingId);
+        Assert.Equal(0m, stagingBalance.OnHand);
+        Assert.Equal(0m, stagingBalance.Reserved);
         var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId);
         Assert.Equal(ReservationStatus.Consumed, reservation.Status);
+        Assert.Equal(4m, reservation.ConsumedQty);
+        Assert.Equal(0m, reservation.PickedQty);
         Assert.Equal(1, await inv.StockMovements.CountAsync(m => m.MovementType == StockMovement.MovementTypes.Issue && m.SourceDocumentId == orderId));
+    }
+
+    private Guid _stagingLocationId;
+
+    private async Task<Guid> SeedStagingLocationAsync()
+    {
+        if (_stagingLocationId != Guid.Empty)
+        {
+            return _stagingLocationId;
+        }
+
+        await using var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create());
+        var staging = new StorageLocation { Id = Guid.NewGuid(), Code = "STG1", Name = "Staging", Type = "Staging", WarehouseId = _warehouse1Id, IsActive = true, CreatedAt = DateTimeOffset.UtcNow };
+        md.StorageLocations.Add(staging);
+        await md.SaveChangesAsync();
+        _stagingLocationId = staging.Id;
+        return staging.Id;
+    }
+
+    [Fact]
+    public async Task INV_024_Integration_PickTransition_PickedUnpickedSplit_12_15()
+    {
+        // D-14 §12.15: reserve 5, pick 3 → Unpicked=2, Picked=3 (Staging),
+        // Storage on-hand 2 / Reserved 2, Staging on-hand 3 / Reserved 3.
+        await SeedStockAsync(5m);
+        var stagingId = await SeedStagingLocationAsync();
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 5m, DateTimeOffset.UtcNow), "k1");
+
+        Guid lineId;
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+        }
+
+        var result = await service.PickAsync(
+            new PickReservationCommand(orderId, lineId, stagingId, 3m, 0m), "pick-12-15");
+        Assert.Equal(3m, result.QtyPicked);
+        Assert.Equal("PartiallyPicked", result.Status);
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var storage = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.LocationId == _location1Id);
+        Assert.Equal(2m, storage.OnHand);
+        Assert.Equal(2m, storage.Reserved);
+        var staging = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.LocationId == stagingId);
+        Assert.Equal(3m, staging.OnHand);
+        Assert.Equal(3m, staging.Reserved);
+        var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId);
+        Assert.Equal(5m, reservation.Qty);
+        Assert.Equal(3m, reservation.PickedQty);
+        Assert.Equal(2m, reservation.UnpickedQty);
+        Assert.Equal(ReservationStatus.PartiallyPicked, reservation.Status);
+
+        var drift = await scope.ServiceProvider.GetRequiredService<ReservationService>().ReconcileReservedAsync();
+        Assert.Empty(drift);
+    }
+
+    [Fact]
+    public async Task INV_024_Integration_ConcurrentPicks_NeverExceedReserved()
+    {
+        await SeedStockAsync(5m);
+        var stagingId = await SeedStagingLocationAsync();
+        Guid orderId = Guid.NewGuid();
+        Guid lineId;
+        using (var scope0 = CreateSystemScope())
+        {
+            var service0 = scope0.ServiceProvider.GetRequiredService<IReservationCommand>();
+            await service0.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 5m, DateTimeOffset.UtcNow), "k1");
+        }
+
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+        }
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> TryPickAsync(string key)
+        {
+            using var scope = CreateSystemScope();
+            var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+            await start.Task;
+            try
+            {
+                await service.PickAsync(new PickReservationCommand(orderId, lineId, stagingId, 3m, 0m), key);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        var t1 = Task.Run(() => TryPickAsync("conc-pick-1"));
+        var t2 = Task.Run(() => TryPickAsync("conc-pick-2"));
+        start.SetResult();
+        var outcomes = await Task.WhenAll(t1, t2);
+
+        Assert.Equal(1, outcomes.Count(succeeded => succeeded));
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId);
+        Assert.Equal(3m, reservation.PickedQty);
+        Assert.True(reservation.PickedQty <= reservation.Qty);
+
+        using var checkScope = CreateSystemScope();
+        var drift = await checkScope.ServiceProvider.GetRequiredService<ReservationService>().ReconcileReservedAsync();
+        Assert.Empty(drift);
+    }
+
+    [Fact]
+    public async Task FUL_013_Integration_ShortPick_RemainderBackorderedAtPriority()
+    {
+        await SeedStockAsync(10m);
+        var stagingId = await SeedStagingLocationAsync();
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 5m, DateTimeOffset.UtcNow), "k1");
+
+        Guid lineId;
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+        }
+
+        var result = await service.PickAsync(
+            new PickReservationCommand(orderId, lineId, stagingId, 3m, 2m), "short-pick");
+        Assert.Equal(2m, result.QtyBackordered);
+        Assert.Equal("Picked", result.Status);
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId && r.PickedQty > 0m);
+        Assert.Equal(3m, reservation.PickedQty);
+        Assert.Equal(2m, reservation.ShortQty);
+        var backorder = await inv.Backorders.SingleAsync(b => b.SalesOrderId == orderId);
+        Assert.Equal(2m, backorder.Qty);
+        Assert.Equal(BackorderStatus.Fulfilled, backorder.Status);
+        Assert.Equal(reservation.Priority, backorder.Priority);
+        // The allocator immediately re-reserves the freed storage quantity for
+        // this same line (stock was physically available), as a new row.
+        var reReserved = await inv.Reservations.SingleAsync(
+            r => r.SalesOrderId == orderId && r.Status == ReservationStatus.Unpicked);
+        Assert.Equal(2m, reReserved.Qty);
+
+        var drift = await scope.ServiceProvider.GetRequiredService<ReservationService>().ReconcileReservedAsync();
+        Assert.Empty(drift);
+    }
+
+    [Fact]
+    public async Task FUL_040_Integration_ReturnPicked_RestoresStorageAndUnpicked()
+    {
+        await SeedStockAsync(5m);
+        var stagingId = await SeedStagingLocationAsync();
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 5m, DateTimeOffset.UtcNow), "k1");
+
+        Guid lineId;
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+        }
+
+        await service.PickAsync(new PickReservationCommand(orderId, lineId, stagingId, 3m, 0m), "pick-ret");
+        await service.ReturnPickedAsync(orderId, lineId, 3m, "return-ret");
+
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        var storage = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId && b.LocationId == _location1Id);
+        Assert.Equal(5m, storage.OnHand);
+        Assert.Equal(5m, storage.Reserved);
+        var reservation = await inv.Reservations.SingleAsync(r => r.SalesOrderId == orderId);
+        Assert.Equal(0m, reservation.PickedQty);
+        Assert.Equal(ReservationStatus.Unpicked, reservation.Status);
+
+        var drift = await scope.ServiceProvider.GetRequiredService<ReservationService>().ReconcileReservedAsync();
+        Assert.Empty(drift);
+    }
+
+    [Fact]
+    public async Task INV_024_Integration_ReleaseWithPicked_FailsClosed()
+    {
+        await SeedStockAsync(5m);
+        var stagingId = await SeedStagingLocationAsync();
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 5m, DateTimeOffset.UtcNow), "k1");
+
+        Guid lineId;
+        await using (var inv0 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            lineId = (await inv0.Reservations.SingleAsync(r => r.SalesOrderId == orderId)).SalesOrderLineId;
+        }
+
+        await service.PickAsync(new PickReservationCommand(orderId, lineId, stagingId, 3m, 0m), "pick-rel");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ReleaseLineAsync(orderId, lineId, "rel-picked"));
+        Assert.Contains("FUL-040", ex.Message);
     }
 
     [Fact]

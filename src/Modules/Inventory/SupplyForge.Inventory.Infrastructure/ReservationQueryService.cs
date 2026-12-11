@@ -44,7 +44,7 @@ public sealed class ReservationQueryService : IReservationQuery
                 r.LocationId,
                 r.SellingBranchId,
                 r.Qty,
-                0m, // PickedQty column arrives with the INV-024 increment; mapped there.
+                r.PickedQty,
                 r.Status.ToString(),
                 r.Priority))
             .ToListAsync(cancellationToken);

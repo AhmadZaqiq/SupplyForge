@@ -39,4 +39,25 @@ public sealed class DisabledReservationCommand : IReservationCommand
     {
         throw new ReservationDisabledException();
     }
+
+    public Task<PickReservationResultDto> PickAsync(
+        PickReservationCommand command, string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        throw new ReservationDisabledException();
+    }
+
+    public Task ReturnPickedAsync(
+        Guid salesOrderId, Guid salesOrderLineId, decimal qty, string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        throw new ReservationDisabledException();
+    }
+
+    public Task ConsumePickedAsync(
+        Guid salesOrderId, Guid salesOrderLineId, decimal qty, Guid dispatchId, string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        throw new ReservationDisabledException();
+    }
 }
