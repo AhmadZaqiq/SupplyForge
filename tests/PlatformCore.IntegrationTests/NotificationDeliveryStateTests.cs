@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Host.Data;
+using SupplyForge.Host.Integrations;
 using SupplyForge.Integrations.Infrastructure.Data;
+using SupplyForge.Integrations.Infrastructure.Outbox;
 using SupplyForge.PlatformCore.Application.Email;
 using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Application.Notifications;
@@ -336,6 +339,46 @@ public class NotificationDeliveryStateTests : IAsyncLifetime
         Assert.True(row.DeliveryAttempts <= 1);
 
         await pc.Notifications.Where(n => n.Id == id).ExecuteDeleteAsync();
+    }
+
+    [Fact]
+    public async Task SHP_023_ShipmentExceptionConsumer_RaisesBroadcastNotification()
+    {
+        var options = new EmailOptions { Mode = EmailMode.Disabled };
+        await using var pc = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+        await using var intDb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+        var store = new PlatformSharedServices(pc, TimeProvider.System);
+        var delivery = new NotificationDeliveryService(
+            store, new FakeEmailSender(options), options, store, TimeProvider.System);
+        var raise = new NotificationRaiseService(
+            new AmbientDbSessionFactory(pc, intDb), store, delivery);
+        var consumer = new ShipmentExceptionNotificationConsumer(raise);
+
+        var shipmentId = Guid.NewGuid();
+        var payload = JsonSerializer.Serialize(new
+        {
+            Id = shipmentId,
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = Guid.NewGuid(),
+            Reason = "No tracking update since 2026-12-01 (beyond 7-day window).",
+            DetectedAt = DateTimeOffset.UtcNow,
+        });
+        var envelope = new OutboxEventEnvelope(
+            Guid.NewGuid(), "ShipmentException", 1, DateTimeOffset.UtcNow,
+            CorrelationId: shipmentId.ToString(), CausationId: null,
+            BranchId: Guid.NewGuid().ToString(), Payload: payload);
+
+        await consumer.HandleAsync(envelope);
+
+        var row = await pc.Notifications.AsNoTracking()
+            .FirstAsync(n => n.NotificationType == "ShipmentException"
+                             && n.Title.Contains(shipmentId.ToString()));
+        Assert.Equal($"Shipment {shipmentId} flagged Exception", row.Title);
+        Assert.Contains("beyond 7-day window", row.Body);
+        Assert.Equal($"/api/v1/shipping/shipments/{shipmentId}", row.Link);
+        Assert.Null(row.UserId);
+
+        await pc.Notifications.Where(n => n.Id == row.Id).ExecuteDeleteAsync();
     }
 
     /// <summary>Adapter that records how often it was actually called.</summary>

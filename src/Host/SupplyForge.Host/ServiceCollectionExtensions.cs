@@ -402,6 +402,10 @@ public static class ServiceCollectionExtensions
         // creation) — the dispatcher invokes every matching consumer.
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
             SupplyForge.Host.Integrations.ShippingDispatchedConsumer>();
+        // SHIP-1 INC4: SHP-023 notify leg — broadcast notification on
+        // ShipmentException outbox events.
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShipmentExceptionNotificationConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();
