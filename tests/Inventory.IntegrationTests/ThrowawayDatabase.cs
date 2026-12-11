@@ -41,20 +41,36 @@ internal static class ThrowawayDatabase
 
     public static async Task CreateAsync(string dbName)
     {
-        try
+        // SHIP-1 PART 0 hardening: CREATE DATABASE exceeded the default 30s
+        // command timeout under parallel test load (FULFILL-1 flake in the
+        // PLT_052 template build). Explicit 120s timeout + bounded retry on
+        // SqlException; the cleanup between attempts drops a timed-out
+        // CREATE (which can still complete server-side) so the retry starts
+        // clean and a failed create never leaks.
+        for (var attempt = 1; ; attempt++)
         {
-            await using var master = new SqlConnection(MasterConnectionString());
-            await master.OpenAsync();
-            await using var cmd = master.CreateCommand();
-            cmd.CommandText = $"CREATE DATABASE [{dbName}]";
-            await cmd.ExecuteNonQueryAsync();
-        }
-        catch
-        {
-            // A timed-out CREATE can still complete server-side. Drop now so
-            // a failed create never leaks, then surface the original error.
-            await CleanupAfterFailedInitializeAsync(dbName);
-            throw;
+            try
+            {
+                await using var master = new SqlConnection(MasterConnectionString());
+                await master.OpenAsync();
+                await using var cmd = master.CreateCommand();
+                cmd.CommandText = $"CREATE DATABASE [{dbName}]";
+                cmd.CommandTimeout = 120;
+                await cmd.ExecuteNonQueryAsync();
+                return;
+            }
+            catch (SqlException) when (attempt < 3)
+            {
+                await CleanupAfterFailedInitializeAsync(dbName);
+                await Task.Delay(TimeSpan.FromSeconds(attempt));
+            }
+            catch
+            {
+                // A timed-out CREATE can still complete server-side. Drop now so
+                // a failed create never leaks, then surface the original error.
+                await CleanupAfterFailedInitializeAsync(dbName);
+                throw;
+            }
         }
     }
 

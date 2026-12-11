@@ -75,3 +75,73 @@ Goal: bring the existing repo to a verified, internally consistent state before 
 
 **A1-4 Part 1 done 2026-11-24** (warehouses + storage locations: entities, mappings, migration **file only** `20261124181017_A1WarehousesLocations`, unit + 12 integration tests on throwaway DBs; build 0/0; full suite green ×2; **committed and pushed as 93b28c0**; Part 2 branch scope not started). Pending, in order: **D0 documentation + read-only investigation closed 2026-11-23** (`docs/DATABASE-GUIDE.md`; parallelism findings in §12; **docs only — no source, test or config changed**) → **A0-9 login-enumeration hardening closed 2026-11-23** (`3270b93`) → **R0 repository tidy-up closed 2026-11-23** (`8dbf1ab`) → **A1-3 partners + shared master closed 2026-11-24** (DB-first working style: plan → owner approval → code → tests → docs) → **A1-4 Part 1 committed 2026-11-24 (93b28c0); Part 2 next after Q-E** …A1-9 per `docs/A1-PROGRESS.md` §1 (A1-1/A1-2 committed in `704b665`). Owner decisions still open before their slices: **ADR-007** (approval engine → the INV-041 gate item), **ADR-011** (logo-upload gate item), **OD-03/TD-5** (WAC reversal eligibility), PLT-013 migration approval, Q-5 email-in-P1 before B4, **Q7 placement of MD-003 (proposal: A1-9 — awaiting the owner, `docs/A1-PROGRESS.md` §1b)**. **B4/DM-3 is settled:** the owner accepted Guid surrogate keys on 2026-11-24 (Decision Register **PA-18**, DM-3 amendment). Q-3 branch codes/names are placeholders until answered.
 
+
+---
+
+### SHIP-1 PART 0 rotation (2026-12-11) — closed-slice bullets moved verbatim from HANDOFF §2
+
+- B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
+  wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
+  Process/Retry with the 7-day retention; claim read `AsNoTracking`.
+- TEST-HYGIENE-1 (committed `03c56e8`/`7370cc6`): root cause of leaked throwaway
+  DBs was (1) xUnit skips `DisposeAsync` when `InitializeAsync` throws —
+  44 classes created in Initialize, dropped only in Dispose; (2) per-method
+  classes called `CreateAsync` outside `try` (~52 sites); (3) 7/8
+  `DropAsync` copies lacked `ClearAllPools`/DB_ID guard. Fix: identical
+  canonical core in all 8 `ThrowawayDatabase.cs` copies (failure-atomic
+  Create, guarded/logged Drop, cleanup helpers), InitializeAsync
+  cleanup wrappers on all 44 classes, one `NFR_050_Dispose_...` probe test
+  per project (8). Leaked DBs measured by `scripts/cleanup-throwaway-dbs.sh`
+  dry-run: **0 before → 0 after** the full test-all run (zero new leaks).
+  Incidental fix: `CustomerPaymentIntegrationTests` captured one
+  `UtcNow` per same-key test (two evaluations hashed differently —
+  pre-existing flake, passed 2/5 before, 5/5 after). No production code.
+- NEXT-SLICE-DISCOVERY (2026-12-10): `docs/NEXT-SLICE-PROPOSAL.md` evaluates
+  candidates A–F against src/tests. Recommendation: AUDIT-READ-1
+  (PLT-041/045/043 + scoped PLT-076), 3 increments, no migration. B3 stays
+  blocked on missing publisher events; SAL-042/044/051 blocked on D-14.
+  Matrix rows PLT-041/INV-081/NFR-042/NFR-061 overstate — flagged in proposal.
+- AUDIT-READ-1 inc. 1–3 COMPLETE (committed `dc97869`/`08fb802`, pushed):
+  inc. 1 `IAuditQuery` + `AuditQueryService` (branch-scoped BRN fail-closed,
+  PLT-041 filters, PLT-076 paging, PLT-044 read redaction); inc. 2
+  `AuditChangeMap` helper (PLT-043) + writer stamps ambient
+  CorrelationId (PLT-040); inc. 3 `platform.audit.read` permission
+  (admin-only grant = agent default, Decision Register TD-11) +
+  `GET /api/v1/audit` endpoint (400/404 ProblemDetails, AuditReadPolicy).
+  No migration. Evidence: `docs/A0-PROGRESS.md` AUDIT-READ-1 sections.
+- CLEANUP-BATCH-1 COMPLETE (committed, three commits): INV-011 periodic
+  `StockReconciliationWorker` in Host (hourly default, system scope,
+  log-only; +3 tests); CI gains format-verify + Host container-build steps
+  (NFR-042/061; local docker build exit 0); traceability matrix rows
+  PLT-041/045/022 → Complete, PLT-043/076 → Partial, INV-011 → Complete,
+  INV-081 → Missing deferred to B3/RPT-020 (owner decision 2026-12-10 in
+  Decision Register §7). Evidence: `docs/A1-PROGRESS.md` +
+  `docs/A0-PROGRESS.md` CLEANUP-BATCH-1 sections. Proposal Q3–Q6 closed;
+  Q2 (B3 publisher events) still open.
+- D14-ACCEPT-1 COMPLETE (2026-12-10, owner-approved design §13 (1)–(5)):
+  poster wide sorted lock before single-row when backorders pending (flag
+  ON); shared `DeadlockRetry` ambient-first + fresh-scope whole-TXN 1205
+  replay at all poster-caller owners (Inventory + Inbound) with branch-scope
+  propagation; fail-closed consume guard; 7 new deterministic tests (brief
+  §12.2/5/6/8/9/12 — real forced 1205 included). §12.15 pick DEFERRED
+  (Fulfillment empty, SAL-041 wiring unapproved). Flag remains OFF; no
+  migration. Evidence: brief §16, `docs/A1-PROGRESS.md` D14-ACCEPT-1,
+  Decision Register 2026-12-10 row; logs `/tmp/test-run-100…115-*.txt`.
+  Traceability INV-020/021/022/023/025/026 → Complete, INV-024 → Partial.
+- SAL-RESERVE-1 COMPLETE (2026-12-10): PART 0 debt check (§12.1–14 mapped,
+  0 skipped, §12.2/§12.9 strict legs written); SAL-044 selection (agent-default
+  rule, warehouse persisted per line); SAL-041 confirm reservation in the
+  credit TXN (MOD-12, FIFO by ConfirmedAt); SAL-042 backorder + cancel-line;
+  SAL-052/INV-025 cancel release + re-allocation; flag-OFF fail-closed;
+  Finance MOD-12 concurrent-first-reserve retry fix; flag flipped ON.
+  Evidence: `docs/A3-PROGRESS.md`; Register 2026-12-10 SAL-RESERVE-1 row.
+- FULFILL-1 COMPLETE (2026-12-11, owner approvals 2026-12-10): PART 0 Finance
+  2627 retry proven insert-or-get (gated test, no prod change); INC1 module
+  skeleton + file-only Fulfillment migration; INC2 create-from-reservations +
+  claim; INC3 INV-024 pick transition (§12.15 closed; Inventory pick-qty
+  migration used the one other-module slot); INC4 pack + dispatch TXN1
+  (consume/Sales-advance/`ShipmentDispatched` outbox) + SAL-051 guard;
+  INC5 HTTP endpoints + permission seed (CompanyAdmin-only agent default).
+  SHP-010 shipment row deferred (migration budget — outbox handoff only).
+  Evidence: `docs/A4-PROGRESS.md`; Register 2026-12-10/11 FULFILL-1 rows;
+  traceability INV-024→Complete, FUL→Partial, SHP→Partial.

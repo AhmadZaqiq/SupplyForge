@@ -17,117 +17,38 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-11T05:04:39Z
-- Active agent: none
+- Last refreshed: 2026-12-11T10:25:54Z (SHIP-1 PART 0)
+- Active agent: Kilo (Muse Ember)
+- Current branch: `fix/d14-inert-by-default` at `10e6717` (FULFILL-1 complete);
+  SHIP-1 PART 0 commit carries this rotation. HEAD == origin `10e6717` at start.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Current branch: `fix/d14-inert-by-default` at `9bdf344` (FULFILL-1 INC5):
-  PART 0 `4aeebe4`, INC1 `c02e2f6`, INC2 `08b64d0`, INC3 `744b932`,
-  INC4 `4b51ab1`, INC5 `9bdf344`, plus this docs commit (HANDOFF rides last
-  per owner rule); HEAD == origin after checkpoint push. Clean tree.
-- Branch `fix/plt-032-failclosed`: at `1c4656d`
-  (`feat: B1 Finance invoice generation + B2 Finance AP/AR depth, Procurement A2, Inbound module`),
-  not merged to `main`.
-- Branch `wip/checkpoint-2026-12-08`: at `1c4656d`
-  (created from `fix/plt-032-failclosed` HEAD).
-- Build: **0 errors** (16 pre-existing NU1903 restore-audit warnings) —
-  verified 2026-12-11 (FULFILL-1 INC5).
-- Format: `dotnet format SupplyForge.slnx --verify-no-changes` exit 0
-  — verified 2026-12-11.
-- Migrations: all modules apply from scratch
-  (`AllMigrationsApplyFromScratchTests` 1/1 in PlatformCore.IntegrationTests);
-  SAL-RESERVE-1 added ONE additive file-only Sales migration
-  (`20261210215332_SalesLineChosenWarehouse`, nullable `WarehouseId`).
-  FULFILL-1 added TWO file-only migrations within the owner-approved budget:
-  `20261210235054_A4InitialFulfillment` (new `fulfillment` schema) and
-  `20261211013139_ReservationPickTransition` (Inventory pick quantities).
-  None ever applied to the dev DB (throwaway test DBs only).
-- Current focus: A4 Fulfillment P1 — FULFILL-1 complete: Fulfillment module
-  built (pick-task creation from reservations, claim, INV-024 pick
-  Storage→Staging, short-pick backorder, pack, dispatch TXN1 with
-  `ShipmentDispatched` outbox, SAL-051 cancel guard, HTTP surface +
-  CompanyAdmin-only permission seed). `Inventory:Reservation:Enabled` remains
-  ON by default. FIN-020 `CustomerInvoice` blocked.
-- Tests (measured 2026-12-11, `scripts/test-all.sh` exit 0, 18 projects):
-  **1165/1165 passed** (Unit 484 + Architecture 22 + Integration 659), flag ON.
-  After SAL-RESERVE-1 (1109): +56 FULFILL-1 (Finance gated 2627 test,
-  Fulfillment integration 20, Inventory pick legs, SEC-13 ×20 + INT-052 ×10
-  auth-matrix rows). Leaks 0→0 (one SQL-timeout flake in throwaway-DB creation
-  passed on isolated rerun).
-- B1-CLOSEOUT-2 (committed `80e9268`/`bda255e`): IDEM-06/07 retention-aware
-  wait-and-replay claim `TryClaimOrReplayWithRetentionAsync` used by invoice
-  Process/Retry with the 7-day retention; claim read `AsNoTracking`.
-- TEST-HYGIENE-1 (committed `03c56e8`/`7370cc6`): root cause of leaked throwaway
-  DBs was (1) xUnit skips `DisposeAsync` when `InitializeAsync` throws —
-  44 classes created in Initialize, dropped only in Dispose; (2) per-method
-  classes called `CreateAsync` outside `try` (~52 sites); (3) 7/8
-  `DropAsync` copies lacked `ClearAllPools`/DB_ID guard. Fix: identical
-  canonical core in all 8 `ThrowawayDatabase.cs` copies (failure-atomic
-  Create, guarded/logged Drop, cleanup helpers), InitializeAsync
-  cleanup wrappers on all 44 classes, one `NFR_050_Dispose_...` probe test
-  per project (8). Leaked DBs measured by `scripts/cleanup-throwaway-dbs.sh`
-  dry-run: **0 before → 0 after** the full test-all run (zero new leaks).
-  Incidental fix: `CustomerPaymentIntegrationTests` captured one
-  `UtcNow` per same-key test (two evaluations hashed differently —
-  pre-existing flake, passed 2/5 before, 5/5 after). No production code.
-- NEXT-SLICE-DISCOVERY (2026-12-10): `docs/NEXT-SLICE-PROPOSAL.md` evaluates
-  candidates A–F against src/tests. Recommendation: AUDIT-READ-1
-  (PLT-041/045/043 + scoped PLT-076), 3 increments, no migration. B3 stays
-  blocked on missing publisher events; SAL-042/044/051 blocked on D-14.
-  Matrix rows PLT-041/INV-081/NFR-042/NFR-061 overstate — flagged in proposal.
-- AUDIT-READ-1 inc. 1–3 COMPLETE (committed `dc97869`/`08fb802`, pushed):
-  inc. 1 `IAuditQuery` + `AuditQueryService` (branch-scoped BRN fail-closed,
-  PLT-041 filters, PLT-076 paging, PLT-044 read redaction); inc. 2
-  `AuditChangeMap` helper (PLT-043) + writer stamps ambient
-  CorrelationId (PLT-040); inc. 3 `platform.audit.read` permission
-  (admin-only grant = agent default, Decision Register TD-11) +
-  `GET /api/v1/audit` endpoint (400/404 ProblemDetails, AuditReadPolicy).
-  No migration. Evidence: `docs/A0-PROGRESS.md` AUDIT-READ-1 sections.
-- CLEANUP-BATCH-1 COMPLETE (committed, three commits): INV-011 periodic
-  `StockReconciliationWorker` in Host (hourly default, system scope,
-  log-only; +3 tests); CI gains format-verify + Host container-build steps
-  (NFR-042/061; local docker build exit 0); traceability matrix rows
-  PLT-041/045/022 → Complete, PLT-043/076 → Partial, INV-011 → Complete,
-  INV-081 → Missing deferred to B3/RPT-020 (owner decision 2026-12-10 in
-  Decision Register §7). Evidence: `docs/A1-PROGRESS.md` +
-  `docs/A0-PROGRESS.md` CLEANUP-BATCH-1 sections. Proposal Q3–Q6 closed;
-  Q2 (B3 publisher events) still open.
-- D14-ACCEPT-1 COMPLETE (2026-12-10, owner-approved design §13 (1)–(5)):
-  poster wide sorted lock before single-row when backorders pending (flag
-  ON); shared `DeadlockRetry` ambient-first + fresh-scope whole-TXN 1205
-  replay at all poster-caller owners (Inventory + Inbound) with branch-scope
-  propagation; fail-closed consume guard; 7 new deterministic tests (brief
-  §12.2/5/6/8/9/12 — real forced 1205 included). §12.15 pick DEFERRED
-  (Fulfillment empty, SAL-041 wiring unapproved). Flag remains OFF; no
-  migration. Evidence: brief §16, `docs/A1-PROGRESS.md` D14-ACCEPT-1,
-  Decision Register 2026-12-10 row; logs `/tmp/test-run-100…115-*.txt`.
-  Traceability INV-020/021/022/023/025/026 → Complete, INV-024 → Partial.
-- SAL-RESERVE-1 COMPLETE (2026-12-10): PART 0 debt check (§12.1–14 mapped,
-  0 skipped, §12.2/§12.9 strict legs written); SAL-044 selection (agent-default
-  rule, warehouse persisted per line); SAL-041 confirm reservation in the
-  credit TXN (MOD-12, FIFO by ConfirmedAt); SAL-042 backorder + cancel-line;
-  SAL-052/INV-025 cancel release + re-allocation; flag-OFF fail-closed;
-  Finance MOD-12 concurrent-first-reserve retry fix; flag flipped ON.
-  Evidence: `docs/A3-PROGRESS.md`; Register 2026-12-10 SAL-RESERVE-1 row.
-- FULFILL-1 COMPLETE (2026-12-11, owner approvals 2026-12-10): PART 0 Finance
-  2627 retry proven insert-or-get (gated test, no prod change); INC1 module
-  skeleton + file-only Fulfillment migration; INC2 create-from-reservations +
-  claim; INC3 INV-024 pick transition (§12.15 closed; Inventory pick-qty
-  migration used the one other-module slot); INC4 pack + dispatch TXN1
-  (consume/Sales-advance/`ShipmentDispatched` outbox) + SAL-051 guard;
-  INC5 HTTP endpoints + permission seed (CompanyAdmin-only agent default).
-  SHP-010 shipment row deferred (migration budget — outbox handoff only).
-  Evidence: `docs/A4-PROGRESS.md`; Register 2026-12-10/11 FULFILL-1 rows;
-  traceability INV-024→Complete, FUL→Partial, SHP→Partial.
-- Next action: owner picks the next slice. Remaining approved-scope items:
-  SHP-010 shipment row (needs a new migration approval), FUL-036…038 P1B
-  invoice link (B1 consumer exists), FIN-020 brief. Still blocked on owner
-  decisions: OD-05/ADR-019 (SAL-061 credit override), ADR-007 (approval
-  engine), B-12 (HTTP permission matrix). Merge to main not approved.
+- Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
+  Inbound module), not merged to `main`.
+- Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
+- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-11.
+- Tests baseline (2026-12-11): `scripts/test-all.sh` exit 0, 18 projects,
+  1165/1165 (Unit 484 + Architecture 22 + Integration 659). Leaks 0.
+- Current focus: SHIP-1 — P1 Shipping (SHP-010…032 as PRD marks P1) consuming
+  Fulfillment's `ShipmentDispatched` outbox event. PART 0 (this commit):
+  HANDOFF rotation + throwaway-DB CREATE timeout hardening.
+  Plan: `docs/SHIP-1-PLAN.md`.
+- Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
+  NONE applied to the dev DB. Approval-tracked file-only pending (5):
+  `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
+  `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
+  `inventory/ReservationPickTransition`.
+  Read-only dev-DB history check 2026-12-11: only schemas integrations/inventory/
+  master_data/platform exist there (partially applied); earlier module migrations
+  are also unapplied on that DB — full enumeration in `docs/SHIP-1-PROGRESS.md`.
+- Next action: SHIP-1 PLAN, then INC1 (Shipment schema/migration + idempotent
+  `ShipmentDispatched` consumer). Open owner decisions: OD-05/ADR-019 (SAL-061),
+  ADR-007 (approval engine), B-12 (HTTP permission matrix), FIN-020 brief.
+  Merge to main not approved.
 
 ### 2a. History archive pointer
-Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09) moved
-verbatim to `docs/HANDOFF-ARCHIVE.md` (history, not current state;
-append-only at rotation).
+Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
+SHIP-1 PART 0 rotation of closed-slice bullets on 2026-12-11) lives verbatim in
+`docs/HANDOFF-ARCHIVE.md` (history, not current state; append-only at rotation).
 Current state is this §2 only. Read the archive only when §2 links to an entry.
 
 ## 3. Environment
