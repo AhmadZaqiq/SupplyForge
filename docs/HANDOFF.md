@@ -17,11 +17,12 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-11T15:52:04Z (SHIP-1 complete)
+- Last refreshed: 2026-12-14T19:09:53Z (FIN-020-PLAN complete, planning only)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
-  this docs commit is HEAD (== origin at checkpoint).
+  `a74aedf` == origin at FIN-020 planning start. Uncommitted at refresh:
+  `docs/FIN-020-PLAN.md` (new) + this §2 refresh. No code/tests/migrations.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
@@ -33,6 +34,13 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
   Fulfillment `ShipmentDispatched`; HTTP `/api/v1/shipping` (15 endpoints);
   evidence `docs/SHIP-1-PROGRESS.md`, plan `docs/SHIP-1-PLAN.md`.
+- FIN-020-PLAN (2026-12-14, planning only): `docs/FIN-020-PLAN.md` — evidence
+  per FIN-020…030, upstream-data gap check, 4 increments (schema/snapshot/
+  generation+Failed+retry-key/allocation), owner decisions D1–D11 in plan §7.
+  Key findings: no `CustomerInvoice` entity; Finance consumer drops payload
+  lines; price/tax/discount absent from `ShipmentDispatched` payload; no
+  Customer/SO→PaymentTerm link for FIN-021 due date; §7 items 1–3 still open,
+  item 4 (retention) already resolved 2026-12-10. No coding approved yet.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
   NONE applied to the dev DB. Approval-tracked file-only pending (6):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
@@ -40,11 +48,15 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking`.
   Full read-only dev-DB enumeration (30 pending of 45 files) in
   `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
+  FIN-020-PLAN proposes future file-only migrations (1 Finance, +1 MasterData
+  only if decision D5 approved); none created by planning.
 - Next action: owner review of SHIP-1 agent defaults (permissions
   CompanyAdmin-only, Idempotency-Key on POSTs except overdue sweep,
-  Delivered-only-with-proof, 7-day SHP-023 window). No next slice approved.
+  Delivered-only-with-proof, 7-day SHP-023 window) and of FIN-020-PLAN
+  decisions D1–D11. No next slice coding approved.
   Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
-  B-12 (HTTP permission matrix), FIN-020 brief. Merge to main not approved.
+  B-12 (HTTP permission matrix), ADR-013/ADR-014 acceptance (FIN-020 D1/D2).
+  Merge to main not approved.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
