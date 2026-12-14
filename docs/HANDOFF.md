@@ -17,19 +17,30 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-14T19:09:53Z (FIN-020-PLAN complete, planning only)
+- Last refreshed: 2026-12-14T21:47:29Z (FIN-020 INC1 complete)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
-  `a74aedf` == origin at FIN-020 planning start. Uncommitted at refresh:
-  `docs/FIN-020-PLAN.md` (new) + this §2 refresh. No code/tests/migrations.
+  `d15c51a` (FIN-020 plan docs); FIN-020 INC1 code commit `5e12d1b`;
+  this docs commit is HEAD (== origin after push). Migration file-only,
+  NOT applied to dev DB.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
-- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-11.
-- Tests baseline (2026-12-11): `scripts/test-all.sh` exit 0, 18 projects,
-  1231/1231 (baseline at SHIP-1 start 1165; +66). Leaks 0.
+- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-14.
+- Tests (2026-12-14, FIN-020 INC1): `scripts/test-all.sh` exit 0, 18 projects,
+  1249/1249 (1231 baseline +18 INC1); `AllMigrationsApplyFromScratchTests`
+  1/1; leaks dry-run COUNT=0. One prior suite run failed Finance 2/88 on the
+  new CHECK (fixed seeds, below); clean gate then passed in a single run.
+- Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
+  `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
+  "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
+  with `SqlException: Execution Timeout Expired` (193/194 passed). Passed
+  194/194 alone (5m32s) and in the background suite (6m04s); unrelated to
+  FIN-020. Leak rule (owner 2026-12-14): `cleanup-throwaway-dbs.sh` dry-run
+  only — never drop any database without explicit owner approval (two
+  2026-12-14 throwaway leaks were dropped with `--apply` before this rule; none since).
 - Current focus: none active. SHIP-1 complete: P1A Shipping built
   (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
   Fulfillment `ShipmentDispatched`; HTTP `/api/v1/shipping` (15 endpoints);
@@ -40,22 +51,34 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Key findings: no `CustomerInvoice` entity; Finance consumer drops payload
   lines; price/tax/discount absent from `ShipmentDispatched` payload; no
   Customer/SO→PaymentTerm link for FIN-021 due date; §7 items 1–3 still open,
-  item 4 (retention) already resolved 2026-12-10. No coding approved yet.
+  item 4 (retention) already resolved 2026-12-10. Owner approved D1–D11
+  2026-12-14 (Register §1/§7, ADR-013/014 Accepted; D5 fallback 30 days).
+- FIN-020 INC1 complete (2026-12-14, uncommitted): `CustomerInvoice`(+Line,
+  FIN-022 enum, Overdue derived), `InvoiceGenerationLine` snapshot,
+  `CustomerPaymentAllocation` entities; FinanceDbContext CHECKs incl.
+  `CK_InvoiceGeneration_Succeeded_HasInvoice`, unique DispatchId +
+  InvoiceNumber, branch scope; ONE file-only Finance migration
+  `FIN020CustomerInvoiceSchema` (not applied). Tests: FIN_022 unit,
+  FIN_020/021/022/027/028/030 integration schema. Existing FIN_037/FIN_039
+  integration seeds fixed for the new CHECK. INC2 NOT started.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
-  NONE applied to the dev DB. Approval-tracked file-only pending (6):
+  NONE applied to the dev DB. Approval-tracked file-only pending (7):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
   `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
-  `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking`.
+  `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking` ·
+  `finance/FIN020CustomerInvoiceSchema` (FIN-020 INC1, 2026-12-14).
   Full read-only dev-DB enumeration (30 pending of 45 files) in
   `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
-  FIN-020-PLAN proposes future file-only migrations (1 Finance, +1 MasterData
-  only if decision D5 approved); none created by planning.
-- Next action: owner review of SHIP-1 agent defaults (permissions
-  CompanyAdmin-only, Idempotency-Key on POSTs except overdue sweep,
-  Delivered-only-with-proof, 7-day SHP-023 window) and of FIN-020-PLAN
-  decisions D1–D11. No next slice coding approved.
+  FIN-020 INC1 migration created file-only (not applied); D5 MasterData
+  migration approved for its own increment, not yet created. Before applying
+  `FIN020CustomerInvoiceSchema` anywhere: check for legacy
+  `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
+- Next action: FIN-020 INC2 (dispatch snapshot capture) awaiting owner
+  go-ahead — do not start without it. Owner review of SHIP-1 agent defaults
+  (permissions CompanyAdmin-only, Idempotency-Key on POSTs except overdue sweep,
+  Delivered-only-with-proof, 7-day SHP-023 window) still open.
   Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
-  B-12 (HTTP permission matrix), ADR-013/ADR-014 acceptance (FIN-020 D1/D2).
+  B-12 (HTTP permission matrix). ADR-013/ADR-014 Accepted 2026-12-14.
   Merge to main not approved.
 
 ### 2a. History archive pointer

@@ -21,8 +21,8 @@
 | ADR-009 | API keys with scopes | Required A0 (`11`, INT-050) | Accepted 2026-11-16 | **Accepted — `X-Api-Key` frozen** |
 | ADR-010 | (Not specified in PRD reads) | Unknown | — | — |
 | ADR-011 | Logo scope narrow + SEC-50/INT-005 → P2 justification | Referenced `11` | **Proposed** (ADR/ADR-011.md drafted 2026-12-06) | A1/P2 |
-| ADR-013 | Dispatch remains billable (dispatch-then-cancel) | Resolved Q-14 | **Proposed** (ADR/ADR-013.md drafted 2026-12-06) | Before B1 |
-| ADR-014 | Currency / USD scale 2 | **DONE** NFR-043(11) | **Proposed** (ADR/ADR-014.md drafted 2026-12-06; records in-force default) | Needed before money code |
+| ADR-013 | Dispatch remains billable (dispatch-then-cancel) | Resolved Q-14 | **Accepted 2026-12-14** (ADR/ADR-013.md; owner FIN-020 plan D1) | **Accepted** |
+| ADR-014 | Currency / USD scale 2 | **DONE** NFR-043(11) | **Accepted 2026-12-14** (ADR/ADR-014.md; owner FIN-020 plan D2; records in-force default) | **Accepted** |
 | ADR-015 | PO cancel/revised → inbound | Referenced INB-004/005 | **Proposed** (ADR/ADR-015.md drafted 2026-12-06) | A2 |
 | ADR-016 | PRC-055 invoiced counters activate B2 | Referenced `11` | **Proposed** (ADR/ADR-016.md drafted 2026-12-06) | A2/B2 |
 | ADR-017…019 | Proposals only | `00` rule 1 | Not accepted decisions | Stop-and-ask |
@@ -48,7 +48,7 @@
 
 | ID | Status | Default / note | Decide by |
 |---|---|---|---|
-| Q-1 | Default in force | USD scale 2 (TD-1, ADR-014); locale Open-PO | Before B2 |
+| Q-1 | Default in force; ADR-014 **Accepted 2026-12-14** | USD scale 2 (TD-1, ADR-014); locale Open-PO | Before B2 |
 | Q-2 | Open-PO | Tax/legal config only; not P1-blocking | Before real deployment |
 | Q-3 | Open-PO | Placeholder branch names OK until seed | Before demo seed |
 | Q-4 | Resolved | Agreements & customer returns stay P2 | — |
@@ -61,7 +61,7 @@
 | Q-11 | Open (future) | Cross-branch relax; P1B uses TD-8 `finance.payment.cross_branch` | Non-blocking |
 | Q-12 | Default in force | No WAC true-up (TD-4) | Before B2 |
 | Q-13 | Default in force | No Adjustment→Returns in P1 (TD-7) | Before B3 |
-| Q-14 | Resolved for P1 | Dispatch stays billable (ADR-013) | PO override until B1 start |
+| Q-14 | Resolved for P1; ADR-013 **Accepted 2026-12-14** | Dispatch stays billable (ADR-013; owner FIN-020 D1) | PO override until B1 start |
 
 ---
 
@@ -95,7 +95,7 @@
 |---|---|
 | ~~PO acceptance of ADR-001…006, 008, 009~~ | **Done 2026-11-16** — M0 unblocked |
 | ~~ADR-004 topic confirmation~~ | **Done — Identity** |
-| ADR-007, 011, 013, 014, 015, 016 | Later slices / money |
+| ADR-007, 011, 015, 016 (ADR-013/014 Accepted 2026-12-14, FIN-020 D1/D2) | Later slices / money |
 | Env: SQL Server 2022 via Compose approved; migrations on **local Docker DB only** allowed | M0-2 / M0-3 |
 | ~~Baseline git commit~~ | **Resolved 2026-11-18** — commit/push allowed only per explicit owner approval (aligns with HANDOFF and AGENTS) |
 
@@ -131,6 +131,7 @@
 | 2026-12-11 | **SHIP-1 owner approvals (P1 Shipping):** (a) implement P1 Shipping — SHP-010 shipment record + SHP-011…032 as the PRD marks P1 — consuming Fulfillment's `ShipmentDispatched` outbox event (idempotent consumer, MOD rules, contracts only); (b) up to TWO additive file-only migrations (Shipping, plus one other module only if strictly needed), never applied to the dev DB; (c) HTTP endpoints the PRD requires for P1 shipping, existing permission/policy pattern, role grants most restrictive (TD-11 pattern) recorded as agent default. NOT approved: anything depending on OD-05/ADR-019, ADR-007 or B-12 (skip + record); real carrier/external API calls (existing Integrations contracts only; stub/adapter boundary if needed); package changes; merge to main; applying migrations. |
 | 2026-12-11 | **SHIP-1 complete (A4 Shipping P1A built):** PART 0 HANDOFF rotation + throwaway-DB hardening `5879cd6`; Register+plan `96d82ef`; INC1 shipment record from `ShipmentDispatched` — idempotent consumer, `Shipment.DispatchId` UNIQUE, file-only migration `20261211112326_A4B2ShipmentsTracking` (one of two approved slots used; second unused) `67d85db`; INC2 lifecycle/tracking/delivery (SHP-011/013/014/020/021/022/023-sweep/030/031/032, Sales `(Shipped, Delivered)` advance) `4b99fd3`; INC3 HTTP surface (15 endpoints `/api/v1/shipping`, `shipping.shipment.read/manage` + `shipping.carrier.manage`, CompanyAdministrator-only seed, auth matrix +15 rows) `ba08599`; INC4 SHP-023 notify leg (`ShipmentExceptionNotificationConsumer` → broadcast notification, no migration) `a46f7ab`. Verified: build 0 errors, format 0, Architecture 22/22, scratch 1/1, `test-all.sh` exit 0 1231/1231 (18 projects; baseline 1165), leaks 0; no migration applied to the dev DB (full read-only enumeration of 30 pending dev-DB migrations in `docs/SHIP-1-PROGRESS.md`). Agent defaults (owner review): permissions Company-Administrator-only (TD-11); `Idempotency-Key` mandatory on POSTs except the overdue sweep; Delivered only via confirm-delivery with proof; forward-rank-only tracking advance; SHP-023 window 7 days, sweep via endpoint (no P1 worker), crash-redelivery may duplicate the broadcast; shipping cost >2dp rejected, never changes stock value; cancel only before pickup. Deferred: P2 SHP-002/003/012/024/033 + automated carrier adapters/webhooks, P3 SHP-034, OD-05/ADR-019 + ADR-007 + B-12 dependents, FIN-020 brief, merge to main. SHP-001 Complete in P1 manual form (no credential fields exist; encryption leg applies with P2 adapters). Evidence: `docs/SHIP-1-PROGRESS.md`. |
 | 2026-12-10 | **Owner decision (CLEANUP-BATCH-1 / proposal Q6): INV-081 has no implementation** — verified no stock-valuation code exists in Inventory (the traceability row previously claimed Complete). INV-081 is recorded **Missing — deferred to B3 (RPT-020 stock level/value read model)**; no standalone Inventory valuation query will be built. Same batch: AUDIT-READ-1 committed (`dc97869`, `08fb802`); traceability rows PLT-041/045/022 corrected to Complete, PLT-043/PLT-076 to Partial (rows PLT-045/PLT-076 were absent and are added); INV-011 completed with the periodic `StockReconciliationWorker`; NFR-042/NFR-061 completed via CI format + container-build steps. |
+| 2026-12-14 | **FIN-020 plan D1–D11 approved (INC1 authorized):** owner approved `docs/FIN-020-PLAN.md` decisions D1–D11. **ADR-013 Accepted** (D1), **ADR-014 Accepted** (D2). D5: optional `Customer.PaymentTermId` (separate MasterData file-only migration approved for its increment) with **30-day due-date fallback** when unset (supersedes the plan's DueDays=0 recommendation). D8 condition: final partial invoice absorbs rounding remainder so Σ invoices = SO total exactly; test required in INC3. D4 condition: pre-enrichment events without prices stay `AwaitingInvoice` and must not fail the consumer; test required in INC2. No scope beyond INC1 approved by this entry. |
 
 ---
 
