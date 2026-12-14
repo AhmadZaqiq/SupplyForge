@@ -723,6 +723,10 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
                 BranchId = branchId,
                 CustomerId = Guid.NewGuid(),
                 Status = InvoiceGenerationStatus.Succeeded,
+                // FIN-020 INC1: CK_InvoiceGeneration_Succeeded_HasInvoice
+                // requires the link; the state under test is "valid Succeeded
+                // is excluded from the monitoring queue".
+                CustomerInvoiceId = Guid.NewGuid(),
                 CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
                 UpdatedAt = DateTimeOffset.UtcNow.AddHours(-25),
                 RowVersion = new byte[8],
@@ -890,11 +894,17 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         Assert.Empty(report.Mismatches);
     }
 
+    // FIN-020 INC1: CK_InvoiceGeneration_Succeeded_HasInvoice makes
+    // Succeeded-without-CustomerInvoice unpersistable in SQL Server, so the
+    // false-success mismatch can no longer be seeded here. That branch is
+    // still covered at unit level (InvoiceReconciliationQueryTests.
+    // FIN_039_Reconcile_FlagsSucceededWithoutCustomerInvoice, InMemory).
+    // This integration test asserts the valid state is not a mismatch.
     [Fact]
-    public async Task FIN_039_Integration_Reconcile_SucceededWithoutCustomerInvoice_IsMismatch()
+    public async Task FIN_039_Integration_Reconcile_SucceededWithCustomerInvoice_IsNotMismatch()
     {
         var branchId = Guid.NewGuid();
-        var falseSucceeded = new InvoiceGeneration
+        var succeeded = new InvoiceGeneration
         {
             Id = Guid.NewGuid(),
             DispatchId = Guid.NewGuid(),
@@ -902,12 +912,12 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
             BranchId = branchId,
             CustomerId = Guid.NewGuid(),
             Status = InvoiceGenerationStatus.Succeeded,
-            CustomerInvoiceId = null,
+            CustomerInvoiceId = Guid.NewGuid(),
             CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
             UpdatedAt = DateTimeOffset.UtcNow.AddHours(-5),
             RowVersion = new byte[8],
         };
-        _db.InvoiceGenerations.Add(falseSucceeded);
+        _db.InvoiceGenerations.Add(succeeded);
         await _db.SaveChangesAsync();
 
         var service = new InvoiceReconciliationQueryService(_db);
@@ -916,12 +926,8 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
             DateTimeOffset.UtcNow.AddHours(1));
 
         Assert.Equal(1, report.TotalChecked);
-        Assert.Equal(1, report.MismatchCount);
-        Assert.Single(report.Mismatches);
-        Assert.Equal("Succeeded", report.Mismatches[0].Status);
-        Assert.Equal("missing_customer_invoice", report.Mismatches[0].SkipReason);
-        Assert.Equal("High", report.Mismatches[0].Severity);
-        Assert.Equal(falseSucceeded.DispatchId, report.Mismatches[0].DispatchId);
+        Assert.Equal(0, report.MismatchCount);
+        Assert.Empty(report.Mismatches);
     }
 
     [Fact]

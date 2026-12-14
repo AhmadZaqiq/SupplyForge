@@ -59,6 +59,36 @@ public class CustomerPayment
     public DateTimeOffset UpdatedAt { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+
+    public ICollection<CustomerPaymentAllocation> Allocations { get; set; } = new List<CustomerPaymentAllocation>();
+}
+
+/// <summary>
+/// FIN-030 (P1B): Allocation of a customer payment to a customer invoice.
+/// Partial allocation supported; the unallocated remainder stays on the
+/// payment (FIN-030). Branch snapshot fields record recording vs invoice
+/// owning branch for FIN-047 audit (allocation behavior is FIN-020 INC4).
+/// </summary>
+public class CustomerPaymentAllocation
+{
+    public Guid Id { get; set; }
+
+    public Guid PaymentId { get; set; }
+
+    /// <summary>The customer invoice being paid (FIN-020).</summary>
+    public Guid CustomerInvoiceId { get; set; }
+
+    /// <summary>Branch of the user recording the allocation (snapshot, FIN-047).</summary>
+    public Guid RecordingBranchId { get; set; }
+
+    /// <summary>Owning branch of the allocated invoice (snapshot, FIN-047).</summary>
+    public Guid InvoiceBranchId { get; set; }
+
+    public decimal Amount { get; set; }
+
+    public DateTimeOffset AllocatedAt { get; set; }
+
+    public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }
 
 /// <summary>

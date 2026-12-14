@@ -48,9 +48,9 @@ public class InvoiceGeneration
     /// <summary>
     /// FIN-027 invariant: Succeeded is terminal and is only reachable with a
     /// linked CustomerInvoice. Throws when <see cref="CustomerInvoiceId"/> is
-    /// null instead of silently recording a false success. (A database CHECK
-    /// for Succeeded implies CustomerInvoiceId IS NOT NULL would need a
-    /// migration and owner approval — see docs/B1-PROGRESS.md §4.)
+    /// null instead of silently recording a false success. The database CHECK
+    /// `CK_InvoiceGeneration_Succeeded_HasInvoice` enforces the same rule at
+    /// the SQL level (FIN-020 INC1 migration, owner decision D7).
     /// </summary>
     public void MarkSucceeded()
     {
@@ -99,6 +99,39 @@ public class InvoiceGenerationAttempt
     public string? Error { get; set; }
 
     public DateTimeOffset OccurredAt { get; set; }
+
+    public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+}
+
+/// <summary>
+/// FIN-020 (P1B): Dispatch-line snapshot persisted on the InvoiceGeneration
+/// row from the `ShipmentDispatched` event payload (design note, PRD module
+/// map: Finance persists the dispatch snapshot; it never calls Fulfillment
+/// or Sales contracts for it). Carries dispatched qty plus the frozen Sales
+/// Order line prices needed to build the CustomerInvoice (FIN-021).
+/// </summary>
+public class InvoiceGenerationLine
+{
+    public Guid Id { get; set; }
+
+    public Guid InvoiceGenerationId { get; set; }
+
+    /// <summary>The frozen Sales Order line this dispatched line belongs to.</summary>
+    public Guid SalesOrderLineId { get; set; }
+
+    public Guid ProductId { get; set; }
+
+    /// <summary>Dispatched quantity (event qty only, FIN-020b).</summary>
+    public decimal Qty { get; set; }
+
+    /// <summary>Frozen unit price from the Sales Order line (FIN-021).</summary>
+    public decimal UnitPrice { get; set; }
+
+    /// <summary>Frozen line discount amount from the Sales Order line (FIN-021).</summary>
+    public decimal Discount { get; set; }
+
+    /// <summary>Frozen tax rate percent from the Sales Order line (FIN-021).</summary>
+    public decimal TaxRate { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }

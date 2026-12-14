@@ -45,6 +45,10 @@ public class FinanceDbContext : DbContext
     public DbSet<CreditReservation> CreditReservations => Set<CreditReservation>();
     public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
     public DbSet<CustomerPaymentReversal> CustomerPaymentReversals => Set<CustomerPaymentReversal>();
+    public DbSet<CustomerPaymentAllocation> CustomerPaymentAllocations => Set<CustomerPaymentAllocation>();
+    public DbSet<CustomerInvoice> CustomerInvoices => Set<CustomerInvoice>();
+    public DbSet<CustomerInvoiceLine> CustomerInvoiceLines => Set<CustomerInvoiceLine>();
+    public DbSet<InvoiceGenerationLine> InvoiceGenerationLines => Set<InvoiceGenerationLine>();
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -89,6 +93,12 @@ public class FinanceDbContext : DbContext
             || ChangeTracker.Entries<CreditNoteLine>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<SupplierReturnExpectation>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<CustomerInvoice>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<CustomerInvoiceLine>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<InvoiceGenerationLine>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
         if (!hasBranchOwned)
         {
@@ -115,6 +125,13 @@ public class FinanceDbContext : DbContext
         {
             // Attempts inherit branch scope from their parent InvoiceGeneration;
             // the parent is validated above.
+        }
+
+        foreach (var entry in ChangeTracker.Entries<InvoiceGenerationLine>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            // Snapshot lines inherit branch scope from their parent
+            // InvoiceGeneration; the parent is validated above.
         }
 
         foreach (var entry in ChangeTracker.Entries<ReconciliationMismatch>()
@@ -219,6 +236,30 @@ public class FinanceDbContext : DbContext
         {
             // Reversals inherit branch scope from their original payment.
         }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerInvoice>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!_branchScope.CanAccess(entry.Entity.BranchId))
+            {
+                throw new InvalidOperationException(
+                    "Branch scope rejected: creating or modifying a CustomerInvoice outside the caller's scope (BRN-010).");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerInvoiceLine>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            // Lines inherit branch scope from their parent CustomerInvoice;
+            // the parent is validated above.
+        }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerPaymentAllocation>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            // Allocations inherit branch scope from their parent CustomerPayment;
+            // the parent is validated above.
+        }
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -233,6 +274,10 @@ public class FinanceDbContext : DbContext
                     "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped', 'AwaitingInvoice')");
                 t.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason",
                     "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
+                // FIN-027/OWNER §7 item 3 (owner decision D7): a Succeeded
+                // generation must link its CustomerInvoice at the SQL level.
+                t.HasCheckConstraint("CK_InvoiceGeneration_Succeeded_HasInvoice",
+                    "[Status] <> 'Succeeded' OR [CustomerInvoiceId] IS NOT NULL");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasMaxLength(20).IsRequired()
@@ -264,6 +309,69 @@ public class FinanceDbContext : DbContext
             e.HasOne<InvoiceGeneration>()
                 .WithMany()
                 .HasForeignKey(x => x.InvoiceGenerationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<InvoiceGenerationLine>(e =>
+        {
+            e.ToTable("InvoiceGenerationLine");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Qty).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.UnitPrice).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.Discount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TaxRate).HasColumnType("decimal(18,6)").IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.InvoiceGenerationId);
+            e.HasOne<InvoiceGeneration>()
+                .WithMany()
+                .HasForeignKey(x => x.InvoiceGenerationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CustomerInvoice>(e =>
+        {
+            e.ToTable("CustomerInvoice", t =>
+            {
+                t.HasCheckConstraint("CK_CustomerInvoice_Status_Valid",
+                    "[Status] IN ('Draft', 'Issued', 'PartiallyPaid', 'Paid', 'Void')");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.InvoiceNumber).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Subtotal).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TaxAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.ShippingAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TotalAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired()
+                .HasConversion<string>();
+            e.HasIndex(x => x.BranchId);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => x.SalesOrderId);
+            // FIN-028: at most one customer invoice per dispatch.
+            e.HasIndex(x => x.DispatchId).IsUnique();
+            e.HasIndex(x => x.InvoiceNumber).IsUnique();
+            e.HasQueryFilter(x =>
+                _branchScope.IsSystem ||
+                _branchScope.IsCompanyWide ||
+                (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.BranchId)));
+        });
+
+        modelBuilder.Entity<CustomerInvoiceLine>(e =>
+        {
+            e.ToTable("CustomerInvoiceLine");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Qty).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.UnitPrice).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.Discount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TaxRate).HasColumnType("decimal(18,6)").IsRequired();
+            e.Property(x => x.NetAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TaxAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.TotalAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.InvoiceId);
+            e.HasOne<CustomerInvoice>()
+                .WithMany(x => x.Lines)
+                .HasForeignKey(x => x.InvoiceId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -497,6 +605,24 @@ public class FinanceDbContext : DbContext
             e.HasOne<CustomerPayment>()
                 .WithMany()
                 .HasForeignKey(x => x.OriginalPaymentId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CustomerPaymentAllocation>(e =>
+        {
+            e.ToTable("CustomerPaymentAllocation");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Amount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.PaymentId);
+            e.HasIndex(x => x.CustomerInvoiceId);
+            e.HasOne<CustomerPayment>()
+                .WithMany(x => x.Allocations)
+                .HasForeignKey(x => x.PaymentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<CustomerInvoice>()
+                .WithMany()
+                .HasForeignKey(x => x.CustomerInvoiceId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

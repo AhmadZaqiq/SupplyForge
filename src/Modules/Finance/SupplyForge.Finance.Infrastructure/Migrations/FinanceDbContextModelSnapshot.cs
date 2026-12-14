@@ -232,6 +232,133 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                     b.ToTable("CustomerCreditExposure", "finance");
                 });
 
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerInvoice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DispatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("DueDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("InvoiceDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("InvoiceNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SalesOrderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ShippingAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("DispatchId")
+                        .IsUnique();
+
+                    b.HasIndex("InvoiceNumber")
+                        .IsUnique();
+
+                    b.HasIndex("SalesOrderId");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("CustomerInvoice", "finance", t =>
+                        {
+                            t.HasCheckConstraint("CK_CustomerInvoice_Status_Valid", "[Status] IN ('Draft', 'Issued', 'PartiallyPaid', 'Paid', 'Void')");
+                        });
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerInvoiceLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Discount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("InvoiceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Qty")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SalesOrderLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("TaxRate")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.ToTable("CustomerInvoiceLine", "finance");
+                });
+
             modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPayment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -313,6 +440,45 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_CustomerPayment_Status_Valid", "[Status] IN ('Recorded', 'Reversed')");
                         });
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPaymentAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("AllocatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("CustomerInvoiceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("InvoiceBranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RecordingBranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerInvoiceId");
+
+                    b.HasIndex("PaymentId");
+
+                    b.ToTable("CustomerPaymentAllocation", "finance");
                 });
 
             modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPaymentReversal", b =>
@@ -410,6 +576,8 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_InvoiceGeneration_Skip_Requires_Reason", "([Status] <> 'Skipped') OR ([SkipReason] IS NOT NULL AND [SkipComment] IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_InvoiceGeneration_Status_Valid", "[Status] IN ('NotStarted', 'Pending', 'Succeeded', 'Failed', 'Skipped', 'AwaitingInvoice')");
+
+                            t.HasCheckConstraint("CK_InvoiceGeneration_Succeeded_HasInvoice", "[Status] <> 'Succeeded' OR [CustomerInvoiceId] IS NOT NULL");
                         });
                 });
 
@@ -451,6 +619,46 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_InvoiceGenerationAttempt_Status_Valid", "[Status] IN ('Succeeded', 'Failed', 'Processed')");
                         });
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.InvoiceGenerationLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Discount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("InvoiceGenerationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Qty")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SalesOrderLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("TaxRate")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InvoiceGenerationId");
+
+                    b.ToTable("InvoiceGenerationLine", "finance");
                 });
 
             modelBuilder.Entity("SupplyForge.Finance.Domain.ReconciliationMismatch", b =>
@@ -900,6 +1108,30 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerInvoiceLine", b =>
+                {
+                    b.HasOne("SupplyForge.Finance.Domain.CustomerInvoice", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPaymentAllocation", b =>
+                {
+                    b.HasOne("SupplyForge.Finance.Domain.CustomerInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SupplyForge.Finance.Domain.CustomerPayment", null)
+                        .WithMany("Allocations")
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPaymentReversal", b =>
                 {
                     b.HasOne("SupplyForge.Finance.Domain.CustomerPayment", null)
@@ -910,6 +1142,15 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("SupplyForge.Finance.Domain.InvoiceGenerationAttempt", b =>
+                {
+                    b.HasOne("SupplyForge.Finance.Domain.InvoiceGeneration", null)
+                        .WithMany()
+                        .HasForeignKey("InvoiceGenerationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.InvoiceGenerationLine", b =>
                 {
                     b.HasOne("SupplyForge.Finance.Domain.InvoiceGeneration", null)
                         .WithMany()
@@ -954,6 +1195,16 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
             modelBuilder.Entity("SupplyForge.Finance.Domain.CreditNote", b =>
                 {
                     b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerInvoice", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerPayment", b =>
+                {
+                    b.Navigation("Allocations");
                 });
 
             modelBuilder.Entity("SupplyForge.Finance.Domain.SupplierInvoice", b =>
