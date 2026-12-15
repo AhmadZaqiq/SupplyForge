@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
@@ -434,6 +435,62 @@ public sealed class InvoiceGenerationServiceTests
         Assert.Equal(InvoiceGenerationStatus.Skipped, gen.Status);
         Assert.Equal("non_billable", gen.SkipReason);
         Assert.Equal("Tax-exempt customer", gen.SkipComment);
+    }
+
+    #endregion
+
+    #region FIN-020: Dispatch snapshot validation (INC2)
+
+    private static DispatchLineSnapshot Snapshot(Guid? salesOrderLineId = null, decimal qty = 1m) =>
+        new(salesOrderLineId ?? Guid.NewGuid(), Guid.NewGuid(), qty, 10m, 0m, 8m);
+
+    [Fact]
+    public async Task FIN_020_CreateFromDispatch_EmptySnapshot_Rejected()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateFromDispatchAsync(
+                Guid.NewGuid(), Guid.NewGuid(), branchId, Guid.NewGuid(),
+                Array.Empty<DispatchLineSnapshot>()));
+
+        Assert.Contains("FIN-020", ex.Message);
+        Assert.False(await db.InvoiceGenerations.AnyAsync());
+    }
+
+    [Fact]
+    public async Task FIN_020_CreateFromDispatch_DuplicateSnapshotLine_Rejected()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId));
+        var sharedLineId = Guid.NewGuid();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateFromDispatchAsync(
+                Guid.NewGuid(), Guid.NewGuid(), branchId, Guid.NewGuid(),
+                [Snapshot(sharedLineId), Snapshot(sharedLineId)]));
+
+        Assert.Contains("FIN-020", ex.Message);
+        Assert.False(await db.InvoiceGenerations.AnyAsync());
+    }
+
+    [Fact]
+    public async Task FIN_020_CreateFromDispatch_NonPositiveSnapshotQty_Rejected()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateFromDispatchAsync(
+                Guid.NewGuid(), Guid.NewGuid(), branchId, Guid.NewGuid(),
+                [Snapshot(qty: 0m)]));
+
+        Assert.Contains("FIN-020", ex.Message);
+        Assert.False(await db.InvoiceGenerations.AnyAsync());
     }
 
     #endregion

@@ -352,6 +352,32 @@ public sealed partial class FulfillmentService
                 ct);
         }
 
+        // FIN-020 (owner D4): enrich the payload with the frozen Sales Order
+        // line prices so Finance can persist its dispatch snapshot from the
+        // event alone (MOD-5: Finance never calls Sales/Fulfillment
+        // contracts). Additive v1 fields only (OUT-05); fail closed if a
+        // frozen line is missing — never invent a price.
+        SalesOrderDetailDto salesOrder = await _salesOrderQuery.GetSalesOrderDetailAsync(order.SalesOrderId, ct)
+            ?? throw new InvalidOperationException(
+                $"Sales order {order.SalesOrderId} was not found in the caller's branch scope (FUL-032/FIN-020).");
+        var frozenByLine = salesOrder.Lines.ToDictionary(l => l.Id);
+        var payloadLines = dispatchLines.Select(x =>
+        {
+            SalesOrderLineDto frozen = frozenByLine.TryGetValue(x.Line.SalesOrderLineId, out var f)
+                ? f
+                : throw new InvalidOperationException(
+                    $"Sales Order line {x.Line.SalesOrderLineId} was not found on Sales Order {order.SalesOrderId} (FUL-032/FIN-020).");
+            return new
+            {
+                x.Line.SalesOrderLineId,
+                x.Line.ProductId,
+                x.Qty,
+                frozen.UnitPrice,
+                frozen.Discount,
+                frozen.TaxRate,
+            };
+        }).ToList();
+
         // FUL-032 TXN1 outbox: B1's consumer keys invoice generation off this
         // payload (DispatchId/SalesOrderId/BranchId/CustomerId).
         var payload = JsonSerializer.Serialize(new
@@ -363,12 +389,8 @@ public sealed partial class FulfillmentService
             dispatch.CarrierId,
             dispatch.TrackingNumber,
             FulfillmentOrderId = order.Id,
-            Lines = dispatchLines.Select(x => new
-            {
-                x.Line.SalesOrderLineId,
-                x.Line.ProductId,
-                x.Qty,
-            }).ToList(),
+            dispatch.DispatchedAt,
+            Lines = payloadLines,
         });
         await _outbox.EnqueueAsync(
             "ShipmentDispatched",

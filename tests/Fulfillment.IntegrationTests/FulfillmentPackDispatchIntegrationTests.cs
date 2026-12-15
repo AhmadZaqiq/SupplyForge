@@ -120,6 +120,36 @@ public sealed class FulfillmentPackDispatchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FUL_032_DispatchPayload_CarriesFrozenLinePrices()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, _, _) = await CreatePickedAsync(scope, 5, "fin020");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+        var query = scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>();
+        var soLineId = (await query.GetOrderAsync(orderId))!.Lines.Single().SalesOrderLineId;
+
+        await service.CreatePackageAsync(orderId,
+            [new FulfillmentService.PackageLineInput(soLineId, 5m)], "fin020-pack");
+        var dispatchId = await service.DispatchAsync(orderId, null, "fin020-dispatch");
+
+        await using var integ = new IntegrationsDbContext(_fx.IntegrationsOptions());
+        var message = await integ.OutboxMessages.SingleAsync(m => m.EventType == "ShipmentDispatched");
+        Assert.Equal(1, message.Version);
+        using var payload = JsonDocument.Parse(message.PayloadJson);
+        Assert.Equal(dispatchId.ToString(), payload.RootElement.GetProperty("DispatchId").GetString());
+        Assert.True(payload.RootElement.TryGetProperty("DispatchedAt", out var dispatchedAt));
+        Assert.False(string.IsNullOrWhiteSpace(dispatchedAt.GetString()));
+
+        // Seeded frozen SO line: UnitPrice 10, Discount 0, TaxRate 0 (FulfillmentTestFixture).
+        var line = payload.RootElement.GetProperty("Lines").EnumerateArray().Single();
+        Assert.Equal(soLineId.ToString(), line.GetProperty("SalesOrderLineId").GetString());
+        Assert.Equal(5m, line.GetProperty("Qty").GetDecimal());
+        Assert.Equal(10m, line.GetProperty("UnitPrice").GetDecimal());
+        Assert.Equal(0m, line.GetProperty("Discount").GetDecimal());
+        Assert.Equal(0m, line.GetProperty("TaxRate").GetDecimal());
+    }
+
+    [Fact]
     public async Task SAL_031_SHP_031_AdvanceToDelivered_LegalOnlyFromShipped()
     {
         using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));

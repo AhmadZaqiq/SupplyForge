@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.PlatformCore.Contracts.Security;
@@ -68,14 +69,33 @@ public sealed class InvoiceGenerationService
     /// row without creating a duplicate.
     /// Called by ShipmentDispatchedConsumer (event from Fulfillment, A4).
     /// </summary>
+    public Task<Guid> CreateFromDispatchAsync(
+        Guid dispatchId,
+        Guid salesOrderId,
+        Guid branchId,
+        Guid customerId,
+        CancellationToken ct = default) =>
+        CreateFromDispatchAsync(dispatchId, salesOrderId, branchId, customerId, null, ct);
+
+    /// <summary>
+    /// FIN-020 (P1B): as above, plus the dispatch snapshot persisted on the
+    /// generation row from the <c>ShipmentDispatched</c> payload (qty +
+    /// frozen SO prices, FIN-021). A null snapshot is a pre-enrichment
+    /// (legacy) event: the generation row is still created with no snapshot
+    /// lines and the call does not fail (owner D4 condition); INC3 leaves
+    /// such rows <c>AwaitingInvoice</c>. A non-null snapshot is validated
+    /// before insert (FIN-020).
+    /// </summary>
     public async Task<Guid> CreateFromDispatchAsync(
         Guid dispatchId,
         Guid salesOrderId,
         Guid branchId,
         Guid customerId,
+        IReadOnlyList<DispatchLineSnapshot>? snapshotLines,
         CancellationToken ct = default)
     {
         _branchGuard.RequireAccess(branchId);
+        ValidateSnapshotLines(snapshotLines);
 
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
@@ -118,6 +138,28 @@ public sealed class InvoiceGenerationService
         };
 
         _db.InvoiceGenerations.Add(generation);
+
+        // FIN-020: persist the dispatch snapshot in the same TXN. Replay
+        // returned above never reaches here, so snapshot rows are never
+        // duplicated or overwritten (FIN-020a).
+        if (snapshotLines is not null)
+        {
+            foreach (DispatchLineSnapshot line in snapshotLines)
+            {
+                _db.InvoiceGenerationLines.Add(new InvoiceGenerationLine
+                {
+                    Id = Guid.NewGuid(),
+                    InvoiceGenerationId = generation.Id,
+                    SalesOrderLineId = line.SalesOrderLineId,
+                    ProductId = line.ProductId,
+                    Qty = line.Qty,
+                    UnitPrice = line.UnitPrice,
+                    Discount = line.Discount,
+                    TaxRate = line.TaxRate,
+                });
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
 
         await _audit.WriteAsync(
@@ -133,6 +175,37 @@ public sealed class InvoiceGenerationService
         await _idempotency.CompleteAsync(key, null, ct);
         await session.CommitAsync(ct);
         return generation.Id;
+    }
+
+    /// <summary>
+    /// FIN-020: validates an enriched dispatch snapshot before insert
+    /// (mirrors the Shipping consumer guards). Null (legacy event) passes;
+    /// a present-but-empty, duplicated or non-positive snapshot fails closed.
+    /// </summary>
+    private static void ValidateSnapshotLines(IReadOnlyList<DispatchLineSnapshot>? snapshotLines)
+    {
+        if (snapshotLines is null)
+        {
+            return;
+        }
+
+        if (snapshotLines.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "Dispatch snapshot carries no lines (FIN-020).");
+        }
+
+        if (snapshotLines.Any(l => l.Qty <= 0m))
+        {
+            throw new InvalidOperationException(
+                "Dispatch snapshot line quantity must be positive (FIN-020).");
+        }
+
+        if (snapshotLines.Select(l => l.SalesOrderLineId).Distinct().Count() != snapshotLines.Count)
+        {
+            throw new InvalidOperationException(
+                "Dispatch snapshot carries duplicate Sales Order lines (FIN-020).");
+        }
     }
 
     /// <summary>

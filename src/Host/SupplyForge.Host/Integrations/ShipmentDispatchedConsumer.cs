@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Integrations.Infrastructure.Outbox;
 
@@ -9,6 +10,11 @@ namespace SupplyForge.Host.Integrations;
 /// A4). Host project references all modules, so it can implement IOutboxConsumer
 /// (which lives in Integrations.Infrastructure) without violating the acyclic
 /// module dependency rule (MOD-5).
+/// FIN-020 (P1B): enriched payload lines (dispatched qty + frozen SO prices,
+/// owner D4) are forwarded as the invoice-generation dispatch snapshot.
+/// Pre-enrichment (legacy) payloads — no Lines, or lines without price
+/// fields — forward a null snapshot: the generation row is still created
+/// with no snapshot and handling does not fail (D4 condition).
 /// </summary>
 public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
 {
@@ -28,11 +34,25 @@ public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
         var payload = JsonSerializer.Deserialize<ShipmentDispatchedPayload>(envelope.Payload)
             ?? throw new InvalidOperationException("Unable to deserialize ShipmentDispatched payload.");
 
+        IReadOnlyList<DispatchLineSnapshot>? snapshot = null;
+        if (payload.Lines is { Count: > 0 } lines
+            && lines.All(l => l.UnitPrice is not null && l.Discount is not null && l.TaxRate is not null))
+        {
+            snapshot = lines.Select(l => new DispatchLineSnapshot(
+                l.SalesOrderLineId,
+                l.ProductId,
+                l.Qty,
+                l.UnitPrice!.Value,
+                l.Discount!.Value,
+                l.TaxRate!.Value)).ToList();
+        }
+
         await _generationService.CreateFromDispatchAsync(
             payload.DispatchId,
             payload.SalesOrderId,
             payload.BranchId,
             payload.CustomerId,
+            snapshot,
             cancellationToken);
     }
 
@@ -42,5 +62,27 @@ public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
         public Guid SalesOrderId { get; set; }
         public Guid BranchId { get; set; }
         public Guid CustomerId { get; set; }
+
+        /// <summary>Enriched payload: dispatch time (FIN-020 D4; used from INC3).</summary>
+        public DateTimeOffset? DispatchedAt { get; set; }
+
+        /// <summary>Null on pre-enrichment payloads (legacy events, D4).</summary>
+        public List<ShipmentDispatchLine>? Lines { get; set; }
+    }
+
+    private sealed class ShipmentDispatchLine
+    {
+        public Guid SalesOrderLineId { get; set; }
+        public Guid ProductId { get; set; }
+        public decimal Qty { get; set; }
+
+        /// <summary>Null on pre-enrichment payloads (legacy events, D4).</summary>
+        public decimal? UnitPrice { get; set; }
+
+        /// <summary>Null on pre-enrichment payloads (legacy events, D4).</summary>
+        public decimal? Discount { get; set; }
+
+        /// <summary>Null on pre-enrichment payloads (legacy events, D4).</summary>
+        public decimal? TaxRate { get; set; }
     }
 }
