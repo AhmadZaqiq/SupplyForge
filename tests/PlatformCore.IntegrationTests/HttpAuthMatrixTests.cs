@@ -195,6 +195,10 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             // FIN-HTTP INC1 (B-12 Option B): Finance AR invoice reads (FIN-020/022).
             { "GET", "/api/v1/finance/customer-invoices" },
             { "GET", "/api/v1/finance/customer-invoices/7b3f0000-0000-4000-8000-000000000003" },
+            // FIN-HTTP INC2: Finance AR payment commands (FIN-030, FIN-014, FIN-047).
+            { "POST", "/api/v1/finance/customer-payments" },
+            { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/allocations" },
+            { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/reverse" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },

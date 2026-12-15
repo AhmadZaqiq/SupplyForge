@@ -1,8 +1,12 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using SupplyForge.Finance.Contracts.CustomerInvoice;
+using SupplyForge.Finance.Domain;
+using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
+using SupplyForge.PlatformCore.Contracts.Security;
 
 namespace SupplyForge.Host.Endpoints;
 
@@ -54,8 +58,152 @@ public static class FinanceEndpoints
         .WithName("GetCustomerInvoice")
         .WithSummary("FIN-020/022: read one customer invoice");
 
+        // FIN-030: record a customer payment. RecordingBranchId is required
+        // in the body (FIN-046 branch context; company-wide callers have no
+        // single branch) — the service enforces scope + permission.
+        app.MapPost(ApiRoutes.Finance.RecordCustomerPayment, async (
+            [FromBody] RecordCustomerPaymentRequest request,
+            HttpContext http,
+            CustomerPaymentService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out var key))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            if (request.RecordingBranchId is not { } recordingBranchId || recordingBranchId == Guid.Empty)
+            {
+                return ValidationFailed("recordingBranchId is required (FIN-046).");
+            }
+
+            return await Guard(async () =>
+            {
+                var payment = await service.RecordPaymentAsync(
+                    request.CustomerId,
+                    recordingBranchId,
+                    request.PaymentDate ?? DateTimeOffset.UtcNow,
+                    request.Method,
+                    request.Reference,
+                    request.Amount,
+                    key,
+                    ct);
+                return Results.Created(
+                    $"/api/v1/finance/customer-payments/{payment.Id}",
+                    ToResponse(payment));
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinancePaymentRecordPolicy)
+        .WithName("RecordCustomerPayment")
+        .WithSummary("FIN-030: record a customer payment");
+
+        // FIN-030/FIN-047: allocate across invoices (cross-branch needs
+        // finance.payment.cross_branch — enforced in the service).
+        app.MapPost(ApiRoutes.Finance.AllocateCustomerPayment, async (
+            Guid id,
+            [FromBody] AllocateCustomerPaymentRequest request,
+            HttpContext http,
+            CustomerPaymentService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out var key))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            if (request.Allocations is null || request.Allocations.Count == 0)
+            {
+                return ValidationFailed("At least one allocation is required.");
+            }
+
+            return await Guard(async () =>
+            {
+                var allocations = await service.AllocateAsync(
+                    id,
+                    request.Allocations.Select(a => (a.CustomerInvoiceId, a.Amount)),
+                    key,
+                    ct);
+                return Results.Ok(allocations.Select(ToResponse).ToList());
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinancePaymentAllocatePolicy)
+        .WithName("AllocateCustomerPayment")
+        .WithSummary("FIN-030: allocate a customer payment across invoices");
+
+        // FIN-014 (AR): reverse a payment; reversedBy = caller identity.
+        app.MapPost(ApiRoutes.Finance.ReverseCustomerPayment, async (
+            Guid id,
+            [FromBody] ReverseCustomerPaymentRequest request,
+            HttpContext http,
+            CustomerPaymentService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out _))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            var reversedBy = http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? http.User.Identity?.Name
+                ?? "unknown";
+
+            return await Guard(async () =>
+            {
+                var payment = await service.ReversePaymentAsync(id, request.Reason, reversedBy, ct);
+                return Results.Ok(ToResponse(payment));
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinancePaymentRecordPolicy)
+        .WithName("ReverseCustomerPayment")
+        .WithSummary("FIN-014: reverse a customer payment");
+
         return app;
     }
+
+    private static async Task<IResult> Guard(Func<Task<IResult>> action)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (BranchNotFoundException)
+        {
+            return NotFound();
+        }
+        catch (BranchAccessDeniedException)
+        {
+            return Forbidden();
+        }
+        catch (ArgumentException ex)
+        {
+            return ValidationFailed(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ex.Message);
+        }
+    }
+
+    private static CustomerPaymentResponse ToResponse(CustomerPayment payment) => new(
+        payment.Id,
+        payment.CustomerId,
+        payment.RecordingBranchId,
+        payment.PaymentDate,
+        payment.Method,
+        payment.Reference,
+        payment.Amount,
+        payment.UnallocatedAmount,
+        payment.Status.ToString(),
+        payment.CreatedAt);
+
+    private static CustomerPaymentAllocationResponse ToResponse(CustomerPaymentAllocation allocation) => new(
+        allocation.Id,
+        allocation.PaymentId,
+        allocation.CustomerInvoiceId,
+        allocation.RecordingBranchId,
+        allocation.InvoiceBranchId,
+        allocation.Amount,
+        allocation.AllocatedAt);
 
     private static IResult MissingIdempotencyKey() =>
         ValidationFailed("An Idempotency-Key header is required for finance commands.");
@@ -88,3 +236,44 @@ public static class FinanceEndpoints
         return !string.IsNullOrWhiteSpace(key);
     }
 }
+
+/// <summary>FIN-030: record-payment request body.</summary>
+public sealed record RecordCustomerPaymentRequest(
+    Guid CustomerId,
+    Guid? RecordingBranchId,
+    string Method,
+    string Reference,
+    decimal Amount,
+    DateTimeOffset? PaymentDate = null);
+
+/// <summary>FIN-030/FIN-047: allocate request body.</summary>
+public sealed record AllocateCustomerPaymentRequest(List<AllocationRequest> Allocations);
+
+/// <summary>FIN-030: one allocation leg.</summary>
+public sealed record AllocationRequest(Guid CustomerInvoiceId, decimal Amount);
+
+/// <summary>FIN-014 (AR): reverse request body.</summary>
+public sealed record ReverseCustomerPaymentRequest(string Reason);
+
+/// <summary>FIN-030: payment response DTO (never the EF entity).</summary>
+public sealed record CustomerPaymentResponse(
+    Guid Id,
+    Guid CustomerId,
+    Guid RecordingBranchId,
+    DateTimeOffset PaymentDate,
+    string Method,
+    string Reference,
+    decimal Amount,
+    decimal UnallocatedAmount,
+    string Status,
+    DateTimeOffset CreatedAt);
+
+/// <summary>FIN-030: allocation response DTO.</summary>
+public sealed record CustomerPaymentAllocationResponse(
+    Guid Id,
+    Guid PaymentId,
+    Guid CustomerInvoiceId,
+    Guid RecordingBranchId,
+    Guid InvoiceBranchId,
+    decimal Amount,
+    DateTimeOffset AllocatedAt);

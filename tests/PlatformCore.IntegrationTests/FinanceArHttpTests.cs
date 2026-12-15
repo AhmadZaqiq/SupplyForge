@@ -189,6 +189,179 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
     }
 
+    // ---- INC2: payments (FIN-030, FIN-014, FIN-047) ----
+
+    [Fact]
+    public async Task FIN_030_Http_RecordThenAllocate_HappyFlow()
+    {
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var invoice = await SeedInvoiceAsync(branchId, customerId, 100m, CustomerInvoiceStatus.Issued);
+        var (token, _) = await CreateFinanceUserAsync(
+            companyWide: true,
+            "finance.payment.record", "finance.payment.allocate", "finance.customerinvoice.read");
+
+        var recorded = await PostWithBearerAsync(
+            "/api/v1/finance/customer-payments", token,
+            new
+            {
+                customerId,
+                recordingBranchId = branchId,
+                method = "Transfer",
+                reference = "TXN-INC2-1",
+                amount = 100m,
+            },
+            $"finhttp-inc2-{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.Created, recorded.StatusCode);
+        using var recordedDoc = JsonDocument.Parse(await recorded.Content.ReadAsStringAsync());
+        var paymentId = recordedDoc.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal(100m, recordedDoc.RootElement.GetProperty("unallocatedAmount").GetDecimal());
+
+        var allocated = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-payments/{paymentId}/allocations", token,
+            new
+            {
+                allocations = new[]
+                {
+                    new { customerInvoiceId = invoice.Id, amount = 60m },
+                },
+            },
+            $"finhttp-inc2-alloc-{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.OK, allocated.StatusCode);
+
+        var detail = await GetWithBearerAsync($"/api/v1/finance/customer-invoices/{invoice.Id}", token);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var detailDoc = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Assert.Equal(60m, detailDoc.RootElement.GetProperty("allocatedTotal").GetDecimal());
+        Assert.Equal(40m, detailDoc.RootElement.GetProperty("openBalance").GetDecimal());
+        Assert.Equal(
+            "PartiallyPaid",
+            detailDoc.RootElement.GetProperty("invoice").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task FIN_030_Http_Record_IdempotentReplay_SameKeySamePayload()
+    {
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (token, _) = await CreateFinanceUserAsync(companyWide: true, "finance.payment.record");
+        var key = $"finhttp-inc2-replay-{Guid.NewGuid():N}";
+        var body = new
+        {
+            customerId,
+            recordingBranchId = branchId,
+            method = "Transfer",
+            reference = "TXN-REPLAY-1",
+            amount = 42m,
+            // Stable date: the endpoint defaults an omitted date to UtcNow,
+            // which would change the idempotency payload hash on retry.
+            paymentDate = new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero),
+        };
+
+        var first = await PostWithBearerAsync("/api/v1/finance/customer-payments", token, body, key);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        using var firstDoc = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var firstId = firstDoc.RootElement.GetProperty("id").GetGuid();
+
+        var second = await PostWithBearerAsync("/api/v1/finance/customer-payments", token, body, key);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        using var secondDoc = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
+        Assert.Equal(firstId, secondDoc.RootElement.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task FIN_030_Http_MissingIdempotencyKey_Returns400()
+    {
+        var (token, _) = await CreateFinanceUserAsync(companyWide: true, "finance.payment.record");
+
+        var response = await PostWithBearerAsync(
+            "/api/v1/finance/customer-payments", token,
+            new
+            {
+                customerId = Guid.NewGuid(),
+                recordingBranchId = Guid.NewGuid(),
+                method = "Transfer",
+                reference = "TXN-NOKEY",
+                amount = 1m,
+            },
+            idempotencyKey: null);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task FIN_014_Http_ReversePayment_StateIdempotent()
+    {
+        var branchId = Guid.NewGuid();
+        var (token, _) = await CreateFinanceUserAsync(companyWide: true, "finance.payment.record");
+
+        var recorded = await PostWithBearerAsync(
+            "/api/v1/finance/customer-payments", token,
+            new
+            {
+                customerId = Guid.NewGuid(),
+                recordingBranchId = branchId,
+                method = "Transfer",
+                reference = "TXN-REV-1",
+                amount = 10m,
+            },
+            $"finhttp-inc2-rev-{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.Created, recorded.StatusCode);
+        using var recordedDoc = JsonDocument.Parse(await recorded.Content.ReadAsStringAsync());
+        var paymentId = recordedDoc.RootElement.GetProperty("id").GetGuid();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var reversed = await PostWithBearerAsync(
+                $"/api/v1/finance/customer-payments/{paymentId}/reverse", token,
+                new { reason = "duplicate bank transfer" },
+                $"finhttp-inc2-rev2-{Guid.NewGuid():N}");
+            Assert.Equal(HttpStatusCode.OK, reversed.StatusCode);
+            using var reversedDoc = JsonDocument.Parse(await reversed.Content.ReadAsStringAsync());
+            Assert.Equal("Reversed", reversedDoc.RootElement.GetProperty("status").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task FIN_047_Http_CrossBranchAllocate_WithoutCrossBranch_Conflict()
+    {
+        var recordingBranch = Guid.NewGuid();
+        var invoiceBranch = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var invoice = await SeedInvoiceAsync(invoiceBranch, customerId, 100m, CustomerInvoiceStatus.Issued);
+        // Company-wide + allocate, but deliberately NO finance.payment.cross_branch.
+        var (token, _) = await CreateFinanceUserAsync(
+            companyWide: true, "finance.payment.record", "finance.payment.allocate");
+
+        var recorded = await PostWithBearerAsync(
+            "/api/v1/finance/customer-payments", token,
+            new
+            {
+                customerId,
+                recordingBranchId = recordingBranch,
+                method = "Transfer",
+                reference = "TXN-XBR-1",
+                amount = 100m,
+            },
+            $"finhttp-inc2-xbr-{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.Created, recorded.StatusCode);
+        using var recordedDoc = JsonDocument.Parse(await recorded.Content.ReadAsStringAsync());
+        var paymentId = recordedDoc.RootElement.GetProperty("id").GetGuid();
+
+        var allocated = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-payments/{paymentId}/allocations", token,
+            new
+            {
+                allocations = new[]
+                {
+                    new { customerInvoiceId = invoice.Id, amount = 10m },
+                },
+            },
+            $"finhttp-inc2-xbr2-{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.Conflict, allocated.StatusCode);
+        var body = await allocated.Content.ReadAsStringAsync();
+        Assert.Contains("cross_branch", body);
+    }
+
     // ---- helpers ----
 
     private async Task<CustomerInvoice> SeedInvoiceAsync(
@@ -265,6 +438,51 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         var token = loginDoc.RootElement.GetProperty("accessToken").GetString();
         Assert.False(string.IsNullOrWhiteSpace(token));
         return (token!, userName);
+    }
+
+    private async Task<(string Token, string UserName)> CreateFinanceUserAsync(
+        bool companyWide,
+        params string[] permissionCodes)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var userName = $"finar_{suffix}";
+        var connectionString = ThrowawayDatabase.For(_dbName);
+        var userId = await TestUsers.CreateAsync(connectionString, userName, "Passw0rd!x", "Finance AR");
+
+        await using (var db = TestPermissionGrant.CreateDb(connectionString))
+        {
+            var user = await db.Users.FirstAsync(u => u.Id == userId);
+            user.IsCompanyWide = companyWide;
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var code in permissionCodes)
+        {
+            await TestPermissionGrant.GrantToUserByUserNameAsync(connectionString, userName, code);
+        }
+
+        var login = await _client.PostAsync(
+            $"{_baseUrl}/api/v1/auth/login",
+            Json(new { userName, password = "Passw0rd!x" }));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        using var loginDoc = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        var token = loginDoc.RootElement.GetProperty("accessToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        return (token!, userName);
+    }
+
+    private async Task<HttpResponseMessage> PostWithBearerAsync(
+        string path, string token, object body, string? idempotencyKey)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            request.Headers.Add("Idempotency-Key", idempotencyKey);
+        }
+
+        request.Content = Json(body);
+        return await _client.SendAsync(request);
     }
 
     private async Task<HttpResponseMessage> GetWithBearerAsync(string path, string token)

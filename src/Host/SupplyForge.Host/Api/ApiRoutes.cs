@@ -129,6 +129,15 @@ public static class ApiRoutes
 
         /// <summary>FIN-020/022: read one customer invoice with lines and coverage.</summary>
         public const string CustomerInvoice = Base + "/customer-invoices/{id:guid}";
+
+        /// <summary>FIN-030: record a customer payment (Idempotency-Key required).</summary>
+        public const string RecordCustomerPayment = Base + "/customer-payments";
+
+        /// <summary>FIN-030/FIN-047: allocate a payment across invoices (Idempotency-Key required).</summary>
+        public const string AllocateCustomerPayment = Base + "/customer-payments/{id:guid}/allocations";
+
+        /// <summary>FIN-014 (AR): reverse a customer payment (Idempotency-Key required).</summary>
+        public const string ReverseCustomerPayment = Base + "/customer-payments/{id:guid}/reverse";
     }
 
     public static class Outbox
