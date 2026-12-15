@@ -46,6 +46,7 @@ public class FinanceDbContext : DbContext
     public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
     public DbSet<CustomerPaymentReversal> CustomerPaymentReversals => Set<CustomerPaymentReversal>();
     public DbSet<CustomerPaymentAllocation> CustomerPaymentAllocations => Set<CustomerPaymentAllocation>();
+    public DbSet<CustomerCreditNote> CustomerCreditNotes => Set<CustomerCreditNote>();
     public DbSet<CustomerInvoice> CustomerInvoices => Set<CustomerInvoice>();
     public DbSet<CustomerInvoiceLine> CustomerInvoiceLines => Set<CustomerInvoiceLine>();
     public DbSet<InvoiceGenerationLine> InvoiceGenerationLines => Set<InvoiceGenerationLine>();
@@ -95,6 +96,8 @@ public class FinanceDbContext : DbContext
             || ChangeTracker.Entries<SupplierReturnExpectation>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<CustomerInvoice>()
+                .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<CustomerCreditNote>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<CustomerInvoiceLine>()
                 .Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
@@ -244,6 +247,16 @@ public class FinanceDbContext : DbContext
             {
                 throw new InvalidOperationException(
                     "Branch scope rejected: creating or modifying a CustomerInvoice outside the caller's scope (BRN-010).");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<CustomerCreditNote>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!_branchScope.CanAccess(entry.Entity.BranchId))
+            {
+                throw new InvalidOperationException(
+                    "Branch scope rejected: creating or modifying a CustomerCreditNote outside the caller's scope (BRN-010).");
             }
         }
 
@@ -628,6 +641,36 @@ public class FinanceDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(x => x.CustomerInvoiceId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CustomerCreditNote>(e =>
+        {
+            e.ToTable("CustomerCreditNote", t =>
+            {
+                t.HasCheckConstraint("CK_CustomerCreditNote_Status_Valid",
+                    "[Status] IN ('Draft', 'Issued', 'Applied', 'Voided')");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.NoteNumber).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Amount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired()
+                .HasConversion<string>();
+            e.HasIndex(x => x.CustomerId);
+            e.HasIndex(x => x.CustomerInvoiceId);
+            e.HasIndex(x => x.BranchId);
+            e.HasIndex(x => x.Status);
+            // FIN-002-style: same customer + note number is unique
+            e.HasIndex(x => new { x.CustomerId, x.NoteNumber }).IsUnique();
+            e.HasOne<CustomerInvoice>()
+                .WithMany()
+                .HasForeignKey(x => x.CustomerInvoiceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasQueryFilter(x =>
+                _branchScope.IsSystem ||
+                _branchScope.IsCompanyWide ||
+                (_branchScope.BranchIds.Count > 0 && _branchScope.BranchIds.Contains(x.BranchId)));
         });
 
         modelBuilder.Entity<SupplierReturnExpectation>(e =>

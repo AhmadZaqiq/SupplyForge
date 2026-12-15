@@ -232,6 +232,73 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                     b.ToTable("CustomerCreditExposure", "finance");
                 });
 
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerCreditNote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CustomerInvoiceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("NoteDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("NoteNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("CustomerInvoiceId");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("CustomerId", "NoteNumber")
+                        .IsUnique();
+
+                    b.ToTable("CustomerCreditNote", "finance", t =>
+                        {
+                            t.HasCheckConstraint("CK_CustomerCreditNote_Status_Valid", "[Status] IN ('Draft', 'Issued', 'Applied', 'Voided')");
+                        });
+                });
+
             modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerInvoice", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1119,6 +1186,15 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                     b.HasOne("SupplyForge.Finance.Domain.CreditNote", null)
                         .WithMany("Lines")
                         .HasForeignKey("CreditNoteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SupplyForge.Finance.Domain.CustomerCreditNote", b =>
+                {
+                    b.HasOne("SupplyForge.Finance.Domain.CustomerInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerInvoiceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

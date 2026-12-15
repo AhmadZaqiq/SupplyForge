@@ -75,6 +75,28 @@ public class CustomerInvoice
         DueDate is { } due
         && due < asOf
         && Status is CustomerInvoiceStatus.Issued or CustomerInvoiceStatus.PartiallyPaid;
+
+    /// <summary>
+    /// FIN-025/FIN-CALC-14: open balance = total − payment allocations −
+    /// applied credit notes. Raw result: negative means the customer has
+    /// credit (only possible when a credit note lands on a Paid invoice —
+    /// the INC2 service validates caps before persisting).
+    /// </summary>
+    public decimal OpenBalance(decimal allocatedTotal, decimal creditNotesTotal) =>
+        TotalAmount - allocatedTotal - creditNotesTotal;
+
+    /// <summary>
+    /// FIN-025 owner amendment (2026-12-15): when payments + credit notes
+    /// cover the total (open balance exactly 0) an Issued/PartiallyPaid
+    /// invoice becomes Paid — balance 0 must never show PartiallyPaid.
+    /// Forward-only (FIN-022): any other coverage leaves the status
+    /// unchanged, and Paid/Void/Draft never move here.
+    /// </summary>
+    public CustomerInvoiceStatus StatusAfterCoverage(decimal allocatedTotal, decimal creditNotesTotal) =>
+        Status is CustomerInvoiceStatus.Issued or CustomerInvoiceStatus.PartiallyPaid
+        && OpenBalance(allocatedTotal, creditNotesTotal) == 0m
+            ? CustomerInvoiceStatus.Paid
+            : Status;
 }
 
 /// <summary>
