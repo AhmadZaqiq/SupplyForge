@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-020 closed; Part B docs uncommitted)
+- Last refreshed: 2026-12-15 (FIN-025 INC1 in progress; decisions recorded)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -131,9 +131,8 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: owner decision on committing Part B docs (matrix/progress
-  updates + `docs/NEXT-SLICE-PROPOSAL-2.md`, all UNCOMMITTED) and on the
-  recommended FIN-025 slice. Owner review of SHIP-1
+- Next action: FIN-025 INC1 (schema+domain) implementation in progress,
+  uncommitted; INC2 not authorized. Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.
