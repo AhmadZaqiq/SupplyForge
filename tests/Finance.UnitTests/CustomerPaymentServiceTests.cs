@@ -158,6 +158,198 @@ public sealed class CustomerPaymentServiceTests
         Assert.Single(db.CustomerPaymentReversals); // no second reversal
     }
 
+    #region FIN-030 allocation (FIN-020 INC4)
+
+    private static async Task<(CustomerPayment Payment, CustomerInvoice Invoice)> SeedPaymentAndInvoiceAsync(
+        FinanceDbContext db, Guid branchId, Guid customerId, decimal paymentAmount, decimal invoiceTotal)
+    {
+        var payment = new CustomerPayment
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customerId,
+            PaymentDate = DateTimeOffset.UtcNow,
+            Method = "Transfer",
+            Reference = "REF-ALLOC",
+            Amount = paymentAmount,
+            RecordingBranchId = branchId,
+            Status = CustomerPaymentStatus.Recorded,
+            IdempotencyKey = $"seed:{Guid.NewGuid():N}",
+            UnallocatedAmount = paymentAmount,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        var invoice = new CustomerInvoice
+        {
+            Id = Guid.NewGuid(),
+            InvoiceNumber = $"INV-{Guid.NewGuid():N}"[..20],
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = branchId,
+            CustomerId = customerId,
+            InvoiceDate = DateTimeOffset.UtcNow,
+            DueDate = DateTimeOffset.UtcNow.AddDays(30),
+            Subtotal = invoiceTotal,
+            TaxAmount = 0m,
+            ShippingAmount = 0m,
+            TotalAmount = invoiceTotal,
+            Status = CustomerInvoiceStatus.Issued,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        db.CustomerPayments.Add(payment);
+        db.CustomerInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+        return (payment, invoice);
+    }
+
+    [Fact]
+    public async Task FIN_030_Allocate_PartialPayment_PartiallyPaid()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (payment, invoice) = await SeedPaymentAndInvoiceAsync(db, branchId, customerId, 1000m, 400m);
+        var service = BuildService(db, branchId);
+
+        var created = await service.AllocateAsync(payment.Id, [(invoice.Id, 150m)]);
+
+        Assert.Single(created);
+        Assert.Equal(150m, created[0].Amount);
+        Assert.Equal(branchId, created[0].RecordingBranchId);
+        Assert.Equal(branchId, created[0].InvoiceBranchId);
+        Assert.Equal(850m, (await db.CustomerPayments.SingleAsync()).UnallocatedAmount);
+        Assert.Equal(CustomerInvoiceStatus.PartiallyPaid,
+            (await db.CustomerInvoices.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task FIN_030_Allocate_FullPayment_Paid()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (payment, invoice) = await SeedPaymentAndInvoiceAsync(db, branchId, customerId, 400m, 400m);
+        var service = BuildService(db, branchId);
+
+        await service.AllocateAsync(payment.Id, [(invoice.Id, 400m)]);
+
+        Assert.Equal(0m, (await db.CustomerPayments.SingleAsync()).UnallocatedAmount);
+        Assert.Equal(CustomerInvoiceStatus.Paid, (await db.CustomerInvoices.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task FIN_030_Allocate_ExceedsOpenBalance_RejectedToUnallocated()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (payment, invoice) = await SeedPaymentAndInvoiceAsync(db, branchId, customerId, 1000m, 400m);
+        var service = BuildService(db, branchId);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateAsync(payment.Id, [(invoice.Id, 401m)]));
+
+        Assert.Contains("FIN-CALC-14", ex.Message);
+        Assert.Equal(1000m, (await db.CustomerPayments.SingleAsync()).UnallocatedAmount);
+        Assert.Equal(CustomerInvoiceStatus.Issued, (await db.CustomerInvoices.SingleAsync()).Status);
+        Assert.Equal(0, await db.CustomerPaymentAllocations.CountAsync());
+    }
+
+    [Fact]
+    public async Task FIN_026_AllocateAcrossMultipleInvoicesSameSalesOrder()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var salesOrderId = Guid.NewGuid();
+        var (payment, invoice1) = await SeedPaymentAndInvoiceAsync(db, branchId, customerId, 1000m, 300m);
+        invoice1.SalesOrderId = salesOrderId;
+        var invoice2 = new CustomerInvoice
+        {
+            Id = Guid.NewGuid(),
+            InvoiceNumber = $"INV-{Guid.NewGuid():N}"[..20],
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = salesOrderId,
+            BranchId = branchId,
+            CustomerId = customerId,
+            InvoiceDate = DateTimeOffset.UtcNow,
+            DueDate = DateTimeOffset.UtcNow.AddDays(30),
+            Subtotal = 200m,
+            TotalAmount = 200m,
+            Status = CustomerInvoiceStatus.Issued,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        db.CustomerInvoices.Add(invoice2);
+        await db.SaveChangesAsync();
+        var service = BuildService(db, branchId);
+
+        var created = await service.AllocateAsync(payment.Id, [(invoice1.Id, 300m), (invoice2.Id, 100m)]);
+
+        Assert.Equal(2, created.Count);
+        Assert.Equal(600m, (await db.CustomerPayments.SingleAsync()).UnallocatedAmount);
+        Assert.Equal(CustomerInvoiceStatus.Paid,
+            (await db.CustomerInvoices.SingleAsync(i => i.Id == invoice1.Id)).Status);
+        Assert.Equal(CustomerInvoiceStatus.PartiallyPaid,
+            (await db.CustomerInvoices.SingleAsync(i => i.Id == invoice2.Id)).Status);
+    }
+
+    [Fact]
+    public async Task FIN_047_CrossBranchAllocate_WithoutPermission_Denied()
+    {
+        await using var db = NewContext();
+        var recordingBranch = Guid.NewGuid();
+        var invoiceBranch = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (payment, invoice) = await SeedPaymentAndInvoiceAsync(db, recordingBranch, customerId, 1000m, 400m);
+        invoice.BranchId = invoiceBranch;
+        await db.SaveChangesAsync();
+
+        var permissions = new FakePermissionResolver();
+        permissions.DeniedPermissions.Add(PermissionCodes.FinancePaymentCrossBranch);
+        var service = BuildService(db, recordingBranch,
+            permissionResolver: permissions,
+            branchGuard: new FakeBranchGuard(recordingBranch, invoiceBranch));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateAsync(payment.Id, [(invoice.Id, 100m)]));
+
+        Assert.Contains(PermissionCodes.FinancePaymentCrossBranch, ex.Message);
+        Assert.Equal(0, await db.CustomerPaymentAllocations.CountAsync());
+        Assert.Equal(1000m, (await db.CustomerPayments.SingleAsync()).UnallocatedAmount);
+    }
+
+    [Fact]
+    public async Task FIN_047_CrossBranchAllocate_WithPermission_Audited()
+    {
+        await using var db = NewContext();
+        var recordingBranch = Guid.NewGuid();
+        var invoiceBranch = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var (payment, invoice) = await SeedPaymentAndInvoiceAsync(db, recordingBranch, customerId, 1000m, 400m);
+        invoice.BranchId = invoiceBranch;
+        await db.SaveChangesAsync();
+
+        var audit = new FakeAuditWriter();
+        var service = BuildService(db, recordingBranch,
+            auditWriter: audit,
+            branchGuard: new FakeBranchGuard(recordingBranch, invoiceBranch));
+
+        var created = await service.AllocateAsync(payment.Id, [(invoice.Id, 400m)]);
+
+        var allocation = Assert.Single(created);
+        Assert.Equal(recordingBranch, allocation.RecordingBranchId);
+        Assert.Equal(invoiceBranch, allocation.InvoiceBranchId);
+        var crossBranch = Assert.Single(audit.Entries, e => e.Action == "CustomerPaymentCrossBranchAllocated");
+        Assert.Contains(recordingBranch.ToString(), crossBranch.DetailsJson);
+        Assert.Contains(invoiceBranch.ToString(), crossBranch.DetailsJson);
+    }
+
+    #endregion
+
     private static CustomerPaymentService BuildService(
         FinanceDbContext db,
         Guid branchId,
@@ -187,9 +379,11 @@ public sealed class CustomerPaymentServiceTests
     private sealed class FakePermissionResolver : IPermissionResolver
     {
         public bool GrantAll { get; set; } = true;
+        public HashSet<string> DeniedPermissions { get; } = new();
+
         public Task<bool> HasPermissionAsync(
             Guid userId, string permissionCode, CancellationToken cancellationToken = default) =>
-            Task.FromResult(GrantAll);
+            Task.FromResult(GrantAll && !DeniedPermissions.Contains(permissionCode));
     }
 
     private sealed class FakeCorrelationIdProvider : ICorrelationIdProvider
@@ -211,9 +405,11 @@ public sealed class CustomerPaymentServiceTests
         }
     }
 
-    private sealed class FakeBranchGuard(Guid accessibleBranchId) : IBranchGuard
+    private sealed class FakeBranchGuard(params Guid[] accessibleBranchIds) : IBranchGuard
     {
-        private readonly HashSet<Guid> _accessible = new() { accessibleBranchId };
+        private readonly HashSet<Guid> _accessible = new(accessibleBranchIds.Length > 0
+            ? accessibleBranchIds
+            : [Guid.Empty]);
         public bool CanAccessAllBranches => false;
         public bool CanAccess(Guid branchId) => _accessible.Contains(branchId);
         public void RequireAccess(Guid branchId)

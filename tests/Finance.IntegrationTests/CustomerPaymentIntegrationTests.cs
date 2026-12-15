@@ -125,6 +125,76 @@ public sealed class CustomerPaymentIntegrationTests : IAsyncLifetime
         await db2.DisposeAsync();
     }
 
+    private async Task<CustomerInvoice> SeedInvoiceAsync(Guid customerId, decimal total)
+    {
+        var invoice = new CustomerInvoice
+        {
+            Id = Guid.NewGuid(),
+            InvoiceNumber = $"INV-{Guid.NewGuid():N}"[..20],
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = _branchId,
+            CustomerId = customerId,
+            InvoiceDate = DateTimeOffset.UtcNow,
+            DueDate = DateTimeOffset.UtcNow.AddDays(30),
+            Subtotal = total,
+            TotalAmount = total,
+            Status = CustomerInvoiceStatus.Issued,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        };
+        _db.CustomerInvoices.Add(invoice);
+        await _db.SaveChangesAsync();
+        return invoice;
+    }
+
+    [Fact]
+    public async Task FIN_030_Integration_Allocate_FullPayment_PaidAndExposureDecremented()
+    {
+        var customerId = Guid.NewGuid();
+        var payment = await _service.RecordPaymentAsync(
+            customerId, _branchId, DateTimeOffset.UtcNow, "Transfer", "ALLOC-INT-1", 1000m, "alloc-int-1");
+        var invoice = await SeedInvoiceAsync(customerId, 400m);
+        _db.CustomerCreditExposures.Add(new CustomerCreditExposure
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customerId,
+            OutstandingInvoices = 400m,
+            Version = 0,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            RowVersion = new byte[8],
+        });
+        await _db.SaveChangesAsync();
+
+        await _service.AllocateAsync(payment.Id, [(invoice.Id, 400m)]);
+
+        Assert.Equal(CustomerInvoiceStatus.Paid,
+            (await _db.CustomerInvoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id)).Status);
+        Assert.Equal(600m, (await _db.CustomerPayments.AsNoTracking()
+            .SingleAsync(p => p.Id == payment.Id)).UnallocatedAmount);
+        Assert.Equal(0m, (await _db.CustomerCreditExposures.AsNoTracking()
+            .SingleAsync(e => e.CustomerId == customerId)).OutstandingInvoices);
+    }
+
+    [Fact]
+    public async Task FIN_030_Integration_Allocate_SameKeyReplay_NoDoubleAllocation()
+    {
+        var customerId = Guid.NewGuid();
+        var payment = await _service.RecordPaymentAsync(
+            customerId, _branchId, DateTimeOffset.UtcNow, "Transfer", "ALLOC-INT-2", 1000m, "alloc-int-2");
+        var invoice = await SeedInvoiceAsync(customerId, 400m);
+
+        var first = await _service.AllocateAsync(payment.Id, [(invoice.Id, 150m)], "alloc-key-1");
+        var second = await _service.AllocateAsync(payment.Id, [(invoice.Id, 150m)], "alloc-key-1");
+
+        Assert.Equal(first[0].Id, second[0].Id);
+        Assert.Equal(1, await _db.CustomerPaymentAllocations.CountAsync(a => a.PaymentId == payment.Id));
+        Assert.Equal(850m, (await _db.CustomerPayments.AsNoTracking()
+            .SingleAsync(p => p.Id == payment.Id)).UnallocatedAmount);
+    }
+
     private CustomerPaymentService BuildService(
         FinanceDbContext db,
         IntegrationFakeIdempotencyStore? store = null,
