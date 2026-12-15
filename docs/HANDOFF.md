@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-025 INC1+INC2 committed; service layer done)
+- Last refreshed: 2026-12-15 (FIN-HTTP INC1 committed; INC2 next)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -31,10 +31,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-15, FIN-025 INC2): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1317/1317 (1295 after INC1 +22 INC2); Finance unit
-  231, Finance integration 106. Format exit 0;
-  `AllMigrationsApplyFromScratchTests` 1/1 (INC1 gate). Leak dry-run at close: see INC2 bullet.
+- Tests (2026-12-15, FIN-HTTP INC1): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1330/1330 (1317 after FIN-025 +13); Finance unit
+  231, Finance integration 110, PlatformCore integration 266. Format exit 0.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -144,7 +143,19 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   no HTTP. Tests: unit ×19 (worked examples, caps, rejection, exposure,
   Paid case, replay, permission/branch denial, void rules, allocate-after-
   credit) + integration ×3. Gate: single `test-all.sh` 1317/1317.
-  Leak dry-run at INC2 close: see final step output (dry-run only).
+  Leak dry-run at INC2 close: COUNT=1 PlatRate (dropped later under separate
+  approval in FIN-HTTP final step — see below).
+- FIN-HTTP INC1 complete (2026-12-15; plan `d710ce9`): B-12 Option B AR HTTP
+  reads. `CustomerInvoiceQueryService` + `ICustomerInvoiceQuery` contract
+  (list filters customerId/status/branchId; detail with lines + coverage,
+  FIN-CALC-14); endpoints `GET /api/v1/finance/customer-invoices[/{id}]`
+  (`finance.customerinvoice.read`, CompanyAdmin-only); new codes
+  `finance.customerinvoice.read`/`finance.customercreditnote.read` +
+  Host `FinanceArSeed` (all 8 AR codes, CompanyAdministrator-only; command
+  codes previously unseeded). Auth-matrix +2 rows; HTTP tests
+  `FinanceArHttpTests` (real Host; Finance migrations applied to throwaway
+  clone only — template predates file-only AR migrations). No migration.
+  Gate: single `test-all.sh` 1330/1330. INC2 (payments) next.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
   NONE applied to the dev DB. Approval-tracked file-only pending (10):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
@@ -160,11 +171,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-025 service layer closed (INC1+INC2 committed). Optional
-  INC3 = docs-only matrix/progress sweep already done in INC2 docs; next
-  slice per `docs/NEXT-SLICE-PROPOSAL-2.md` owner decisions (B-12 Option B
-  approved Administrators-only HTTP — not yet built; pre-apply migration
-  check for 10 pending). Owner review of SHIP-1
+- Next action: FIN-HTTP INC2 (payment endpoints record/allocate/reverse) in
+  progress on branch `fix/d14-inert-by-default`; then INC3 credit notes;
+  final leak check + approved PlatRate drop. 10 pending migrations still
+  file-only (pre-apply check pending owner go-ahead). Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.
