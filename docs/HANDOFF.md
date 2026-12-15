@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-14T23:59:37Z (FIN-020 INC2 complete, uncommitted)
+- Last refreshed: 2026-12-15 (FIN-020 INC3 committed+pushed; INC4 in progress)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -28,11 +28,11 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
-- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-14.
-- Tests (2026-12-14, FIN-020 INC2): `scripts/test-all.sh` exit 0 (single run),
-  18 projects, 1257/1257 (1249 after INC1 +8 INC2); Finance unit 186,
-  Finance integration 92, Fulfillment integration 22. Format exit 0;
-  `AllMigrationsApplyFromScratchTests` 1/1; leaks dry-run COUNT=0.
+- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
+- Tests (2026-12-15, FIN-020 INC3): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1273/1273 (1257 after INC2 +16 INC3); Finance unit 199,
+  Finance integration 94, MasterData integration 58 (incl. D5 test). Format
+  exit 0; `AllMigrationsApplyFromScratchTests` 1/1; leaks dry-run COUNT=1.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -62,7 +62,8 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `FIN020CustomerInvoiceSchema` (not applied). Tests: FIN_022 unit,
   FIN_020/021/022/027/028/030 integration schema. Existing FIN_037/FIN_039
   integration seeds fixed for the new CHECK.
-- FIN-020 INC2 complete (2026-12-14, UNCOMMITTED — no commit/push approved):
+- FIN-020 INC2 complete (2026-12-14; code `29fbb39` + docs `03e8f5c`, pushed,
+  HEAD == origin at INC3 start):
   `ShipmentDispatched` v1 payload enriched by Fulfillment with frozen
   `UnitPrice/Discount/TaxRate` per line + `DispatchedAt` (fail-closed if a
   frozen line is missing); Host consumer forwards enriched lines as
@@ -72,26 +73,54 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (validation: empty/duplicate/qty≤0 rejected; replay never duplicates).
   `DispatchedAt` is on payload + consumer DTO but not yet stored (INC3).
   Tests: FIN_020 unit validation ×3 + integration ×4, `FUL_032` payload.
-  No migration. INC3 NOT started.
+  No migration. `DispatchedAt` storage landed in INC3.
+- FIN-020 INC3 complete (2026-12-15; code `f7bae03` + this docs commit, pushed
+  to `fix/d14-inert-by-default`):
+  `ProcessGenerationAsync` now creates the `Issued` `CustomerInvoice` from the
+  dispatch snapshot at frozen SO prices (discount prorated, tax on dispatched
+  net; final partial invoice absorbs the rounding remainder vs frozen SO
+  totals, D8); invoice date = `DispatchedAt`, due date from payment term with
+  30-day fallback (D5); exposure conversion (`OutstandingInvoices` +
+  `IReleaseCredit.ReleaseAsync`, key `invoice:{DispatchId}`); `InvoiceIssued`
+  v1 outbox; Host consumer calls Process inline after create. Per-attempt
+  process key `process:{id}:attempt:{n}` (D6); creation failure marks Failed
+  in a fresh TXN (rowversion-guarded so a concurrent loser never clobbers the
+  winner, FIN-028) then rethrows; Failed generations reprocess via Process
+  (FIN-036 redelivery) and via FIN-038 Retry. Snapshot-less rows stay
+  `AwaitingInvoice` (D4/D11); reconciliation flags them
+  `missing_dispatch_snapshot`, awaiting-with-snapshot not flagged (FIN-039).
+  Fulfillment payload + snapshot contract carry frozen SO totals/qty.
+  TWO file-only migrations, NOT applied: `finance/FIN020DispatchedAtSnapshotTotals`,
+  `masterdata/FIN020CustomerPaymentTerm` (D5, owner-approved).
+  Tests: FIN_020/021/022/023/026/027/028/029/036/038/039 unit+integration,
+  `FIN_021_CustomerQuery_DueDaysFromPaymentTerm` (MasterData). Existing
+  IDEM_05/IDEM_06 integration tests updated for the per-attempt key (svc2 may
+  now block on txF1's attempt insert before the txP1 claim insert).
+  Leak: dry-run COUNT=1 — `SupplyForge_FinanceStatus_cd889fa09310446b8d8753a0a6cabbb5`
+  (leftover from the aborted 2026-12-15 test run); NOT dropped (owner rule).
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
-  NONE applied to the dev DB. Approval-tracked file-only pending (7):
+  NONE applied to the dev DB. Approval-tracked file-only pending (9):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
   `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
   `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking` ·
-  `finance/FIN020CustomerInvoiceSchema` (FIN-020 INC1, 2026-12-14).
+  `finance/FIN020CustomerInvoiceSchema` (FIN-020 INC1, 2026-12-14) ·
+  `finance/FIN020DispatchedAtSnapshotTotals` + `masterdata/FIN020CustomerPaymentTerm`
+  (FIN-020 INC3/D5, 2026-12-15).
   Full read-only dev-DB enumeration (30 pending of 45 files) in
   `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
-  FIN-020 INC1 migration created file-only (not applied); D5 MasterData
-  migration approved for its own increment, not yet created. Before applying
+  FIN-020 INC1 + INC3 migrations created file-only (not applied); D5
+  MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: owner decision on committing FIN-020 INC2 (uncommitted), then
-  FIN-020 INC3 go-ahead — do not start INC3 without it. Owner review of SHIP-1
+- Next action: FIN-020 INC4 authorized by owner 2026-12-15 and in progress
+  (uncommitted on top of INC3; do not commit INC4 without approval). Owner
+  approval needed to drop the leaked throwaway DB named in the INC3 bullet.
+  Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.
   Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
-  B-12 (HTTP permission matrix), INC2 commit + INC3 go-ahead.
+  B-12 (HTTP permission matrix), INC3 commit + INC4 go-ahead, leaked-DB drop approval.
   ADR-013/ADR-014 Accepted 2026-12-14. Merge to main not approved.
 
 ### 2a. History archive pointer
