@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-025 INC1 in progress; decisions recorded)
+- Last refreshed: 2026-12-15 (FIN-025 INC1 committed; INC2 in progress)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -31,10 +31,11 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-15, FIN-020 INC4): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1281/1281 (1273 after INC3 +8 INC4); Finance unit 205,
-  Finance integration 96. Format exit 0; `AllMigrationsApplyFromScratchTests`
-  1/1; leaks dry-run COUNT=1 (same pre-existing DB, see INC3 bullet).
+- Tests (2026-12-15, FIN-025 INC1): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1295/1295 (1281 after FIN-020 +14 INC1); Finance unit
+  212, Finance integration 103. Format exit 0;
+  `AllMigrationsApplyFromScratchTests` 1/1 (run pre-gate); leak state per
+  Part 3 dry-run at INC2 close.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -117,22 +118,36 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   FIN_047 denied + audited (unit ×6), FIN_030 integration paid+exposure and
   same-key replay (×2). Over-balance allocation is rejected whole (nothing
   persisted, amount stays unallocated) — plan test-name reading; see plan.
+- FIN-025 INC1 complete (2026-12-15; code + this docs commit, pushed):
+  `CustomerCreditNote` entity (Draft/Issued/Applied/Voided, unique
+  (CustomerId, NoteNumber), FK→CustomerInvoice Restrict, branch filter +
+  BRN-010 write guard), `CustomerInvoice.OpenBalance` /
+  `StatusAfterCoverage` domain helpers (amendment: balance 0 → Paid,
+  forward-only), ONE file-only migration `20261215190201_FIN025CustomerCreditNote`
+  (additive CreateTable, NOT applied). No lines entity (PRD FIN-025 silent;
+  AP lines not mirrored). Tests: domain worked examples ×7 (1000/600/200,
+  fully-paid, amendment Paid flip) + schema integration ×7 (FK, unique,
+  CHECK, branch filter/guard). Gate: single `test-all.sh` 1295/1295.
+  INC2 authorized by owner full-authority message 2026-12-15 (same message
+  authorized INC1 close + commit); see INC2 bullet when landed.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
-  NONE applied to the dev DB. Approval-tracked file-only pending (9):
+  NONE applied to the dev DB. Approval-tracked file-only pending (10):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
   `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
   `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking` ·
   `finance/FIN020CustomerInvoiceSchema` (FIN-020 INC1, 2026-12-14) ·
   `finance/FIN020DispatchedAtSnapshotTotals` + `masterdata/FIN020CustomerPaymentTerm`
-  (FIN-020 INC3/D5, 2026-12-15).
+  (FIN-020 INC3/D5, 2026-12-15) · `finance/FIN025CustomerCreditNote`
+  (FIN-025 INC1, 2026-12-15).
   Full read-only dev-DB enumeration (30 pending of 45 files) in
   `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
   FIN-020 INC1 + INC3 migrations created file-only (not applied); D5
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-025 INC1 (schema+domain) implementation in progress,
-  uncommitted; INC2 not authorized. Owner review of SHIP-1
+- Next action: FIN-025 INC2 (service layer) in progress under owner
+  full-authority message 2026-12-15; commit+push on green gate, no HTTP.
+  Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.
