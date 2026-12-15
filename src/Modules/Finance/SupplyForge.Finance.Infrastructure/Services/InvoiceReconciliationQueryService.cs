@@ -30,6 +30,22 @@ public sealed class InvoiceReconciliationQueryService : IInvoiceReconciliationQu
             .OrderBy(g => g.UpdatedAt)
             .ToListAsync(cancellationToken);
 
+        // FIN-020 INC3: an AwaitingInvoice row WITH a dispatch snapshot is
+        // processable backlog, not a mismatch; only snapshot-less legacy
+        // rows (D11) are flagged.
+        var awaitingIds = generations
+            .Where(g => g.Status == InvoiceGenerationStatus.AwaitingInvoice)
+            .Select(g => g.Id)
+            .ToList();
+        var awaitingWithSnapshot = awaitingIds.Count == 0
+            ? new HashSet<Guid>()
+            : new HashSet<Guid>(await _db.InvoiceGenerationLines
+                .IgnoreQueryFilters()
+                .Where(l => awaitingIds.Contains(l.InvoiceGenerationId))
+                .Select(l => l.InvoiceGenerationId)
+                .Distinct()
+                .ToListAsync(cancellationToken));
+
         var mismatches = new List<ReconciliationMismatchDto>();
         int pendingCount = 0;
         int failedCount = 0;
@@ -74,8 +90,11 @@ public sealed class InvoiceReconciliationQueryService : IInvoiceReconciliationQu
                     // Valid end state (CustomerInvoiceId != null) — not a mismatch
                     break;
                 case InvoiceGenerationStatus.AwaitingInvoice:
-                    mismatches.Add(new ReconciliationMismatchDto(
-                        g.DispatchId, g.BranchId, "AwaitingInvoice", "awaiting_fin_020", g.UpdatedAt, "High"));
+                    if (!awaitingWithSnapshot.Contains(g.Id))
+                    {
+                        mismatches.Add(new ReconciliationMismatchDto(
+                            g.DispatchId, g.BranchId, "AwaitingInvoice", "missing_dispatch_snapshot", g.UpdatedAt, "High"));
+                    }
                     break;
             }
         }

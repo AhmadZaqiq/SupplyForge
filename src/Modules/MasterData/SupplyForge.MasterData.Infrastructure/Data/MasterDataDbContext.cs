@@ -233,6 +233,11 @@ public class MasterDataDbContext : DbContext
             e.HasIndex(x => x.Code).IsUnique();
             e.Property(x => x.Status).HasMaxLength(20).IsRequired(); // DM-5
             e.Property(x => x.CreditLimit).HasPrecision(18, 2).HasDefaultValue(0m); // DM-2 money, A-1
+            // FIN-021 (FIN-020 D5): optional payment terms; null = 30-day fallback in Finance.
+            e.HasOne(x => x.PaymentTerm)
+                .WithMany()
+                .HasForeignKey(x => x.PaymentTermId)
+                .OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.RowVersion).IsRowVersion();
         });
 

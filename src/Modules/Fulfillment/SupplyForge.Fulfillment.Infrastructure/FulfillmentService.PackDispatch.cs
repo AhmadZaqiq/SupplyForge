@@ -375,6 +375,12 @@ public sealed partial class FulfillmentService
                 frozen.UnitPrice,
                 frozen.Discount,
                 frozen.TaxRate,
+                // FIN-020 INC3 (D8): frozen SO line totals for discount
+                // proration and the final-invoice rounding remainder.
+                SalesOrderQty = frozen.Qty,
+                SalesOrderNetAmount = frozen.NetAmount,
+                SalesOrderTaxAmount = frozen.TaxAmount,
+                SalesOrderTotalAmount = frozen.TotalAmount,
             };
         }).ToList();
 

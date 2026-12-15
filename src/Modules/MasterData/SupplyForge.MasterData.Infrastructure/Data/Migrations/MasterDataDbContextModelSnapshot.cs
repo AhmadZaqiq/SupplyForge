@@ -199,6 +199,9 @@ namespace SupplyForge.MasterData.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<Guid?>("PaymentTermId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -217,6 +220,8 @@ namespace SupplyForge.MasterData.Infrastructure.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("PaymentTermId");
 
                     b.ToTable("Customer", "master_data", t =>
                         {
@@ -781,6 +786,16 @@ namespace SupplyForge.MasterData.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Parent");
+                });
+
+            modelBuilder.Entity("SupplyForge.MasterData.Domain.Customer", b =>
+                {
+                    b.HasOne("SupplyForge.MasterData.Domain.PaymentTerm", "PaymentTerm")
+                        .WithMany()
+                        .HasForeignKey("PaymentTermId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("PaymentTerm");
                 });
 
             modelBuilder.Entity("SupplyForge.MasterData.Domain.CustomerAddress", b =>

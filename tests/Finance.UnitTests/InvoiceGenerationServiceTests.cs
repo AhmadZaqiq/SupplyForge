@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Contracts.Credit;
 using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
+using SupplyForge.MasterData.Contracts.Customer;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.Shared.Auditing;
@@ -11,6 +13,7 @@ using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
 using SupplyForge.Shared.Notifications;
 using SupplyForge.Shared.Outbox;
+using SupplyForge.Shared.Sequencing;
 
 namespace SupplyForge.Finance.UnitTests;
 
@@ -34,7 +37,10 @@ public sealed class InvoiceGenerationServiceTests
         FakeNotificationStore notificationStore,
         FakeBranchGuard branchGuard,
         FakePermissionResolver? permissionResolver = null,
-        FakeAuditWriter? auditWriter = null)
+        FakeAuditWriter? auditWriter = null,
+        FakeDocumentSequences? documentSequences = null,
+        FakeReleaseCredit? releaseCredit = null,
+        FakeCustomerQuery? customerQuery = null)
     {
         return new InvoiceGenerationService(
             db,
@@ -45,7 +51,10 @@ public sealed class InvoiceGenerationServiceTests
             new FakeOutbox(),
             new FakeSessionFactory(),
             branchGuard,
-            auditWriter ?? new FakeAuditWriter());
+            auditWriter ?? new FakeAuditWriter(),
+            documentSequences,
+            releaseCredit,
+            customerQuery);
     }
 
     #region FIN-027: Invoice generation status machine
@@ -495,6 +504,358 @@ public sealed class InvoiceGenerationServiceTests
 
     #endregion
 
+    #region FIN-020: Process creates invoice from snapshot (INC3)
+
+    private static async Task<Guid> CreateWithSnapshotAsync(
+        InvoiceGenerationService service,
+        Guid branchId,
+        Guid dispatchId,
+        Guid salesOrderId,
+        Guid customerId,
+        IReadOnlyList<DispatchLineSnapshot> lines,
+        DateTimeOffset dispatchedAt) =>
+        await service.CreateFromDispatchAsync(dispatchId, salesOrderId, branchId, customerId, lines, dispatchedAt);
+
+    [Fact]
+    public async Task FIN_020_Process_CreatesIssuedInvoiceFromSnapshot()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var dispatchId = Guid.NewGuid();
+        var salesOrderId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId, dispatchId, salesOrderId, customerId,
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 2m, 25m, 0m, 8m,
+                SalesOrderQty: 5m, SalesOrderNetAmount: 125m, SalesOrderTaxAmount: 10m, SalesOrderTotalAmount: 135m)],
+            dispatchedAt);
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var generation = await db.InvoiceGenerations.FirstAsync(g => g.Id == generationId);
+        Assert.Equal(InvoiceGenerationStatus.Succeeded, generation.Status);
+        Assert.NotNull(generation.CustomerInvoiceId);
+
+        var invoice = await db.CustomerInvoices.Include(i => i.Lines)
+            .FirstAsync(i => i.Id == generation.CustomerInvoiceId);
+        Assert.Equal(CustomerInvoiceStatus.Issued, invoice.Status);
+        Assert.Equal("INV-00000001", invoice.InvoiceNumber);
+        Assert.Equal(dispatchId, invoice.DispatchId);
+        Assert.Equal(salesOrderId, invoice.SalesOrderId);
+        Assert.Equal(dispatchedAt, invoice.InvoiceDate);
+        Assert.Equal(dispatchedAt.AddDays(30), invoice.DueDate);
+        Assert.Equal(0m, invoice.ShippingAmount);
+        Assert.Equal(50m, invoice.Subtotal);
+        Assert.Equal(4m, invoice.TaxAmount);
+        Assert.Equal(54m, invoice.TotalAmount);
+
+        var line = Assert.Single(invoice.Lines);
+        Assert.Equal(2m, line.Qty);
+        Assert.Equal(25m, line.UnitPrice);
+        Assert.Equal(50m, line.NetAmount);
+        Assert.Equal(4m, line.TaxAmount);
+        Assert.Equal(54m, line.TotalAmount);
+
+        var attempt = await db.InvoiceGenerationAttempts.SingleAsync();
+        Assert.Equal("Succeeded", attempt.Status);
+        Assert.Equal(1, attempt.AttemptNumber);
+    }
+
+    [Fact]
+    public async Task FIN_021_Process_ProratesDiscountAndRecomputesTaxOnDispatchedNet()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 4m, 100m, 10m, 10m,
+                SalesOrderQty: 10m, SalesOrderNetAmount: 990m, SalesOrderTaxAmount: 99m, SalesOrderTotalAmount: 1089m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var line = await db.CustomerInvoiceLines.SingleAsync();
+        Assert.Equal(4m, line.Discount);
+        Assert.Equal(396m, line.NetAmount);
+        Assert.Equal(39.60m, line.TaxAmount);
+        Assert.Equal(435.60m, line.TotalAmount);
+    }
+
+    [Fact]
+    public async Task FIN_021_FinalPartialInvoice_AbsorbsRoundingRemainder_TotalsEqualSalesOrderTotal()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var salesOrderLineId = Guid.NewGuid();
+        var salesOrderId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var generationId = await CreateWithSnapshotAsync(service, branchId,
+                Guid.NewGuid(), salesOrderId, customerId,
+                [new DispatchLineSnapshot(salesOrderLineId, Guid.NewGuid(), 1m, 33.335m, 0m, 8.25m,
+                    SalesOrderQty: 3m, SalesOrderNetAmount: 100.01m, SalesOrderTaxAmount: 8.25m, SalesOrderTotalAmount: 108.26m)],
+                dispatchedAt);
+            await service.ProcessGenerationAsync(generationId);
+        }
+
+        var lines = await db.CustomerInvoiceLines.OrderBy(l => l.NetAmount).ToListAsync();
+        Assert.Equal(3, lines.Count);
+        Assert.Equal(100.01m, lines.Sum(l => l.NetAmount));
+        Assert.Equal(8.25m, lines.Sum(l => l.TaxAmount));
+        Assert.Equal(108.26m, lines.Sum(l => l.TotalAmount));
+        Assert.Contains(33.33m, lines.Select(l => l.NetAmount));
+    }
+
+    [Fact]
+    public async Task FIN_021_DueDate_FromPaymentTerm()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery { DueDaysValue = 14 });
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            dispatchedAt);
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var invoice = await db.CustomerInvoices.SingleAsync();
+        Assert.Equal(dispatchedAt.AddDays(14), invoice.DueDate);
+    }
+
+    [Fact]
+    public async Task FIN_021_DueDate_Fallback30Days_WhenNoPaymentTerm()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery { DueDaysValue = null });
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            dispatchedAt);
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var invoice = await db.CustomerInvoices.SingleAsync();
+        Assert.Equal(dispatchedAt.AddDays(30), invoice.DueDate);
+    }
+
+    [Fact]
+    public async Task FIN_022_AutoInvoice_StartsIssued_OverdueDerived()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            dispatchedAt);
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var invoice = await db.CustomerInvoices.SingleAsync();
+        Assert.Equal(CustomerInvoiceStatus.Issued, invoice.Status);
+        Assert.False(invoice.IsOverdue(dispatchedAt));
+        Assert.True(invoice.IsOverdue(dispatchedAt.AddDays(31)));
+    }
+
+    [Fact]
+    public void FIN_023_IssuedInvoice_HasNoMutationPath()
+    {
+        var serviceMethods = typeof(InvoiceGenerationService)
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Select(m => m.Name)
+            .ToList();
+        Assert.DoesNotContain(serviceMethods, n =>
+            n.Contains("UpdateCustomerInvoice") || n.Contains("ModifyCustomerInvoice") || n.Contains("DeleteCustomerInvoice"));
+
+        var invoiceMethods = typeof(CustomerInvoice)
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Select(m => m.Name)
+            .ToList();
+        Assert.DoesNotContain(invoiceMethods, n => n.StartsWith("Update") || n.StartsWith("SetTotals"));
+    }
+
+    [Fact]
+    public async Task FIN_026_SecondDispatch_SecondInvoiceSameSalesOrder()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var salesOrderId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        foreach (var _ in new[] { 0, 1 })
+        {
+            var generationId = await CreateWithSnapshotAsync(service, branchId,
+                Guid.NewGuid(), salesOrderId, customerId,
+                [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                    SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+                dispatchedAt);
+            await service.ProcessGenerationAsync(generationId);
+        }
+
+        var invoices = await db.CustomerInvoices.ToListAsync();
+        Assert.Equal(2, invoices.Count);
+        Assert.All(invoices, i => Assert.Equal(salesOrderId, i.SalesOrderId));
+        Assert.Equal(2, invoices.Select(i => i.DispatchId).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task FIN_020a_ProcessRetry_NeverDuplicatesInvoice()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        await service.ProcessGenerationAsync(generationId);
+        await service.ProcessGenerationAsync(generationId);
+
+        Assert.Equal(1, await db.CustomerInvoices.CountAsync());
+        var generation = await db.InvoiceGenerations.FirstAsync(g => g.Id == generationId);
+        Assert.Equal(InvoiceGenerationStatus.Succeeded, generation.Status);
+        Assert.Equal(1, await db.InvoiceGenerationAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task FIN_029_FailedGeneration_NoInvoiceRow_StockUntouched()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var sequences = new FakeDocumentSequences { ThrowOnNext = true };
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: sequences,
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ProcessGenerationAsync(generationId));
+        Assert.Contains("Sequence allocation failed", ex.Message);
+
+        var generation = await db.InvoiceGenerations.FirstAsync(g => g.Id == generationId);
+        Assert.Equal(InvoiceGenerationStatus.Failed, generation.Status);
+        Assert.Null(generation.CustomerInvoiceId);
+        Assert.Equal(0, await db.CustomerInvoices.CountAsync());
+        Assert.Equal(1, await db.InvoiceGenerationLines.CountAsync());
+
+        var attempt = await db.InvoiceGenerationAttempts.SingleAsync();
+        Assert.Equal("Failed", attempt.Status);
+    }
+
+    [Fact]
+    public async Task FIN_038_RetryAfterFailed_ReprocessesAndSucceeds()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var dispatchId = Guid.NewGuid();
+        var sequences = new FakeDocumentSequences { ThrowOnNext = true };
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: sequences,
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            dispatchId, Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ProcessGenerationAsync(generationId));
+
+        sequences.ThrowOnNext = false;
+        await service.RetryGenerationAsync(dispatchId);
+
+        var generation = await db.InvoiceGenerations.FirstAsync(g => g.Id == generationId);
+        Assert.Equal(InvoiceGenerationStatus.Succeeded, generation.Status);
+        Assert.Equal(1, await db.CustomerInvoices.CountAsync());
+        var attempts = await db.InvoiceGenerationAttempts.OrderBy(a => a.AttemptNumber).ToListAsync();
+        Assert.Equal(2, attempts.Count);
+        Assert.Equal("Failed", attempts[0].Status);
+        Assert.Equal("Succeeded", attempts[1].Status);
+    }
+
+    [Fact]
+    public async Task FIN_027_Process_SucceededLinksCustomerInvoiceId()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var dispatchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            dispatchId, Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 1m, 10m, 0m, 0m,
+                SalesOrderQty: 1m, SalesOrderNetAmount: 10m, SalesOrderTaxAmount: 0m, SalesOrderTotalAmount: 10m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var generation = await db.InvoiceGenerations.FirstAsync(g => g.Id == generationId);
+        Assert.NotNull(generation.CustomerInvoiceId);
+        var invoice = await db.CustomerInvoices.FirstAsync(i => i.Id == generation.CustomerInvoiceId);
+        Assert.Equal(dispatchId, invoice.DispatchId);
+    }
+
+    #endregion
+
     #region Fakes
 
     private sealed class FakeCurrentUser(Guid userId) : ICurrentUser
@@ -598,6 +959,54 @@ public sealed class InvoiceGenerationServiceTests
             Actions.Add(action);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FakeDocumentSequences : IDocumentSequenceService
+    {
+        private int _counter;
+
+        public bool ThrowOnNext { get; set; }
+
+        public Task<string> NextAsync(
+            string scope, string prefix, int padWidth, CancellationToken cancellationToken = default)
+        {
+            if (ThrowOnNext)
+            {
+                throw new InvalidOperationException("Sequence allocation failed (test).");
+            }
+
+            _counter++;
+            return Task.FromResult($"{prefix}-{_counter.ToString().PadLeft(padWidth, '0')}");
+        }
+    }
+
+    private sealed class FakeReleaseCredit : IReleaseCredit
+    {
+        public List<decimal> ReleasedAmounts { get; } = new();
+
+        public Task<ReleaseResultDto> ReleaseAsync(
+            Guid customerId, Guid salesOrderId, decimal amount,
+            Guid correlationId, string idempotencyKey, CancellationToken cancellationToken = default)
+        {
+            ReleasedAmounts.Add(amount);
+            return Task.FromResult(new ReleaseResultDto(true, amount, 0m, "1"));
+        }
+    }
+
+    private sealed class FakeCustomerQuery : ICustomerQuery
+    {
+        public int? DueDaysValue { get; set; }
+
+        public Task<CustomerCreditDto?> GetCustomerCreditAsync(
+            Guid customerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CustomerCreditDto?>(new CustomerCreditDto(customerId, 100000m, "Active"));
+
+        public Task<CustomerDto?> GetCustomerAsync(
+            Guid customerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CustomerDto?>(new CustomerDto(customerId, "CUST-1", "Customer", "Active")
+            {
+                DueDays = DueDaysValue,
+            });
     }
 
     private sealed class FakeNotificationStore : INotificationStore

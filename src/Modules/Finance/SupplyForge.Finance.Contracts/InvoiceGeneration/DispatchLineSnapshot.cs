@@ -13,4 +13,8 @@ public sealed record DispatchLineSnapshot(
     decimal Qty,
     decimal UnitPrice,
     decimal Discount,
-    decimal TaxRate);
+    decimal TaxRate,
+    decimal SalesOrderQty = 0m,
+    decimal SalesOrderNetAmount = 0m,
+    decimal SalesOrderTaxAmount = 0m,
+    decimal SalesOrderTotalAmount = 0m);

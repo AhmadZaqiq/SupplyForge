@@ -200,7 +200,7 @@ public sealed class InvoiceReconciliationQueryTests
     }
 
     [Fact]
-    public async Task FIN_039_Reconcile_FlagsAwaitingInvoiceAwaitingFin020()
+    public async Task FIN_039_Reconcile_FlagsAwaitingInvoiceWithoutSnapshot()
     {
         await using var db = NewSystemContext();
         var branchId = Guid.NewGuid();
@@ -219,9 +219,40 @@ public sealed class InvoiceReconciliationQueryTests
         Assert.Equal(1, report.MismatchCount);
         Assert.Single(report.Mismatches);
         Assert.Equal("AwaitingInvoice", report.Mismatches[0].Status);
-        Assert.Equal("awaiting_fin_020", report.Mismatches[0].SkipReason);
+        Assert.Equal("missing_dispatch_snapshot", report.Mismatches[0].SkipReason);
         Assert.Equal("High", report.Mismatches[0].Severity);
         Assert.Equal(awaiting.DispatchId, report.Mismatches[0].DispatchId);
+    }
+
+    [Fact]
+    public async Task FIN_039_Reconcile_AwaitingInvoiceWithSnapshot_NotFlagged()
+    {
+        await using var db = NewSystemContext();
+        var branchId = Guid.NewGuid();
+        var awaiting = MakeGeneration(
+            Guid.NewGuid(), Guid.NewGuid(), branchId,
+            InvoiceGenerationStatus.AwaitingInvoice, DateTimeOffset.UtcNow.AddHours(-5));
+        db.InvoiceGenerations.Add(awaiting);
+        db.InvoiceGenerationLines.Add(new InvoiceGenerationLine
+        {
+            Id = Guid.NewGuid(),
+            InvoiceGenerationId = awaiting.Id,
+            SalesOrderLineId = Guid.NewGuid(),
+            ProductId = Guid.NewGuid(),
+            Qty = 1m,
+            UnitPrice = 10m,
+            Discount = 0m,
+            TaxRate = 0m,
+        });
+        await db.SaveChangesAsync();
+
+        var service = BuildService(db);
+        var report = await service.ReconcileAsync(
+            DateTimeOffset.UtcNow.AddHours(-24),
+            DateTimeOffset.UtcNow.AddHours(1));
+
+        Assert.Equal(0, report.MismatchCount);
+        Assert.Empty(report.Mismatches);
     }
 
     [Fact]

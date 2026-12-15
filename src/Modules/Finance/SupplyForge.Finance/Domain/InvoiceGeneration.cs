@@ -34,6 +34,13 @@ public class InvoiceGeneration
     /// <summary>Customer being invoiced.</summary>
     public Guid CustomerId { get; set; }
 
+    /// <summary>
+    /// FIN-020 (INC3): dispatch timestamp carried on the event payload and
+    /// persisted at creation; the source of the invoice date. Null on
+    /// pre-enrichment (legacy) rows.
+    /// </summary>
+    public DateTimeOffset? DispatchedAt { get; set; }
+
     public InvoiceGenerationStatus Status { get; set; } = InvoiceGenerationStatus.NotStarted;
 
     /// <summary>Required when Status == Skipped (FIN-029a).</summary>
@@ -132,6 +139,18 @@ public class InvoiceGenerationLine
 
     /// <summary>Frozen tax rate percent from the Sales Order line (FIN-021).</summary>
     public decimal TaxRate { get; set; }
+
+    /// <summary>Frozen Sales Order line quantity (INC3: discount proration + final-invoice remainder, D8).</summary>
+    public decimal SalesOrderQty { get; set; }
+
+    /// <summary>Frozen Sales Order line net amount (INC3 remainder target, D8).</summary>
+    public decimal SalesOrderNetAmount { get; set; }
+
+    /// <summary>Frozen Sales Order line tax amount (INC3 remainder target, D8).</summary>
+    public decimal SalesOrderTaxAmount { get; set; }
+
+    /// <summary>Frozen Sales Order line total amount (INC3 remainder target, D8).</summary>
+    public decimal SalesOrderTotalAmount { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }

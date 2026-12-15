@@ -50,4 +50,11 @@ public sealed record CustomerDto(
     Guid Id,
     string Code,
     string Name,
-    string Status);
+    string Status)
+{
+    /// <summary>
+    /// FIN-021 (FIN-020 D5): payment-term due days for invoice due-date
+    /// derivation; null when the customer has no payment term assigned.
+    /// </summary>
+    public int? DueDays { get; init; }
+}

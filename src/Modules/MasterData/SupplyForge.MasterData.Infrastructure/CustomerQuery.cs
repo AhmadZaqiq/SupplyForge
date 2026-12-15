@@ -36,7 +36,10 @@ public sealed class CustomerQuery : ICustomerQuery
     {
         return await _db.Customers
             .Where(c => c.Id == customerId)
-            .Select(c => new CustomerDto(c.Id, c.Code, c.Name, c.Status))
+            .Select(c => new CustomerDto(c.Id, c.Code, c.Name, c.Status)
+            {
+                DueDays = c.PaymentTerm != null ? (int?)c.PaymentTerm.DueDays : null,
+            })
             .FirstOrDefaultAsync(cancellationToken);
     }
 }

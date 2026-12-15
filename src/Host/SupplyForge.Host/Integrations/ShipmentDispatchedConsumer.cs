@@ -36,7 +36,9 @@ public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
 
         IReadOnlyList<DispatchLineSnapshot>? snapshot = null;
         if (payload.Lines is { Count: > 0 } lines
-            && lines.All(l => l.UnitPrice is not null && l.Discount is not null && l.TaxRate is not null))
+            && lines.All(l => l.UnitPrice is not null && l.Discount is not null && l.TaxRate is not null
+                && l.SalesOrderQty is not null && l.SalesOrderNetAmount is not null
+                && l.SalesOrderTaxAmount is not null && l.SalesOrderTotalAmount is not null))
         {
             snapshot = lines.Select(l => new DispatchLineSnapshot(
                 l.SalesOrderLineId,
@@ -44,16 +46,26 @@ public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
                 l.Qty,
                 l.UnitPrice!.Value,
                 l.Discount!.Value,
-                l.TaxRate!.Value)).ToList();
+                l.TaxRate!.Value,
+                l.SalesOrderQty!.Value,
+                l.SalesOrderNetAmount!.Value,
+                l.SalesOrderTaxAmount!.Value,
+                l.SalesOrderTotalAmount!.Value)).ToList();
         }
 
-        await _generationService.CreateFromDispatchAsync(
+        var generationId = await _generationService.CreateFromDispatchAsync(
             payload.DispatchId,
             payload.SalesOrderId,
             payload.BranchId,
             payload.CustomerId,
             snapshot,
+            payload.DispatchedAt,
             cancellationToken);
+
+        // FIN-020 INC3: process inline; dispatcher redelivery is safe
+        // (create replays, process is per-attempt idempotent). Legacy
+        // snapshot-less rows return normally (AwaitingInvoice, D4/D11).
+        await _generationService.ProcessGenerationAsync(generationId, cancellationToken);
     }
 
     private sealed class ShipmentDispatchedPayload
@@ -84,5 +96,17 @@ public sealed class ShipmentDispatchedConsumer : IOutboxConsumer
 
         /// <summary>Null on pre-enrichment payloads (legacy events, D4).</summary>
         public decimal? TaxRate { get; set; }
+
+        /// <summary>Null on pre-INC3 payloads (legacy for snapshot purposes, D4).</summary>
+        public decimal? SalesOrderQty { get; set; }
+
+        /// <summary>Null on pre-INC3 payloads (legacy for snapshot purposes, D4).</summary>
+        public decimal? SalesOrderNetAmount { get; set; }
+
+        /// <summary>Null on pre-INC3 payloads (legacy for snapshot purposes, D4).</summary>
+        public decimal? SalesOrderTaxAmount { get; set; }
+
+        /// <summary>Null on pre-INC3 payloads (legacy for snapshot purposes, D4).</summary>
+        public decimal? SalesOrderTotalAmount { get; set; }
     }
 }

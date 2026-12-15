@@ -537,6 +537,9 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
                     b.Property<Guid>("DispatchId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("DispatchedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -647,6 +650,18 @@ namespace SupplyForge.Finance.Infrastructure.Migrations
 
                     b.Property<Guid>("SalesOrderLineId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("SalesOrderNetAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("SalesOrderQty")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("SalesOrderTaxAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("SalesOrderTotalAmount")
+                        .HasColumnType("decimal(18,4)");
 
                     b.Property<decimal>("TaxRate")
                         .HasColumnType("decimal(18,6)");

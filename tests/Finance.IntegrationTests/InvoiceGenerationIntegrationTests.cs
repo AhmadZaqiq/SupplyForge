@@ -288,9 +288,10 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
     public async Task IDEM_05_ProcessGeneration_ConcurrentSameId_WaitsAndReplays_NoException()
     {
         // IDEM-05 / FIN-027: two concurrent ProcessGenerationAsync calls on the
-        // SAME generation id (same user, hence same process:{id} idempotency
-        // key, IDEM-02) must execute exactly once; the loser waits and replays
-        // (AlreadyCompleted) — it must NOT surface the old InProgress exception.
+        // SAME generation id (same user, hence the same per-attempt process
+        // key process:{id}:attempt:1, IDEM-02) must execute exactly once; the
+        // loser waits and replays — it must NOT surface the old InProgress
+        // exception.
         //
         // Deterministic DMV-blocking style (as NFR_011 above), with the REAL
         // PlatformSharedServices idempotency store on PlatformCoreDbContext:
@@ -298,13 +299,18 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         //      (`await svc1...` is the gate): its claim row (InProgress ->
         //      Completed inside txP1) and its generation writes (txF1) are
         //      uncommitted, holding the claim-key lock on SPID(txP1).
-        //   2. svc2 (own contexts/transactions, same user) claims the same key:
-        //      its insert blocks on txP1's uncommitted key. A monitor connection
+        //   2. svc2 (own contexts/transactions, same user) first reads the
+        //      persisted attempt count (FIN-020 INC3 per-attempt key, D6):
+        //      that read blocks on svc1's uncommitted attempt insert
+        //      (SPID(txF1)), or — if it reads before svc1's insert — its claim
+        //      insert blocks on txP1's uncommitted key. A monitor connection
         //      polls sys.dm_exec_requests until it observes
-        //      blocking_session_id == SPID(txP1) with wait_type LIKE 'LCK%'.
-        //   3. Committing txP1/txF1 releases the lock; svc2's insert fails with
-        //      the PK violation, ClaimAsync re-reads the winner (Completed) and
-        //      svc2 replays successfully — no exception, exactly one attempt.
+        //      blocking_session_id in (SPID(txF1), SPID(txP1)) with
+        //      wait_type LIKE 'LCK%'.
+        //   3. Committing txP1/txF1 releases the loser: it either replays the
+        //      winner's completed attempt-1 key, or sees the terminal
+        //      Succeeded generation and no-ops — no exception, exactly one
+        //      attempt row.
         var branchId = Guid.NewGuid();
         var userId = Guid.NewGuid();
 
@@ -353,6 +359,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
             // Gate: svc1 completes inside the still-open txF1/txP1.
             await svc1.ProcessGenerationAsync(genId);
             int spid1 = await GetSpidAsync(dbP1);
+            int spidF1 = await GetSpidAsync(dbF1);
 
             var svc2 = new InvoiceGenerationService(
                 dbF2, new IntegrationFakeCurrentUser(userId),
@@ -364,18 +371,29 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
                 new IntegrationFakeBranchGuard(branchId),
                 new IntegrationFakeAuditWriter());
 
-            // svc2 blocks claiming the same key on txP1's uncommitted insert.
+            // svc2 blocks (attempt-count read on txF1, or claim insert on txP1).
             Task t2 = svc2.ProcessGenerationAsync(genId);
 
             // Prove the block at SQL Server level via a monitor connection.
-            int blockedSpid = await WaitForBlockingSessionAsync(spid1);
-            Assert.NotEqual(spid1, blockedSpid);
+            int blockedSpid = await WaitForBlockingSessionAsync(spid1, spidF1);
+            Assert.True(blockedSpid != spid1 && blockedSpid != spidF1,
+                $"waiter SPID {blockedSpid} must differ from blocker SPIDs txP1 {spid1} / txF1 {spidF1}");
 
             await txP1.CommitAsync();
             await txF1.CommitAsync();
 
             // IDEM-05: wait-and-replay — completes without an InProgress exception.
-            await t2;
+            Exception? t2Error = null;
+            try
+            {
+                await t2;
+            }
+            catch (Exception ex)
+            {
+                t2Error = ex;
+            }
+
+            Assert.True(t2Error is null, $"svc2 Process failed: {t2Error}");
 
             await using var checkDb = new FinanceDbContext(
                 ThrowawayDatabase.Finance(_dbName), SystemBranchScope.Create());
@@ -445,7 +463,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         await svc.ProcessGenerationAsync(genId);
         var after = DateTimeOffset.UtcNow;
 
-        string key = $"invoice-generation:{userId}:process:{genId}";
+        string key = $"invoice-generation:{userId}:process:{genId}:attempt:1";
         var expiresAt = await ReadIdempotencyExpiresAt(key);
         Assert.NotNull(expiresAt);
         Assert.True(expiresAt!.Value >= before.AddDays(7).AddMinutes(-1),
@@ -511,7 +529,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         foreach (string key in new[]
         {
             $"invoice-generation:{userId}:retry:{dispatchId}",
-            $"invoice-generation:{userId}:process:{genId}",
+            $"invoice-generation:{userId}:process:{genId}:attempt:1",
         })
         {
             var expiresAt = await ReadIdempotencyExpiresAt(key);
@@ -565,7 +583,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         return Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private async Task<int> WaitForBlockingSessionAsync(int blockingSpid)
+    private async Task<int> WaitForBlockingSessionAsync(int blockingSpid, int? alsoBlockingSpid = null)
     {
         // Bounded polling (NOT a fixed sleep): the synchronisation signal is the
         // observed DMV state, the delay only bounds how often we look. 15s timeout.
@@ -580,8 +598,9 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
             await using SqlCommand command = monitor.CreateCommand();
             command.CommandText =
                 "SELECT TOP 1 session_id FROM sys.dm_exec_requests " +
-                "WHERE blocking_session_id = @blockingSpid AND wait_type LIKE 'LCK%'";
+                "WHERE blocking_session_id IN (@blockingSpid, @alsoBlockingSpid) AND wait_type LIKE 'LCK%'";
             command.Parameters.AddWithValue("@blockingSpid", blockingSpid);
+            command.Parameters.AddWithValue("@alsoBlockingSpid", alsoBlockingSpid ?? -1);
             object? result = await command.ExecuteScalarAsync();
             if (result is not null)
             {
@@ -931,7 +950,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FIN_039_Integration_Reconcile_AwaitingInvoice_IsMismatchAwaitingFin020()
+    public async Task FIN_039_Integration_Reconcile_AwaitingInvoiceWithoutSnapshot_IsMismatchMissingDispatchSnapshot()
     {
         var branchId = Guid.NewGuid();
         var awaiting = new InvoiceGeneration
@@ -959,7 +978,7 @@ public sealed class InvoiceGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(1, report.MismatchCount);
         Assert.Single(report.Mismatches);
         Assert.Equal("AwaitingInvoice", report.Mismatches[0].Status);
-        Assert.Equal("awaiting_fin_020", report.Mismatches[0].SkipReason);
+        Assert.Equal("missing_dispatch_snapshot", report.Mismatches[0].SkipReason);
         Assert.Equal("High", report.Mismatches[0].Severity);
         Assert.Equal(awaiting.DispatchId, report.Mismatches[0].DispatchId);
     }

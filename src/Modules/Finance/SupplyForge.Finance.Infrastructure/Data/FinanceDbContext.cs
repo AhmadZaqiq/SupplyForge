@@ -320,6 +320,10 @@ public class FinanceDbContext : DbContext
             e.Property(x => x.UnitPrice).HasColumnType("decimal(18,4)").IsRequired();
             e.Property(x => x.Discount).HasColumnType("decimal(18,4)").IsRequired();
             e.Property(x => x.TaxRate).HasColumnType("decimal(18,6)").IsRequired();
+            e.Property(x => x.SalesOrderQty).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.SalesOrderNetAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.SalesOrderTaxAmount).HasColumnType("decimal(18,4)").IsRequired();
+            e.Property(x => x.SalesOrderTotalAmount).HasColumnType("decimal(18,4)").IsRequired();
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => x.InvoiceGenerationId);
             e.HasOne<InvoiceGeneration>()

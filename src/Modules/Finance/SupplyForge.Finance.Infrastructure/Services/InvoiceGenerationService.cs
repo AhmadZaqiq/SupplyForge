@@ -1,13 +1,16 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.Finance.Contracts.Credit;
 using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.MasterData.Contracts.Customer;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
 using SupplyForge.Shared.Outbox;
+using SupplyForge.Shared.Sequencing;
 
 namespace SupplyForge.Finance.Infrastructure.Services;
 
@@ -34,6 +37,9 @@ public sealed class InvoiceGenerationService
     private readonly IDbSessionFactory _sessionFactory;
     private readonly IBranchGuard _branchGuard;
     private readonly IAuditWriter _audit;
+    private readonly IDocumentSequenceService? _documentSequences;
+    private readonly IReleaseCredit? _releaseCredit;
+    private readonly ICustomerQuery? _customerQuery;
 
     /// <summary>
     /// IDEM-06 / IDEM-07: dispatch→invoice derived keys are retained for at least
@@ -50,7 +56,13 @@ public sealed class InvoiceGenerationService
         IOutbox outbox,
         IDbSessionFactory sessionFactory,
         IBranchGuard branchGuard,
-        IAuditWriter audit)
+        IAuditWriter audit,
+        // FIN-020 INC3: optional so existing constructions keep compiling;
+        // production DI resolves all three (registered in Host). Invoice
+        // creation fails closed when the sequence/release services are absent.
+        IDocumentSequenceService? documentSequences = null,
+        IReleaseCredit? releaseCredit = null,
+        ICustomerQuery? customerQuery = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -61,6 +73,9 @@ public sealed class InvoiceGenerationService
         _sessionFactory = sessionFactory;
         _branchGuard = branchGuard;
         _audit = audit;
+        _documentSequences = documentSequences;
+        _releaseCredit = releaseCredit;
+        _customerQuery = customerQuery;
     }
 
     /// <summary>
@@ -86,12 +101,26 @@ public sealed class InvoiceGenerationService
     /// such rows <c>AwaitingInvoice</c>. A non-null snapshot is validated
     /// before insert (FIN-020).
     /// </summary>
+    public Task<Guid> CreateFromDispatchAsync(
+        Guid dispatchId,
+        Guid salesOrderId,
+        Guid branchId,
+        Guid customerId,
+        IReadOnlyList<DispatchLineSnapshot>? snapshotLines,
+        CancellationToken ct = default) =>
+        CreateFromDispatchAsync(dispatchId, salesOrderId, branchId, customerId, snapshotLines, null, ct);
+
+    /// <summary>
+    /// FIN-020 INC3: as above, plus the dispatch timestamp persisted on the
+    /// generation row (invoice-date source). Null on legacy events.
+    /// </summary>
     public async Task<Guid> CreateFromDispatchAsync(
         Guid dispatchId,
         Guid salesOrderId,
         Guid branchId,
         Guid customerId,
         IReadOnlyList<DispatchLineSnapshot>? snapshotLines,
+        DateTimeOffset? dispatchedAt,
         CancellationToken ct = default)
     {
         _branchGuard.RequireAccess(branchId);
@@ -132,6 +161,7 @@ public sealed class InvoiceGenerationService
             SalesOrderId = salesOrderId,
             BranchId = branchId,
             CustomerId = customerId,
+            DispatchedAt = dispatchedAt,
             Status = InvoiceGenerationStatus.NotStarted,
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
@@ -156,6 +186,10 @@ public sealed class InvoiceGenerationService
                     UnitPrice = line.UnitPrice,
                     Discount = line.Discount,
                     TaxRate = line.TaxRate,
+                    SalesOrderQty = line.SalesOrderQty,
+                    SalesOrderNetAmount = line.SalesOrderNetAmount,
+                    SalesOrderTaxAmount = line.SalesOrderTaxAmount,
+                    SalesOrderTotalAmount = line.SalesOrderTotalAmount,
                 });
             }
         }
@@ -213,12 +247,43 @@ public sealed class InvoiceGenerationService
     /// (FIN-027): NotStarted → Pending → Succeeded | Failed.
     /// On Succeeded: creates CustomerInvoice, releases proportional credit
     /// via IReleaseCredit (MOD-15/MOD-17), publishes InvoiceIssued outbox event.
+    /// FIN-020 INC3: per-attempt process key (D6); snapshot-less rows stay
+    /// AwaitingInvoice without failing (D4/D11); creation failures mark
+    /// Failed in a fresh TXN after rollback, then rethrow (D6).
     /// </summary>
     public async Task ProcessGenerationAsync(Guid invoiceGenerationId, CancellationToken ct = default)
     {
-        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+        ProcessOutcome outcome = await ProcessCoreAsync(invoiceGenerationId, ct);
+        if (outcome.CreationError is not null)
+        {
+            try
+            {
+                await MarkGenerationFailedAsync(
+                    invoiceGenerationId, outcome.AttemptNumber, outcome.Key,
+                    outcome.CreationError.Message, outcome.ExpectedRowVersion, ct);
+            }
+            catch
+            {
+                // Preserve the original creation failure.
+            }
 
-        string key = BuildKey($"process:{invoiceGenerationId}");
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                .Capture(outcome.CreationError).Throw();
+        }
+    }
+
+    private sealed record ProcessOutcome(int AttemptNumber, string Key, Exception? CreationError, byte[]? ExpectedRowVersion);
+
+    private async Task<ProcessOutcome> ProcessCoreAsync(Guid invoiceGenerationId, CancellationToken ct)
+    {
+        // Per-attempt key (D6): derived from persisted attempts so a retry
+        // after Failed never replays the failed attempt's completed key.
+        int attemptNumber = await _db.InvoiceGenerationAttempts
+            .IgnoreQueryFilters()
+            .CountAsync(a => a.InvoiceGenerationId == invoiceGenerationId, ct) + 1;
+        string key = BuildKey($"process:{invoiceGenerationId}:attempt:{attemptNumber}");
+
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
         // IDEM-05: wait-and-replay (same pattern as
         // SupplierPaymentService.AllocatePaymentAsync). A concurrent same-key
@@ -233,7 +298,7 @@ public sealed class InvoiceGenerationService
         {
             case IdempotencyClaimStatus.AlreadyCompleted:
                 await session.CommitAsync(ct);
-                return;
+                return new ProcessOutcome(attemptNumber, key, null, null);
             case IdempotencyClaimStatus.PayloadMismatch:
                 throw new InvalidOperationException("Idempotency payload mismatch on invoice generation process (IDEM-04).");
             case IdempotencyClaimStatus.InProgress:
@@ -250,52 +315,348 @@ public sealed class InvoiceGenerationService
 
         _branchGuard.RequireAccess(generation.BranchId);
 
-        if (generation.Status != InvoiceGenerationStatus.NotStarted)
+        if (generation.Status == InvoiceGenerationStatus.Succeeded)
+        {
+            // Terminal replay (e.g. consumer redelivery after success): no-op.
+            await _idempotency.CompleteAsync(key, null, ct);
+            await session.CommitAsync(ct);
+            return new ProcessOutcome(attemptNumber, key, null, null);
+        }
+
+        if (generation.Status is not (InvoiceGenerationStatus.NotStarted
+                or InvoiceGenerationStatus.AwaitingInvoice
+                or InvoiceGenerationStatus.Failed))
         {
             throw new InvalidOperationException(
                 $"InvoiceGeneration is already in {generation.Status} state; cannot reprocess (FIN-027).");
         }
 
-        generation.Status = InvoiceGenerationStatus.Pending;
-        generation.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        List<InvoiceGenerationLine> snapshot = await _db.InvoiceGenerationLines
+            .IgnoreQueryFilters()
+            .Where(l => l.InvoiceGenerationId == generation.Id)
+            .OrderBy(l => l.SalesOrderLineId)
+            .ToListAsync(ct);
 
-        // Record attempt
-        var attempt = new InvoiceGenerationAttempt
+        if (snapshot.Count == 0)
+        {
+            // D4/D11 legacy path: never invent qty/price; the row stays
+            // AwaitingInvoice (flagged by FIN-039) and processing returns
+            // normally so the consumer does not fail.
+            if (generation.Status == InvoiceGenerationStatus.AwaitingInvoice)
+            {
+                await _idempotency.CompleteAsync(key, null, ct);
+                await session.CommitAsync(ct);
+                return new ProcessOutcome(attemptNumber, key, null, null);
+            }
+
+            generation.Status = InvoiceGenerationStatus.AwaitingInvoice;
+            generation.UpdatedAt = DateTimeOffset.UtcNow;
+            _db.InvoiceGenerationAttempts.Add(new InvoiceGenerationAttempt
+            {
+                Id = Guid.NewGuid(),
+                InvoiceGenerationId = generation.Id,
+                AttemptNumber = attemptNumber,
+                Status = "Processed",
+                OccurredAt = DateTimeOffset.UtcNow,
+            });
+            await _db.SaveChangesAsync(ct);
+
+            await _audit.WriteAsync(
+                actorType: "System",
+                actorId: _currentUser.UserId?.ToString(),
+                action: "InvoiceGenerationAwaitingInvoice",
+                entityType: "InvoiceGeneration",
+                entityId: generation.Id.ToString(),
+                branchId: generation.BranchId.ToString(),
+                detailsJson: null,
+                ct);
+
+            await _idempotency.CompleteAsync(key, null, ct);
+            await session.CommitAsync(ct);
+            return new ProcessOutcome(attemptNumber, key, null, null);
+        }
+
+        byte[]? expectedRowVersion = null;
+        try
+        {
+            generation.Status = InvoiceGenerationStatus.Pending;
+            generation.UpdatedAt = DateTimeOffset.UtcNow;
+            expectedRowVersion = generation.RowVersion?.ToArray();
+            await _db.SaveChangesAsync(ct);
+            expectedRowVersion = generation.RowVersion?.ToArray();
+
+            CustomerInvoice invoice = await BuildInvoiceAsync(generation, snapshot, ct);
+
+            _db.CustomerInvoices.Add(invoice);
+            generation.MarkSucceeded(invoice.Id);
+            _db.InvoiceGenerationAttempts.Add(new InvoiceGenerationAttempt
+            {
+                Id = Guid.NewGuid(),
+                InvoiceGenerationId = generation.Id,
+                AttemptNumber = attemptNumber,
+                Status = "Succeeded",
+                OccurredAt = DateTimeOffset.UtcNow,
+            });
+
+            // MOD-15 conversion in the same TXN: the open-order reservation
+            // becomes an outstanding receivable (FIN-020 INC3).
+            if (invoice.TotalAmount > 0m)
+            {
+                if (_releaseCredit is null)
+                {
+                    throw new InvalidOperationException(
+                        "Credit release service is not configured (MOD-15/FIN-020).");
+                }
+
+                var exposure = await _db.CustomerCreditExposures
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(x => x.CustomerId == generation.CustomerId, ct);
+                if (exposure is not null)
+                {
+                    exposure.OutstandingInvoices += invoice.TotalAmount;
+                    exposure.UpdatedAt = DateTimeOffset.UtcNow;
+                }
+
+                await _db.SaveChangesAsync(ct);
+                await _releaseCredit.ReleaseAsync(
+                    generation.CustomerId,
+                    generation.SalesOrderId,
+                    invoice.TotalAmount,
+                    Guid.NewGuid(),
+                    $"invoice:{generation.DispatchId}",
+                    ct);
+            }
+
+            await _db.SaveChangesAsync(ct);
+
+            await _outbox.EnqueueAsync(
+                "InvoiceIssued",
+                JsonSerializer.Serialize(new
+                {
+                    CustomerInvoiceId = invoice.Id,
+                    invoice.InvoiceNumber,
+                    invoice.DispatchId,
+                    invoice.SalesOrderId,
+                    invoice.BranchId,
+                    invoice.CustomerId,
+                    invoice.TotalAmount,
+                }),
+                version: 1,
+                correlationId: generation.Id.ToString(),
+                causationId: generation.DispatchId,
+                branchId: generation.BranchId.ToString(),
+                ct);
+
+            await _audit.WriteAsync(
+                actorType: "System",
+                actorId: _currentUser.UserId?.ToString(),
+                action: "InvoiceGenerationSucceeded",
+                entityType: "InvoiceGeneration",
+                entityId: generation.Id.ToString(),
+                branchId: generation.BranchId.ToString(),
+                detailsJson: JsonSerializer.Serialize(new { invoice.InvoiceNumber, CustomerInvoiceId = invoice.Id }),
+                ct);
+
+            await _idempotency.CompleteAsync(key, null, ct);
+            await session.CommitAsync(ct);
+            return new ProcessOutcome(attemptNumber, key, null, null);
+        }
+        catch (Exception ex)
+        {
+            // Session disposal rolls the creation TXN back; the wrapper
+            // marks Failed in a fresh TXN (D6) and rethrows.
+            return new ProcessOutcome(attemptNumber, key, ex, expectedRowVersion);
+        }
+    }
+
+    /// <summary>
+    /// FIN-020 INC3 (D6): persists Failed + a Failed attempt after the
+    /// creation TXN rolled back. Never overwrites Succeeded/Skipped.
+    /// </summary>
+    private async Task MarkGenerationFailedAsync(
+        Guid invoiceGenerationId, int attemptNumber, string key, string error, byte[]? expectedRowVersion, CancellationToken ct)
+    {
+        _db.ChangeTracker.Clear();
+        await using IDbSession failSession = await _sessionFactory.BeginAsync(ct);
+
+        var generation = await _db.InvoiceGenerations
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(g => g.Id == invoiceGenerationId, ct);
+        if (generation is null
+            || generation.Status is InvoiceGenerationStatus.Succeeded or InvoiceGenerationStatus.Skipped
+            || (expectedRowVersion is not null
+                && (generation.RowVersion is null
+                    || !expectedRowVersion.SequenceEqual(generation.RowVersion))))
+        {
+            // FIN-028: a rowversion mismatch means a concurrent attempt owns
+            // the row now; never clobber its in-flight write with Failed.
+            await failSession.CommitAsync(ct);
+            return;
+        }
+
+        generation.Status = InvoiceGenerationStatus.Failed;
+        generation.UpdatedAt = DateTimeOffset.UtcNow;
+        string trimmedError = error.Length > 500 ? error[..500] : error;
+        _db.InvoiceGenerationAttempts.Add(new InvoiceGenerationAttempt
         {
             Id = Guid.NewGuid(),
             InvoiceGenerationId = generation.Id,
-            AttemptNumber = 1,
-            Status = "Processed",
+            AttemptNumber = attemptNumber,
+            Status = "Failed",
+            Error = trimmedError,
             OccurredAt = DateTimeOffset.UtcNow,
-        };
-        _db.InvoiceGenerationAttempts.Add(attempt);
-        await _db.SaveChangesAsync(ct);
-
-        // TODO: Create CustomerInvoice + lines here when FIN-020 exists (blocked
-        // on the D-14 → Fulfillment → Dispatch → Shipping chain). Until then no
-        // CustomerInvoice can be linked, so the generation is processed but not
-        // terminal: mark AwaitingInvoice, not Succeeded. The Succeeded
-        // invariant lives on the entity (InvoiceGeneration.MarkSucceeded) and
-        // throws if CustomerInvoiceId is null (FIN-027).
-        generation.Status = InvoiceGenerationStatus.AwaitingInvoice;
-        generation.UpdatedAt = DateTimeOffset.UtcNow;
-
+        });
         await _db.SaveChangesAsync(ct);
 
         await _audit.WriteAsync(
             actorType: "System",
             actorId: _currentUser.UserId?.ToString(),
-            action: "InvoiceGenerationAwaitingInvoice",
+            action: "InvoiceGenerationFailed",
             entityType: "InvoiceGeneration",
             entityId: generation.Id.ToString(),
             branchId: generation.BranchId.ToString(),
-            detailsJson: null,
+            detailsJson: JsonSerializer.Serialize(new { Error = trimmedError }),
             ct);
 
         await _idempotency.CompleteAsync(key, null, ct);
-        await session.CommitAsync(ct);
+        await failSession.CommitAsync(ct);
     }
+
+    /// <summary>
+    /// FIN-020 INC3: builds the CustomerInvoice from the dispatch snapshot
+    /// at frozen SO prices (FIN-CALC-06/09). Discount prorated by dispatched
+    /// qty; the final partial invoice absorbs the rounding remainder against
+    /// the frozen SO line totals so Σ invoices = SO total exactly (D8).
+    /// </summary>
+    private async Task<CustomerInvoice> BuildInvoiceAsync(
+        InvoiceGeneration generation,
+        List<InvoiceGenerationLine> snapshot,
+        CancellationToken ct)
+    {
+        if (_documentSequences is null)
+        {
+            throw new InvalidOperationException(
+                "Document sequence service is not configured (FIN-020).");
+        }
+
+        string invoiceNumber = await _documentSequences.NextAsync(
+            SequenceScope, SequencePrefix, SequencePadWidth, ct);
+
+        DateTimeOffset invoiceDate = generation.DispatchedAt ?? generation.CreatedAt;
+
+        // FIN-021/D5: due date from the customer's payment term; 30-day
+        // fallback when no term is assigned (owner condition).
+        int dueDays = 30;
+        if (_customerQuery is not null)
+        {
+            CustomerDto? customer = await _customerQuery.GetCustomerAsync(generation.CustomerId, ct);
+            dueDays = customer?.DueDays ?? 30;
+        }
+
+        var lines = new List<CustomerInvoiceLine>();
+        foreach (InvoiceGenerationLine line in snapshot)
+        {
+            decimal gross = RoundMoney(line.Qty * line.UnitPrice);
+            decimal discount;
+            if (line.Discount == 0m)
+            {
+                discount = 0m;
+            }
+            else if (line.SalesOrderQty > 0m)
+            {
+                discount = RoundMoney(line.Discount * line.Qty / line.SalesOrderQty);
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    $"Snapshot line {line.SalesOrderLineId} carries a discount without the frozen Sales Order quantity (FIN-020).");
+            }
+
+            decimal net = RoundMoney(gross - discount);
+            decimal tax = RoundMoney(net * line.TaxRate / 100m);
+
+            if (line.SalesOrderQty > 0m
+                && await IsFinalDispatchForLineAsync(generation, line, ct))
+            {
+                (decimal priorNet, decimal priorTax) = await PriorInvoicedSumsAsync(line.SalesOrderLineId, ct);
+                net += line.SalesOrderNetAmount - (priorNet + net);
+                tax += line.SalesOrderTaxAmount - (priorTax + tax);
+            }
+
+            lines.Add(new CustomerInvoiceLine
+            {
+                Id = Guid.NewGuid(),
+                SalesOrderLineId = line.SalesOrderLineId,
+                ProductId = line.ProductId,
+                Qty = line.Qty,
+                UnitPrice = line.UnitPrice,
+                Discount = discount,
+                TaxRate = line.TaxRate,
+                NetAmount = net,
+                TaxAmount = tax,
+                TotalAmount = net + tax,
+            });
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var invoice = new CustomerInvoice
+        {
+            Id = Guid.NewGuid(),
+            InvoiceNumber = invoiceNumber,
+            DispatchId = generation.DispatchId,
+            SalesOrderId = generation.SalesOrderId,
+            BranchId = generation.BranchId,
+            CustomerId = generation.CustomerId,
+            InvoiceDate = invoiceDate,
+            DueDate = invoiceDate.AddDays(dueDays),
+            Subtotal = lines.Sum(l => l.NetAmount),
+            TaxAmount = lines.Sum(l => l.TaxAmount),
+            ShippingAmount = 0m,
+            TotalAmount = lines.Sum(l => l.TotalAmount),
+            Status = CustomerInvoiceStatus.Issued,
+            CreatedAt = now,
+            UpdatedAt = now,
+            Lines = lines,
+        };
+        foreach (CustomerInvoiceLine line in lines)
+        {
+            line.InvoiceId = invoice.Id;
+        }
+
+        return invoice;
+    }
+
+    private async Task<bool> IsFinalDispatchForLineAsync(
+        InvoiceGeneration generation, InvoiceGenerationLine line, CancellationToken ct)
+    {
+        decimal dispatchedTotal = await (
+            from snapshotLine in _db.InvoiceGenerationLines.IgnoreQueryFilters()
+            join gen in _db.InvoiceGenerations.IgnoreQueryFilters()
+                on snapshotLine.InvoiceGenerationId equals gen.Id
+            where gen.SalesOrderId == generation.SalesOrderId
+                && snapshotLine.SalesOrderLineId == line.SalesOrderLineId
+            select snapshotLine.Qty).SumAsync(ct);
+
+        return dispatchedTotal >= line.SalesOrderQty;
+    }
+
+    private async Task<(decimal Net, decimal Tax)> PriorInvoicedSumsAsync(Guid salesOrderLineId, CancellationToken ct)
+    {
+        var sums = await (
+            from invoiceLine in _db.CustomerInvoiceLines.IgnoreQueryFilters()
+            join invoice in _db.CustomerInvoices.IgnoreQueryFilters()
+                on invoiceLine.InvoiceId equals invoice.Id
+            where invoiceLine.SalesOrderLineId == salesOrderLineId
+                && invoice.Status != CustomerInvoiceStatus.Void
+            group invoiceLine by invoiceLine.SalesOrderLineId into grouped
+            select new { Net = grouped.Sum(l => l.NetAmount), Tax = grouped.Sum(l => l.TaxAmount) })
+            .FirstOrDefaultAsync(ct);
+
+        return sums is null ? (0m, 0m) : (sums.Net, sums.Tax);
+    }
+
+    private static decimal RoundMoney(decimal value) =>
+        decimal.Round(value, 2, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// Manual retry of a Failed generation (FIN-038). Permission
