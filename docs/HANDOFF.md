@@ -17,22 +17,22 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-14T21:47:29Z (FIN-020 INC1 complete)
+- Last refreshed: 2026-12-14T23:59:37Z (FIN-020 INC2 complete, uncommitted)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
-  `d15c51a` (FIN-020 plan docs); FIN-020 INC1 code commit `5e12d1b`;
-  this docs commit is HEAD (== origin after push). Migration file-only,
-  NOT applied to dev DB.
+  FIN-020: plan `d15c51a`, INC1 code `5e12d1b`, INC1 docs `bfb4beb`,
+  INC2 code `29fbb39`; this docs commit is HEAD (== origin after push).
+  INC1 migration file-only, NOT applied to dev DB.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-14.
-- Tests (2026-12-14, FIN-020 INC1): `scripts/test-all.sh` exit 0, 18 projects,
-  1249/1249 (1231 baseline +18 INC1); `AllMigrationsApplyFromScratchTests`
-  1/1; leaks dry-run COUNT=0. One prior suite run failed Finance 2/88 on the
-  new CHECK (fixed seeds, below); clean gate then passed in a single run.
+- Tests (2026-12-14, FIN-020 INC2): `scripts/test-all.sh` exit 0 (single run),
+  18 projects, 1257/1257 (1249 after INC1 +8 INC2); Finance unit 186,
+  Finance integration 92, Fulfillment integration 22. Format exit 0;
+  `AllMigrationsApplyFromScratchTests` 1/1; leaks dry-run COUNT=0.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -53,14 +53,26 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Customer/SO→PaymentTerm link for FIN-021 due date; §7 items 1–3 still open,
   item 4 (retention) already resolved 2026-12-10. Owner approved D1–D11
   2026-12-14 (Register §1/§7, ADR-013/014 Accepted; D5 fallback 30 days).
-- FIN-020 INC1 complete (2026-12-14, uncommitted): `CustomerInvoice`(+Line,
+- FIN-020 INC1 complete (2026-12-14; code `5e12d1b` + docs `bfb4beb`, pushed,
+  HEAD == origin): `CustomerInvoice`(+Line,
   FIN-022 enum, Overdue derived), `InvoiceGenerationLine` snapshot,
   `CustomerPaymentAllocation` entities; FinanceDbContext CHECKs incl.
   `CK_InvoiceGeneration_Succeeded_HasInvoice`, unique DispatchId +
   InvoiceNumber, branch scope; ONE file-only Finance migration
   `FIN020CustomerInvoiceSchema` (not applied). Tests: FIN_022 unit,
   FIN_020/021/022/027/028/030 integration schema. Existing FIN_037/FIN_039
-  integration seeds fixed for the new CHECK. INC2 NOT started.
+  integration seeds fixed for the new CHECK.
+- FIN-020 INC2 complete (2026-12-14, UNCOMMITTED — no commit/push approved):
+  `ShipmentDispatched` v1 payload enriched by Fulfillment with frozen
+  `UnitPrice/Discount/TaxRate` per line + `DispatchedAt` (fail-closed if a
+  frozen line is missing); Host consumer forwards enriched lines as
+  `DispatchLineSnapshot`, legacy payloads (no Lines / null prices) forward
+  null snapshot — row created, no snapshot, consumer never fails (D4);
+  `CreateFromDispatchAsync` persists `InvoiceGenerationLine` rows in-TXN
+  (validation: empty/duplicate/qty≤0 rejected; replay never duplicates).
+  `DispatchedAt` is on payload + consumer DTO but not yet stored (INC3).
+  Tests: FIN_020 unit validation ×3 + integration ×4, `FUL_032` payload.
+  No migration. INC3 NOT started.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
   NONE applied to the dev DB. Approval-tracked file-only pending (7):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
@@ -73,13 +85,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   migration approved for its own increment, not yet created. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-020 INC2 (dispatch snapshot capture) awaiting owner
-  go-ahead — do not start without it. Owner review of SHIP-1 agent defaults
-  (permissions CompanyAdmin-only, Idempotency-Key on POSTs except overdue sweep,
-  Delivered-only-with-proof, 7-day SHP-023 window) still open.
+- Next action: owner decision on committing FIN-020 INC2 (uncommitted), then
+  FIN-020 INC3 go-ahead — do not start INC3 without it. Owner review of SHIP-1
+  agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
+  except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
+  still open.
   Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
-  B-12 (HTTP permission matrix). ADR-013/ADR-014 Accepted 2026-12-14.
-  Merge to main not approved.
+  B-12 (HTTP permission matrix), INC2 commit + INC3 go-ahead.
+  ADR-013/ADR-014 Accepted 2026-12-14. Merge to main not approved.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
