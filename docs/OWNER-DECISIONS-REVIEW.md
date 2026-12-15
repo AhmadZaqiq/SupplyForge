@@ -545,7 +545,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | FIN-022 | Complete (service; HTTP blocked) | Financial statuses Draft/Issued/PartiallyPaid/Paid/Void + Overdue derived (`IsOverdue(asOf)`, no stored status) | Finance tests (FIN_022) | B-12 (HTTP only) |
 | FIN-023 | Complete (service; HTTP blocked) | Issued invoice has no mutation path (no update/void service method; FIN_023 reflection test); corrections via FIN-025 credit notes (deferred) | Finance tests (FIN_023) | FIN-025 (corrections) |
 | FIN-024 | Deferred | PDF/email (P2) | — | — |
-| FIN-025 | Deferred | AR credit note reduces receivable — only AP credit notes exist (FIN-007); open-balance credit term reserved at 0 (D9); caps FIN-CALC-13 (§6.6.5) | — | Owner deferral (post-FIN-020) |
+| FIN-025 | Complete (service; HTTP blocked) | AR credit note reduces receivable: `CustomerCreditNoteService` create/apply/void (INC2, FIN-CALC-13 cumulative cap, over-open-balance whole-reject on unpaid, Paid→customer credit, exposure decrement on unpaid apply, void blocked if it would reopen Paid — Register 2026-12-15); FIN-CALC-14 credit term active in `AllocateAsync` | Finance tests (FIN_025) | B-12 (HTTP only) |
 | FIN-026 | Complete (service; HTTP blocked) | Multiple invoices per SO (one per dispatch) + payment allocation across them (INC4 `AllocateAsync`) | Finance tests (FIN_026) | B-12 (HTTP only) |
 | FIN-027 | Complete | Dispatch/invoice separate axes | Finance tests | ADR-013 |
 | FIN-028 | Complete | One InvoiceGeneration per dispatch | Finance tests | — |
