@@ -39,4 +39,10 @@ public static class PermissionCodes
     public const string FinanceCreditNoteCreate = "finance.creditnote.create";
     public const string FinanceCreditNoteApply = "finance.creditnote.apply";
     public const string FinanceCreditNoteVoid = "finance.creditnote.void";
+
+    // FIN-HTTP (B-12 Option B, 2026-12-15): AR read doors. New codes — no
+    // invoice/credit-note read code existed; seeded CompanyAdministrator-only
+    // by Host FinanceArSeed (agent default recorded in Decision Register).
+    public const string FinanceCustomerInvoiceRead = "finance.customerinvoice.read";
+    public const string FinanceCustomerCreditNoteRead = "finance.customercreditnote.read";
 }

@@ -264,6 +264,10 @@ public static class ServiceCollectionExtensions
         // mappings, same Host-composition-root pattern as FulfillmentSeed.
         services.AddScoped<ShippingSeed>();
 
+        // FIN-HTTP INC1 (B-12 Option B): Finance AR permission codes +
+        // CompanyAdministrator mappings, same Host-composition-root pattern.
+        services.AddScoped<SupplyForge.Host.Finance.FinanceArSeed>();
+
         // A1-1: company singleton + three-branch first-run seed (MD-001,
         // MD-002), next to the platform catalogue seed in Program.cs.
         services.AddScoped<SupplyForge.MasterData.Infrastructure.Data.MasterDataSeed>();
@@ -385,6 +389,9 @@ public static class ServiceCollectionExtensions
         // FIN-030: customer payment service (AR record/reverse; allocation pending FIN-020).
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerPaymentService>();
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerCreditNoteService>();
+        // FIN-HTTP INC1 (B-12 Option B): AR invoice read query (FIN-020/022).
+        services.AddScoped<SupplyForge.Finance.Contracts.CustomerInvoice.ICustomerInvoiceQuery,
+            SupplyForge.Finance.Infrastructure.Services.CustomerInvoiceQueryService>();
         // INB-042: supplier-return expectation service + outbox consumer.
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierReturnExpectationService>();
         // MOD-11…15/FIN-041: authoritative credit exposure + atomic reserve/release.

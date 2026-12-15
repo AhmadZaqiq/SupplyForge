@@ -52,6 +52,12 @@ public static class SupplyForgeAuthorization
     /// <summary>SHIP-1: perm:shipping.shipment.manage — shipment lifecycle commands (SHP-011…032).</summary>
     public const string ShippingShipmentManagePolicy = PermissionPolicyPrefix + ShippingPermissionCodes.ShipmentManage;
 
+    /// <summary>FIN-HTTP INC1: perm:finance.customerinvoice.read — customer invoice reads (FIN-020/022).</summary>
+    public const string FinanceCustomerInvoiceReadPolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCustomerInvoiceRead;
+
+    /// <summary>FIN-HTTP INC3: perm:finance.customercreditnote.read — customer credit note reads (FIN-025).</summary>
+    public const string FinanceCustomerCreditNoteReadPolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCustomerCreditNoteRead;
+
     /// <summary>
     /// Configures fail-closed FallbackPolicy + DefaultPolicy and named policies.
     /// Extracted so unit tests can evaluate the same options the Host uses.

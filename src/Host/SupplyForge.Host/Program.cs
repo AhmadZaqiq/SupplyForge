@@ -59,6 +59,7 @@ app.MapOutboxEndpoints();
 app.MapAuditEndpoints();
 app.MapFulfillmentEndpoints();
 app.MapShippingEndpoints();
+app.MapFinanceEndpoints();
 app.MapApiKeyEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the
@@ -100,6 +101,11 @@ using (var seedScope = app.Services.CreateScope())
     // mappings (agent default — owner review). Idempotent get-or-insert.
     var shippingSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Shipping.ShippingSeed>();
     await shippingSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
+
+    // FIN-HTTP INC1 (B-12 Option B): Finance AR permission codes +
+    // CompanyAdministrator mappings. Idempotent get-or-insert.
+    var financeArSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Finance.FinanceArSeed>();
+    await financeArSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
 }
 
 app.Run();

@@ -192,6 +192,9 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             { "POST", "/api/v1/shipping/shipments/detect-overdue" },
             { "GET", "/api/v1/shipping/carrier-status-mappings" },
             { "POST", "/api/v1/shipping/carrier-status-mappings" },
+            // FIN-HTTP INC1 (B-12 Option B): Finance AR invoice reads (FIN-020/022).
+            { "GET", "/api/v1/finance/customer-invoices" },
+            { "GET", "/api/v1/finance/customer-invoices/7b3f0000-0000-4000-8000-000000000003" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },

@@ -119,6 +119,18 @@ public static class ApiRoutes
         public const string UpsertCarrierStatusMapping = Base + "/carrier-status-mappings";
     }
 
+    /// <summary>FIN-HTTP (B-12 Option B): Finance AR surface under /api/v1/finance.</summary>
+    public static class Finance
+    {
+        public const string Base = V1 + "/finance";
+
+        /// <summary>FIN-020/022: list customer invoices (filters: customerId, status, branchId).</summary>
+        public const string CustomerInvoices = Base + "/customer-invoices";
+
+        /// <summary>FIN-020/022: read one customer invoice with lines and coverage.</summary>
+        public const string CustomerInvoice = Base + "/customer-invoices/{id:guid}";
+    }
+
     public static class Outbox
     {
         /// <summary>OUT-03 / PLT-071: dead-letter read API (E1).</summary>
