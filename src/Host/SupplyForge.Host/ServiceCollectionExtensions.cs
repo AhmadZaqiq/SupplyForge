@@ -384,6 +384,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierPaymentService>();
         // FIN-030: customer payment service (AR record/reverse; allocation pending FIN-020).
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerPaymentService>();
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerCreditNoteService>();
         // INB-042: supplier-return expectation service + outbox consumer.
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierReturnExpectationService>();
         // MOD-11…15/FIN-041: authoritative credit exposure + atomic reserve/release.

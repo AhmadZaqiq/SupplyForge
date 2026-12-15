@@ -452,12 +452,18 @@ public sealed class CustomerPaymentService
         CustomerInvoice invoice,
         CancellationToken cancellationToken)
     {
-        // FIN-CALC-14: total − allocations − credit notes (FIN-025 term reserved at 0, D9).
+        // FIN-CALC-14: total − allocations − applied credit notes (FIN-025 INC2
+        // activates the credit term reserved at 0 since FIN-020 INC4, D9).
         var totalAllocated = await _db.CustomerPaymentAllocations
             .Where(a => a.CustomerInvoiceId == invoice.Id)
             .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
 
-        return invoice.TotalAmount - totalAllocated;
+        var totalCredited = await _db.CustomerCreditNotes
+            .Where(n => n.CustomerInvoiceId == invoice.Id
+                     && n.Status == CustomerCreditNoteStatus.Applied)
+            .SumAsync(n => (decimal?)n.Amount, cancellationToken) ?? 0m;
+
+        return invoice.TotalAmount - totalAllocated - totalCredited;
     }
 
     private async Task<IReadOnlyList<CustomerPaymentAllocation>> ReplayAllocationsAsync(
