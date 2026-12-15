@@ -17,13 +17,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-020 INC3+INC4 committed+pushed; service layer closed)
+- Last refreshed: 2026-12-15 (FIN-020 closed; Part B docs uncommitted)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
   FIN-020: plan `d15c51a`, INC1 code `5e12d1b`, INC1 docs `bfb4beb`,
   INC2 code `29fbb39`, INC2 docs `03e8f5c`, INC3 code `f7bae03`,
-  INC3 docs `c0a81d3`, INC4 code `ae60f02`; this docs commit == origin after push.
+  INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin;
+  Part B docs uncommitted on top).
   INC1 migration file-only, NOT applied to dev DB.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
@@ -98,7 +99,8 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   IDEM_05/IDEM_06 integration tests updated for the per-attempt key (svc2 may
   now block on txF1's attempt insert before the txP1 claim insert).
   Leak: dry-run COUNT=1 — `SupplyForge_FinanceStatus_cd889fa09310446b8d8753a0a6cabbb5`
-  (leftover from the aborted 2026-12-15 test run); NOT dropped (owner rule).
+  (leftover from the aborted 2026-12-15 test run); dropped 2026-12-15 with
+  explicit owner approval of exactly that one DB (dry-run COUNT=1 → apply → 0).
 - FIN-020 INC4 complete (2026-12-15; code `ae60f02` + this docs commit,
   pushed; FIN-020 service layer closed — HTTP blocked by B-12, FIN-025
   deferred):
@@ -129,8 +131,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: owner decision on committing Part B docs (requirement matrix +
-  `docs/NEXT-SLICE-PROPOSAL-2.md`) and on the next slice. Owner review of SHIP-1
+- Next action: owner decision on committing Part B docs (matrix/progress
+  updates + `docs/NEXT-SLICE-PROPOSAL-2.md`, all UNCOMMITTED) and on the
+  recommended FIN-025 slice. Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.

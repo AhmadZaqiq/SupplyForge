@@ -538,20 +538,20 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | FIN-013 | Complete | Duplicate warning | Finance tests | — |
 | FIN-014 | Complete | Never delete; reversal | Finance tests | — |
 | FIN-015 | Deferred | Threshold approval (P2) | — | — |
-| FIN-020 | Partial | Auto invoice per dispatch — generation *tracking* only; `CustomerInvoice` document not created (TODO) | Finance tests | B-12 (HTTP) |
-| FIN-020a | Partial | Idempotent generation tracking (IDEM-07); no invoice to dedupe yet | Finance tests | — |
-| FIN-020b | Complete | Never invoice undispatched (generation only from dispatch) | Finance tests | — |
-| FIN-021 | Missing | Invoice lines from frozen SO (price/discount/tax) — no `CustomerInvoice` | — | FIN-020 |
-| FIN-022 | Missing | Invoice financial statuses (Draft/Issued/Paid/Overdue/Void) — no `CustomerInvoice` | — | FIN-020 |
-| FIN-023 | Missing | Issued invoice immutable — no `CustomerInvoice` | — | FIN-020 |
+| FIN-020 | Complete (service; HTTP blocked) | Auto invoice per dispatch: `CustomerInvoice` created in `InvoiceGenerationService.ProcessGenerationAsync` from the dispatch snapshot (INC2 capture → INC3 creation, `f7bae03`); consumer processes inline after create | Finance unit+integration (FIN_020/027/028 tests) | B-12 (HTTP only) |
+| FIN-020a | Complete | Idempotent w.r.t. dispatch: unique `DispatchId` on invoice + generation, per-attempt process key `process:{id}:attempt:{n}` (D6), replay never duplicates invoice/snapshot | Finance tests (FIN_020a) | — |
+| FIN-020b | Complete | Never invoice undispatched (generation only from dispatch; snapshot carries dispatched qty only) | Finance tests | — |
+| FIN-021 | Complete (service; HTTP blocked) | Lines from frozen SO snapshot (price, prorated discount, tax on dispatched net); final partial absorbs rounding remainder vs frozen SO totals (D8); due date from payment term, 30-day fallback (D5); shipping optional = 0 in P1 | Finance tests (FIN_021) | B-12 (HTTP only) |
+| FIN-022 | Complete (service; HTTP blocked) | Financial statuses Draft/Issued/PartiallyPaid/Paid/Void + Overdue derived (`IsOverdue(asOf)`, no stored status) | Finance tests (FIN_022) | B-12 (HTTP only) |
+| FIN-023 | Complete (service; HTTP blocked) | Issued invoice has no mutation path (no update/void service method; FIN_023 reflection test); corrections via FIN-025 credit notes (deferred) | Finance tests (FIN_023) | FIN-025 (corrections) |
 | FIN-024 | Deferred | PDF/email (P2) | — | — |
-| FIN-025 | Missing | AR credit note reduces receivable — only AP credit notes exist | — | FIN-020 |
-| FIN-026 | Missing | Multiple invoices per SO + allocation — no `CustomerInvoice` | — | FIN-020 |
+| FIN-025 | Deferred | AR credit note reduces receivable — only AP credit notes exist (FIN-007); open-balance credit term reserved at 0 (D9); caps FIN-CALC-13 (§6.6.5) | — | Owner deferral (post-FIN-020) |
+| FIN-026 | Complete (service; HTTP blocked) | Multiple invoices per SO (one per dispatch) + payment allocation across them (INC4 `AllocateAsync`) | Finance tests (FIN_026) | B-12 (HTTP only) |
 | FIN-027 | Complete | Dispatch/invoice separate axes | Finance tests | ADR-013 |
 | FIN-028 | Complete | One InvoiceGeneration per dispatch | Finance tests | — |
 | FIN-029 | Complete | Financial vs generation status | Finance tests | — |
 | FIN-029a | Complete | `InvoiceGenerationService.SkipGenerationAsync`: reason+comment required, `FinanceInvoiceSkip` permission, before/after audit, terminal (FIN-029a) | Finance tests | — |
-| FIN-030 | Partial | Customer payment record/reverse; allocate blocked on FIN-020 | Finance tests | FIN-020 |
+| FIN-030 | Complete (service; HTTP blocked) | Customer payment record/reverse + `AllocateAsync` (INC4 `ae60f02`): FIN-CALC-14/15 caps, over-balance rejected whole (owner-confirmed 2026-12-15), remainder stays unallocated, exposure decremented same TXN | Finance tests (FIN_030) | B-12 (HTTP only) |
 | FIN-031 | Deferred | Online pay (P2) | — | — |
 | FIN-032 | Deferred | Provider events (P2) | — | — |
 | FIN-033 | Deferred | Reversals (P2) | — | — |
@@ -560,7 +560,7 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | FIN-036 | Complete | Retry backoff/poison | Finance tests | — |
 | FIN-037 | Complete | Monitoring | Finance tests | — |
 | FIN-038 | Complete | Manual retry + perm | Finance tests | — |
-| FIN-039 | Complete | Reconciliation job | Finance tests | — |
+| FIN-039 | Complete | Reconciliation job; snapshot-less awaiting rows flagged `missing_dispatch_snapshot` (D11, no backfill), awaiting-with-snapshot not flagged | Finance tests | — |
 | FIN-040 | Complete | Balance + aging | Finance tests | — |
 | FIN-041 | Complete | `CustomerCreditExposure` + `CreditReservation` + `CreditExposureService` (MOD-11/12/13/14/15 base path) | Finance 9 unit + 6 integration | OD-05/ADR-019 (override path only) |
 | FIN-045 | Complete | Invoice owning branch (immutable) | Finance tests | — |
@@ -798,6 +798,13 @@ expectation contract INB-042 actually states. Idempotent, audited, branch-safe, 
 does not block A3.
 
 ## 7. Owner brief additions — FIN-020 CustomerInvoice generation gaps (B1-CLOSEOUT, 2026-12-09)
+
+> **Resolved 2026-12-15 by FIN-020 INC1–INC3** (`5e12d1b`, `f7bae03`): item 1 — creation
+> failure inside `ProcessGenerationAsync` marks `Failed` in a fresh TXN (rowversion-guarded)
+> and rethrows; item 2 — per-attempt process key `process:{id}:attempt:{n}` (D6); item 3 — DB
+> CHECK `CK_InvoiceGeneration_Succeeded_HasInvoice` added in INC1 (file-only migration,
+> not yet applied to dev DB). Item 4 retention alignment stands. FIN-020 definitions D1–D11
+> approved 2026-12-14 (see `docs/Decision Register.md`). Text below kept as the historical brief.
 
 No standalone FIN-020 brief file existed in the repo at 2026-12-09 (verified with
 `git ls-files`); these FIN-020 items are recorded here, following the §6 precedent, and in
