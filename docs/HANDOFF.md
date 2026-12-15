@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-HTTP INC1 committed; INC2 next)
+- Last refreshed: 2026-12-15 (FIN-HTTP INC2 committed; INC3 next)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -31,9 +31,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-15, FIN-HTTP INC1): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1330/1330 (1317 after FIN-025 +13); Finance unit
-  231, Finance integration 110, PlatformCore integration 266. Format exit 0.
+- Tests (2026-12-15, FIN-HTTP INC2): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1344/1344 (1330 after INC1 +14); Finance unit
+  231, Finance integration 110, PlatformCore integration 280. Format exit 0.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -156,6 +156,18 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `FinanceArHttpTests` (real Host; Finance migrations applied to throwaway
   clone only — template predates file-only AR migrations). No migration.
   Gate: single `test-all.sh` 1330/1330. INC2 (payments) next.
+- FIN-HTTP INC2 complete (2026-12-15): payment endpoints over
+  `CustomerPaymentService` — `POST /customer-payments` (FIN-030 record,
+  `finance.payment.record`; recordingBranchId required in body per FIN-046),
+  `POST /customer-payments/{id}/allocations` (FIN-030/FIN-047,
+  `finance.payment.allocate`; cross-branch → service 409 without
+  `cross_branch`), `POST .../reverse` (FIN-014 AR, reversedBy = caller
+  identity). Idempotency-Key mandatory on all POSTs. HTTP tests ×5
+  (happy record→allocate→PartiallyPaid, replay, missing-key 400, reverse
+  idempotent, FIN-047 cross-branch 409) + matrix +3 rows. Note: omitted
+  paymentDate defaults to UtcNow per request — idempotent retries must
+  resend the same date (payload hash). Gate: single `test-all.sh` 1344/1344.
+  INC3 (credit notes) next.
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
   NONE applied to the dev DB. Approval-tracked file-only pending (10):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
@@ -171,9 +183,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-HTTP INC2 (payment endpoints record/allocate/reverse) in
-  progress on branch `fix/d14-inert-by-default`; then INC3 credit notes;
-  final leak check + approved PlatRate drop. 10 pending migrations still
+- Next action: FIN-HTTP INC3 (customer credit note endpoints
+  create/apply/void/get/list) in progress on branch
+  `fix/d14-inert-by-default`; then final leak check + approved PlatRate drop. 10 pending migrations still
   file-only (pre-apply check pending owner go-ahead). Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
