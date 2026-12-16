@@ -64,6 +64,15 @@ public static class SupplyForgeAuthorization
     /// <summary>FIN-HTTP INC2: perm:finance.payment.allocate — allocate customer payments (FIN-030, FIN-047).</summary>
     public const string FinancePaymentAllocatePolicy = PermissionPolicyPrefix + PermissionCodes.FinancePaymentAllocate;
 
+    /// <summary>FIN-HTTP INC3: perm:finance.creditnote.create — create customer credit notes (FIN-025).</summary>
+    public const string FinanceCreditNoteCreatePolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCreditNoteCreate;
+
+    /// <summary>FIN-HTTP INC3: perm:finance.creditnote.apply — apply customer credit notes (FIN-025, FIN-CALC-13).</summary>
+    public const string FinanceCreditNoteApplyPolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCreditNoteApply;
+
+    /// <summary>FIN-HTTP INC3: perm:finance.creditnote.void — void customer credit notes (FIN-025).</summary>
+    public const string FinanceCreditNoteVoidPolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCreditNoteVoid;
+
     /// <summary>
     /// Configures fail-closed FallbackPolicy + DefaultPolicy and named policies.
     /// Extracted so unit tests can evaluate the same options the Host uses.

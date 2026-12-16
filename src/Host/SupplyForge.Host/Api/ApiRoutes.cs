@@ -138,6 +138,21 @@ public static class ApiRoutes
 
         /// <summary>FIN-014 (AR): reverse a customer payment (Idempotency-Key required).</summary>
         public const string ReverseCustomerPayment = Base + "/customer-payments/{id:guid}/reverse";
+
+        /// <summary>FIN-025: create a customer credit note Draft (Idempotency-Key required).</summary>
+        public const string CreateCustomerCreditNote = Base + "/customer-credit-notes";
+
+        /// <summary>FIN-025: list customer credit notes (filters: customerInvoiceId, customerId, status).</summary>
+        public const string CustomerCreditNotes = Base + "/customer-credit-notes";
+
+        /// <summary>FIN-025: read one customer credit note.</summary>
+        public const string CustomerCreditNote = Base + "/customer-credit-notes/{id:guid}";
+
+        /// <summary>FIN-025/FIN-CALC-13: apply a credit note (Idempotency-Key required).</summary>
+        public const string ApplyCustomerCreditNote = Base + "/customer-credit-notes/{id:guid}/apply";
+
+        /// <summary>FIN-025: void a credit note (Idempotency-Key required; blocked when it would reopen Paid).</summary>
+        public const string VoidCustomerCreditNote = Base + "/customer-credit-notes/{id:guid}/void";
     }
 
     public static class Outbox

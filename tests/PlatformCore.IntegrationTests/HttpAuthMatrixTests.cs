@@ -199,6 +199,12 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
             { "POST", "/api/v1/finance/customer-payments" },
             { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/allocations" },
             { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/reverse" },
+            // FIN-HTTP INC3: Finance AR credit-note commands + reads (FIN-025).
+            { "POST", "/api/v1/finance/customer-credit-notes" },
+            { "POST", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003/apply" },
+            { "POST", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003/void" },
+            { "GET", "/api/v1/finance/customer-credit-notes" },
+            { "GET", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },

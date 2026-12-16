@@ -392,6 +392,9 @@ public static class ServiceCollectionExtensions
         // FIN-HTTP INC1 (B-12 Option B): AR invoice read query (FIN-020/022).
         services.AddScoped<SupplyForge.Finance.Contracts.CustomerInvoice.ICustomerInvoiceQuery,
             SupplyForge.Finance.Infrastructure.Services.CustomerInvoiceQueryService>();
+        // FIN-HTTP INC3 (B-12 Option B): AR credit note read query (FIN-025).
+        services.AddScoped<SupplyForge.Finance.Contracts.CustomerCreditNote.ICustomerCreditNoteQuery,
+            SupplyForge.Finance.Infrastructure.Services.CustomerCreditNoteQueryService>();
         // INB-042: supplier-return expectation service + outbox consumer.
         services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierReturnExpectationService>();
         // MOD-11…15/FIN-041: authoritative credit exposure + atomic reserve/release.

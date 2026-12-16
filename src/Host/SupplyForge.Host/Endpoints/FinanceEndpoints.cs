@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using SupplyForge.Finance.Contracts.CustomerCreditNote;
 using SupplyForge.Finance.Contracts.CustomerInvoice;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Services;
@@ -157,6 +158,110 @@ public static class FinanceEndpoints
         .WithName("ReverseCustomerPayment")
         .WithSummary("FIN-014: reverse a customer payment");
 
+        // FIN-025: create a credit note (Draft; branch+customer from invoice).
+        app.MapPost(ApiRoutes.Finance.CreateCustomerCreditNote, async (
+            [FromBody] CreateCustomerCreditNoteRequest request,
+            HttpContext http,
+            CustomerCreditNoteService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out var key))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            return await Guard(async () =>
+            {
+                var note = await service.CreateCreditNoteAsync(
+                    request.CustomerInvoiceId,
+                    request.NoteNumber,
+                    request.Amount,
+                    request.Reason,
+                    request.NoteDate,
+                    key,
+                    ct);
+                return Results.Created(
+                    $"/api/v1/finance/customer-credit-notes/{note.Id}",
+                    ToResponse(note));
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinanceCreditNoteCreatePolicy)
+        .WithName("CreateCustomerCreditNote")
+        .WithSummary("FIN-025: create a customer credit note");
+
+        // FIN-025/FIN-CALC-13: apply (caps + exposure in the service).
+        app.MapPost(ApiRoutes.Finance.ApplyCustomerCreditNote, async (
+            Guid id,
+            HttpContext http,
+            CustomerCreditNoteService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out var key))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            return await Guard(async () =>
+            {
+                var note = await service.ApplyCreditNoteAsync(id, key, ct);
+                return Results.Ok(ToResponse(note));
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinanceCreditNoteApplyPolicy)
+        .WithName("ApplyCustomerCreditNote")
+        .WithSummary("FIN-025: apply a customer credit note");
+
+        // FIN-025: void (blocked when it would reopen a Paid invoice).
+        app.MapPost(ApiRoutes.Finance.VoidCustomerCreditNote, async (
+            Guid id,
+            [FromBody] VoidCustomerCreditNoteRequest? request,
+            HttpContext http,
+            CustomerCreditNoteService service,
+            CancellationToken ct) =>
+        {
+            if (!TryGetIdempotencyKey(http, out _))
+            {
+                return MissingIdempotencyKey();
+            }
+
+            return await Guard(async () =>
+            {
+                var note = await service.VoidCreditNoteAsync(id, request?.Reason, ct);
+                return Results.Ok(ToResponse(note));
+            });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinanceCreditNoteVoidPolicy)
+        .WithName("VoidCustomerCreditNote")
+        .WithSummary("FIN-025: void a customer credit note");
+
+        // FIN-025: credit note list (branch scope via query filter, BRN-010).
+        app.MapGet(ApiRoutes.Finance.CustomerCreditNotes, async (
+            [FromQuery] Guid? customerInvoiceId,
+            [FromQuery] Guid? customerId,
+            [FromQuery] string? status,
+            ICustomerCreditNoteQuery query,
+            CancellationToken ct) =>
+        {
+            var rows = await query.ListAsync(customerInvoiceId, customerId, status, ct);
+            return Results.Ok(rows);
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinanceCustomerCreditNoteReadPolicy)
+        .WithName("ListCustomerCreditNotes")
+        .WithSummary("FIN-025: list customer credit notes (branch-scoped)");
+
+        // FIN-025: credit note detail; foreign/missing → 404 (BRN-012).
+        app.MapGet(ApiRoutes.Finance.CustomerCreditNote, async (
+            Guid id,
+            ICustomerCreditNoteQuery query,
+            CancellationToken ct) =>
+        {
+            var note = await query.GetAsync(id, ct);
+            return note is null ? NotFound() : Results.Ok(note);
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FinanceCustomerCreditNoteReadPolicy)
+        .WithName("GetCustomerCreditNote")
+        .WithSummary("FIN-025: read one customer credit note");
+
         return app;
     }
 
@@ -204,6 +309,19 @@ public static class FinanceEndpoints
         allocation.InvoiceBranchId,
         allocation.Amount,
         allocation.AllocatedAt);
+
+    private static CustomerCreditNoteResponse ToResponse(CustomerCreditNote note) => new(
+        note.Id,
+        note.CustomerId,
+        note.NoteNumber,
+        note.NoteDate,
+        note.Amount,
+        note.Reason,
+        note.CustomerInvoiceId,
+        note.BranchId,
+        note.Status.ToString(),
+        note.CreatedAt,
+        note.UpdatedAt);
 
     private static IResult MissingIdempotencyKey() =>
         ValidationFailed("An Idempotency-Key header is required for finance commands.");
@@ -277,3 +395,28 @@ public sealed record CustomerPaymentAllocationResponse(
     Guid InvoiceBranchId,
     decimal Amount,
     DateTimeOffset AllocatedAt);
+
+/// <summary>FIN-025: create-credit-note request body.</summary>
+public sealed record CreateCustomerCreditNoteRequest(
+    Guid CustomerInvoiceId,
+    string NoteNumber,
+    decimal Amount,
+    string Reason,
+    DateTimeOffset? NoteDate = null);
+
+/// <summary>FIN-025: void request body (optional).</summary>
+public sealed record VoidCustomerCreditNoteRequest(string? Reason = null);
+
+/// <summary>FIN-025: credit-note response DTO (never the EF entity).</summary>
+public sealed record CustomerCreditNoteResponse(
+    Guid Id,
+    Guid CustomerId,
+    string NoteNumber,
+    DateTimeOffset NoteDate,
+    decimal Amount,
+    string Reason,
+    Guid CustomerInvoiceId,
+    Guid BranchId,
+    string Status,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);

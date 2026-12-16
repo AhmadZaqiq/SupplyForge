@@ -362,6 +362,203 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         Assert.Contains("cross_branch", body);
     }
 
+    // ---- INC3: credit notes (FIN-025, FIN-CALC-13, BRN-012) ----
+
+    private string NoteKey() => $"finhttp-inc3-{Guid.NewGuid():N}";
+
+    private async Task<(string Token, CustomerInvoice Invoice, Guid BranchId, Guid CustomerId)>
+        SetupCreditFlowUserAsync(decimal invoiceTotal = 100m)
+    {
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var invoice = await SeedInvoiceAsync(
+            branchId, customerId, invoiceTotal, CustomerInvoiceStatus.Issued);
+        var (token, _) = await CreateFinanceUserAsync(
+            companyWide: true,
+            "finance.payment.record", "finance.payment.allocate",
+            "finance.creditnote.create", "finance.creditnote.apply",
+            "finance.creditnote.void", "finance.customerinvoice.read",
+            "finance.customercreditnote.read");
+        return (token, invoice, branchId, customerId);
+    }
+
+    [Fact]
+    public async Task FIN_025_Http_CreateApply_FlipsInvoiceToPaid()
+    {
+        var (token, invoice, branchId, customerId) = await SetupCreditFlowUserAsync();
+
+        // Pay 60 of 100 → PartiallyPaid, open balance 40.
+        var recorded = await PostWithBearerAsync(
+            "/api/v1/finance/customer-payments", token,
+            new
+            {
+                customerId,
+                recordingBranchId = branchId,
+                method = "Transfer",
+                reference = "TXN-CN-FLOW",
+                amount = 60m,
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.Created, recorded.StatusCode);
+        using var recordedDoc = JsonDocument.Parse(await recorded.Content.ReadAsStringAsync());
+        var paymentId = recordedDoc.RootElement.GetProperty("id").GetGuid();
+
+        var allocated = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-payments/{paymentId}/allocations", token,
+            new
+            {
+                allocations = new[] { new { customerInvoiceId = invoice.Id, amount = 60m } },
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.OK, allocated.StatusCode);
+
+        // Credit note 40 → create Draft, apply → invoice Paid (amendment).
+        var created = await PostWithBearerAsync(
+            "/api/v1/finance/customer-credit-notes", token,
+            new
+            {
+                customerInvoiceId = invoice.Id,
+                noteNumber = $"CN-{Guid.NewGuid():N}"[..12],
+                amount = 40m,
+                reason = "damaged goods",
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var noteId = createdDoc.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal("Draft", createdDoc.RootElement.GetProperty("status").GetString());
+
+        var applied = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}/apply", token,
+            new { }, NoteKey());
+        Assert.Equal(HttpStatusCode.OK, applied.StatusCode);
+        using var appliedDoc = JsonDocument.Parse(await applied.Content.ReadAsStringAsync());
+        Assert.Equal("Applied", appliedDoc.RootElement.GetProperty("status").GetString());
+
+        var detail = await GetWithBearerAsync($"/api/v1/finance/customer-invoices/{invoice.Id}", token);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var detailDoc = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Assert.Equal(
+            "Paid",
+            detailDoc.RootElement.GetProperty("invoice").GetProperty("status").GetString());
+        Assert.Equal(0m, detailDoc.RootElement.GetProperty("openBalance").GetDecimal());
+        Assert.Equal(40m, detailDoc.RootElement.GetProperty("appliedCreditNotesTotal").GetDecimal());
+    }
+
+    [Fact]
+    public async Task FIN_025_Http_VoidWouldReopenPaid_Blocked409()
+    {
+        var (token, invoice, _, _) = await SetupCreditFlowUserAsync();
+
+        var created = await PostWithBearerAsync(
+            "/api/v1/finance/customer-credit-notes", token,
+            new
+            {
+                customerInvoiceId = invoice.Id,
+                noteNumber = $"CN-{Guid.NewGuid():N}"[..12],
+                amount = 100m,
+                reason = "full return",
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var noteId = createdDoc.RootElement.GetProperty("id").GetGuid();
+
+        var applied = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}/apply", token,
+            new { }, NoteKey());
+        Assert.Equal(HttpStatusCode.OK, applied.StatusCode);
+
+        // Invoice is now Paid; voiding would reopen it → blocked (Register).
+        var voided = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}/void", token,
+            new { reason = "issued in error" }, NoteKey());
+        Assert.Equal(HttpStatusCode.Conflict, voided.StatusCode);
+    }
+
+    [Fact]
+    public async Task FIN_025_Http_ApplyExceedingOpenBalance_Rejected409()
+    {
+        var (token, invoice, _, _) = await SetupCreditFlowUserAsync();
+
+        var created = await PostWithBearerAsync(
+            "/api/v1/finance/customer-credit-notes", token,
+            new
+            {
+                customerInvoiceId = invoice.Id,
+                noteNumber = $"CN-{Guid.NewGuid():N}"[..12],
+                amount = 150m,
+                reason = "oversized credit",
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var noteId = createdDoc.RootElement.GetProperty("id").GetGuid();
+
+        var applied = await PostWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}/apply", token,
+            new { }, NoteKey());
+        Assert.Equal(HttpStatusCode.Conflict, applied.StatusCode);
+    }
+
+    [Fact]
+    public async Task FIN_025_Http_GetList_AndForeignBranch404()
+    {
+        var (token, invoice, branchId, _) = await SetupCreditFlowUserAsync();
+
+        var created = await PostWithBearerAsync(
+            "/api/v1/finance/customer-credit-notes", token,
+            new
+            {
+                customerInvoiceId = invoice.Id,
+                noteNumber = $"CN-{Guid.NewGuid():N}"[..12],
+                amount = 5m,
+                reason = "goodwill",
+            },
+            NoteKey());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var noteId = createdDoc.RootElement.GetProperty("id").GetGuid();
+
+        var list = await GetWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes?customerInvoiceId={invoice.Id}", token);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Contains(
+            listDoc.RootElement.EnumerateArray(),
+            n => n.GetProperty("id").GetGuid() == noteId);
+
+        var single = await GetWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}", token);
+        Assert.Equal(HttpStatusCode.OK, single.StatusCode);
+
+        // A user with no access to the note's branch sees 404 (BRN-012):
+        // companyWide=false and no UserBranchScope rows → filter hides it.
+        var (scopedToken, _) = await CreateFinanceUserAsync(
+            companyWide: false, "finance.customercreditnote.read");
+        var scoped = await GetWithBearerAsync(
+            $"/api/v1/finance/customer-credit-notes/{noteId}", scopedToken);
+        Assert.Equal(HttpStatusCode.NotFound, scoped.StatusCode);
+    }
+
+    [Fact]
+    public async Task FIN_025_Http_Create_MissingIdempotencyKey_400()
+    {
+        var (token, invoice, _, _) = await SetupCreditFlowUserAsync();
+
+        var response = await PostWithBearerAsync(
+            "/api/v1/finance/customer-credit-notes", token,
+            new
+            {
+                customerInvoiceId = invoice.Id,
+                noteNumber = $"CN-{Guid.NewGuid():N}"[..12],
+                amount = 1m,
+                reason = "no key",
+            },
+            idempotencyKey: null);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     // ---- helpers ----
 
     private async Task<CustomerInvoice> SeedInvoiceAsync(
