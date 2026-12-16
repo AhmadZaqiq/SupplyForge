@@ -23,8 +23,8 @@ unit + integration tests).
 
 ## 0. Verified baseline (evidence)
 
-- Build: **0 errors / 0 warnings**. Format: clean (`--verify-no-changes` exit 0).
-- Tests: **1028/1028** (472 unit + 22 architecture + 534 integration) across 17 projects, run sequentially
+- Build: **0 errors / 16 pre-existing NU1903 warnings**. Format: clean (`--verify-no-changes` exit 0).
+- Tests: **1367/1367** (542 unit + 22 architecture + 825 integration) across 18 projects, run sequentially
   (`scripts/test-all.sh`). All 8 module migrations apply from scratch (NFR-050). No flaky tests — the
   previously flaky `IDEM_06_ConcurrentReclaim` SQL 1205 deadlock was root-caused and fixed (bounded retry).
 - **INB-039…043 Supplier Return** re-verified against exact PRD acceptance criteria
@@ -84,8 +84,8 @@ Status legend (from `docs/Decision Register.md`): **Open-PO** = owner answer req
 |---|---|---|---|---|
 | 1 | **ADR-015** PO cancel/revise → inbound | Not drafted | INB-004, INB-005 (+A2 correctness) | High — data integrity of expected deliveries |
 | 2 | **ADR-007** Approval engine acceptance | Proposed | INV-041, FIN-006, PLT-030…034, A1 gate | High — gates A1 acceptance & all approvals |
-| 3 | **ADR-014** Currency / USD scale 2 | Not drafted | FIN-CALC-01…04, all money code | High — blocks any money work (B2 already coded on TD-1) |
-| 4 | **B-12** Inbound/Finance HTTP endpoints | Open | INB/FIN reachability over HTTP | High — modules exist but unreachable via API |
+| 3 | **ADR-014** Currency / USD scale 2 | Accepted | FIN-CALC-01…04, all money code | High — blocks any money work |
+| 4 | **B-12** Inbound/Finance HTTP endpoints | Partially resolved (AR done via FIN-HTTP INC1–3) | INB/FIN reachability over HTTP | High — AR customer-invoice/payment/credit-note HTTP done; AP+Inbound HTTP still open |
 | 5 | **OD-05 / ADR-019** Credit override contract | Proposed | SAL-061, MOD-12 note, A3 | High — A3 credit-check design |
 | 6 | **OD-04** Line-discount approval detail | Open | SAL-022, A3 | Medium — A3 pricing |
 | 7 | **Q-C** `IsCompanyWide` scope semantics | **Accepted** (Decision Register §8, 2026-11-24) | BRN-010, all branch scoping | Medium — cross-branch visibility |
@@ -176,27 +176,25 @@ Not every item 1–8 blocks *all* A3 work. Classified by actual reach:
 - **Recommendation:** Accept as drafted (Option a) — implementation already verified green.
 - **Stays blocked:** A1 acceptance sign-off, INV-041 "done", FIN-006, INB-001 approval path.
 
-### 3. ADR-014 — Currency / USD scale 2 (blocks FIN-CALC-01…04, money code)
-- **Problem:** Currency ADR file is **missing**, yet B2 money code is already written on default
-  TD-1 (USD scale 2). The mechanism (single base currency, decimal scale, rounding) needs an
-  accepted ADR before further money work.
-- **Options:** (a) draft+accept ADR-014 codifying TD-1/USD-2; (b) change base currency/scale.
-- **Pros/cons:** (a) matches shipped code, zero rework; (b) forces money rework across B2.
-- **Dependencies/consequences:** FIN-CALC-01…04, FIN-CALC-09 rounding, Q-1 locale (item 23).
-- **Recommendation:** Draft+accept ADR-014 = USD scale 2 (Option a).
-- **Stays blocked:** any new money feature (B2 extension, B3 financial reports) until accepted.
+### 3. ADR-014 — Currency / USD scale 2 (Accepted)
 
-### 4. B-12 — Inbound/Finance HTTP endpoints (blocks INB/FIN API reachability)
-- **Problem:** Inbound and Finance modules are service-layer only; the Host boots but these modules
-  are unreachable over HTTP. A permission-matrix/endpoint owner decision is deferred.
-- **Options:** (a) expose endpoints now with a defined permission matrix; (b) keep service-only
-  through A3 and expose at B1/B2 gate; (c) expose read-only first.
-- **Pros/cons:** (a) makes modules usable/demoable now but needs the full permission matrix
-  (PLT-020) settled; (b) defers work but leaves modules untestable end-to-end; (c) partial.
-- **Dependencies/consequences:** BRN-011…014 404/403 tests, SEC-10…13, NFR-002.
-- **Recommendation:** Option (a) with the permission matrix as part of the decision; at minimum
-  expose the supplier-return + goods-receipt paths needed for A2/A3 demos.
-- **Stays blocked:** end-to-end HTTP/permission testing of Inbound/Finance.
+- **Problem:** Currency ADR file was missing, yet B2 money code was already written on default
+  TD-1 (USD scale 2).
+- **Resolution:** ADR-014 Accepted codifying TD-1/USD-2 (single base currency, decimal scale 2,
+  half-away-from-zero rounding). Matches shipped code, zero rework.
+- **Stays blocked:** nothing — accepted. New money features unblocked.
+
+### 4. B-12 — Inbound/Finance HTTP endpoints (Partially resolved — AR done)
+
+- **Problem:** Inbound and Finance modules were service-layer only; AR customer-invoice/payment/
+  credit-note HTTP endpoints were missing.
+- **Resolution:** FIN-HTTP INC1–INC3 complete (2026-12-15): `GET /api/v1/finance/customer-invoices[/{id}]`,
+  `POST /customer-payments` (+ allocations/reverse), `POST /customer-credit-notes` (+ apply/void),
+  `GET /customer-credit-notes[/{id}]`, all with Idempotency-Key, permission matrix rows, and
+  HTTP tests. AR modules now reachable via API.
+- **Still open:** AP (supplier invoice/payment) HTTP and Inbound HTTP endpoints — service layer
+  exists but no Host endpoints yet.
+- **Stays blocked:** end-to-end HTTP/permission testing of AP and Inbound.
 
 ### 5. OD-05 / ADR-019 — Credit override contract (blocks SAL-061, MOD-12 note, A3)
 - **Problem:** How a caller overrides a failed credit check (permission, reason, audit, exposure
@@ -538,20 +536,20 @@ out of current slice (P2/P3 or later slice) by PRD. "Blocker" = owner decision r
 | FIN-013 | Complete | Duplicate warning | Finance tests | — |
 | FIN-014 | Complete | Never delete; reversal | Finance tests | — |
 | FIN-015 | Deferred | Threshold approval (P2) | — | — |
-| FIN-020 | Complete (service; HTTP blocked) | Auto invoice per dispatch: `CustomerInvoice` created in `InvoiceGenerationService.ProcessGenerationAsync` from the dispatch snapshot (INC2 capture → INC3 creation, `f7bae03`); consumer processes inline after create | Finance unit+integration (FIN_020/027/028 tests) | B-12 (HTTP only) |
+| FIN-020 | Complete (service + HTTP) | Auto invoice per dispatch: `CustomerInvoice` created in `InvoiceGenerationService.ProcessGenerationAsync` from the dispatch snapshot (INC2 capture → INC3 creation, `f7bae03`); consumer processes inline after create | Finance unit+integration (FIN_020/027/028 tests) | — |
 | FIN-020a | Complete | Idempotent w.r.t. dispatch: unique `DispatchId` on invoice + generation, per-attempt process key `process:{id}:attempt:{n}` (D6), replay never duplicates invoice/snapshot | Finance tests (FIN_020a) | — |
 | FIN-020b | Complete | Never invoice undispatched (generation only from dispatch; snapshot carries dispatched qty only) | Finance tests | — |
-| FIN-021 | Complete (service; HTTP blocked) | Lines from frozen SO snapshot (price, prorated discount, tax on dispatched net); final partial absorbs rounding remainder vs frozen SO totals (D8); due date from payment term, 30-day fallback (D5); shipping optional = 0 in P1 | Finance tests (FIN_021) | B-12 (HTTP only) |
-| FIN-022 | Complete (service; HTTP blocked) | Financial statuses Draft/Issued/PartiallyPaid/Paid/Void + Overdue derived (`IsOverdue(asOf)`, no stored status) | Finance tests (FIN_022) | B-12 (HTTP only) |
-| FIN-023 | Complete (service; HTTP blocked) | Issued invoice has no mutation path (no update/void service method; FIN_023 reflection test); corrections via FIN-025 credit notes (deferred) | Finance tests (FIN_023) | FIN-025 (corrections) |
+| FIN-021 | Complete (service + HTTP) | Lines from frozen SO snapshot (price, prorated discount, tax on dispatched net); final partial absorbs rounding remainder vs frozen SO totals (D8); due date from payment term, 30-day fallback (D5); shipping optional = 0 in P1 | Finance tests (FIN_021) | — |
+| FIN-022 | Complete (service + HTTP) | Financial statuses Draft/Issued/PartiallyPaid/Paid/Void + Overdue derived (`IsOverdue(asOf)`, no stored status) | Finance tests (FIN_022) | — |
+| FIN-023 | Complete (service + HTTP) | Issued invoice has no mutation path (no update/void service method; FIN_023 reflection test); corrections via FIN-025 credit notes (deferred) | Finance tests (FIN_023) | FIN-025 (corrections) |
 | FIN-024 | Deferred | PDF/email (P2) | — | — |
-| FIN-025 | Complete (service; HTTP blocked) | AR credit note reduces receivable: `CustomerCreditNoteService` create/apply/void (INC2, FIN-CALC-13 cumulative cap, over-open-balance whole-reject on unpaid, Paid→customer credit, exposure decrement on unpaid apply, void blocked if it would reopen Paid — Register 2026-12-15); FIN-CALC-14 credit term active in `AllocateAsync` | Finance tests (FIN_025) | B-12 (HTTP only) |
-| FIN-026 | Complete (service; HTTP blocked) | Multiple invoices per SO (one per dispatch) + payment allocation across them (INC4 `AllocateAsync`) | Finance tests (FIN_026) | B-12 (HTTP only) |
+| FIN-025 | Complete (service + HTTP) | AR credit note reduces receivable: `CustomerCreditNoteService` create/apply/void (INC2, FIN-CALC-13 cumulative cap, over-open-balance whole-reject on unpaid, Paid→customer credit, exposure decrement on unpaid apply, void blocked if it would reopen Paid — Register 2026-12-15); FIN-CALC-14 credit term active in `AllocateAsync` | Finance tests (FIN_025) | — |
+| FIN-026 | Complete (service + HTTP) | Multiple invoices per SO (one per dispatch) + payment allocation across them (INC4 `AllocateAsync`) | Finance tests (FIN_026) | — |
 | FIN-027 | Complete | Dispatch/invoice separate axes | Finance tests | ADR-013 |
 | FIN-028 | Complete | One InvoiceGeneration per dispatch | Finance tests | — |
 | FIN-029 | Complete | Financial vs generation status | Finance tests | — |
 | FIN-029a | Complete | `InvoiceGenerationService.SkipGenerationAsync`: reason+comment required, `FinanceInvoiceSkip` permission, before/after audit, terminal (FIN-029a) | Finance tests | — |
-| FIN-030 | Complete (service; HTTP blocked) | Customer payment record/reverse + `AllocateAsync` (INC4 `ae60f02`): FIN-CALC-14/15 caps, over-balance rejected whole (owner-confirmed 2026-12-15), remainder stays unallocated, exposure decremented same TXN | Finance tests (FIN_030) | B-12 (HTTP only) |
+| FIN-030 | Complete (service + HTTP) | Customer payment record/reverse + `AllocateAsync` (INC4 `ae60f02`): FIN-CALC-14/15 caps, over-balance rejected whole (owner-confirmed 2026-12-15), remainder stays unallocated, exposure decremented same TXN | Finance tests (FIN_030) | — |
 | FIN-031 | Deferred | Online pay (P2) | — | — |
 | FIN-032 | Deferred | Provider events (P2) | — | — |
 | FIN-033 | Deferred | Reversals (P2) | — | — |

@@ -1,5 +1,11 @@
 # SupplyForge — Project Completion Audit
 
+**HISTORICAL** — audited 2026-12-08, branch `fix/d14-inert-by-default` @ `89b6833`. The repository
+state has since changed materially: D-14 reservation flag flipped ON (`Inventory:Reservation:Enabled =
+true`), FIN-020 CustomerInvoice + lines complete (INC1–INC3), FIN-HTTP AR endpoints complete (INC1–INC3),
+all 49 migrations applied to dev DB, full gate 1367/1367 across 18 projects, 3 stale branches deleted.
+See `docs/HANDOFF.md` §2 for current state. This document is preserved as-is for reference only.
+
 **Date:** 2026-12-08
 **Auditor:** Independent read-only repository audit (OpenCode session)
 **Repository state audited:** `fix/d14-inert-by-default` @ `89b6833` (`fix(inventory): D-14 reservation inert by default, tests + docs (INV-020..026 not approved)`), working tree clean

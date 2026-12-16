@@ -1,5 +1,10 @@
 # NEXT-SLICE-PROPOSAL — discovery step (no code)
 
+**SUPERSEDED** by `docs/NEXT-SLICE-PROPOSAL-2.md` (2026-12-16). This document describes the
+pre-migration state (D-14 OFF, FIN-020 CustomerInvoice missing, FIN-HTTP incomplete,
+migrations file-only). All of those states have changed; see `docs/HANDOFF.md` §2 for current
+state and `docs/NEXT-SLICE-PROPOSAL-2.md` for the current next-slice proposal.
+
 Prepared 2026-12-10 on branch `fix/d14-inert-by-default` @ `7370cc6`
 (= `origin/fix/d14-inert-by-default`, clean tree, `Active agent: none`).
 This file is the only intended write of this step (plus HANDOFF §2 refresh).

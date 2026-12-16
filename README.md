@@ -109,7 +109,7 @@ flowchart LR
 | Testing | xUnit | unit + integration + architecture |
 | Container | Docker Compose | SQL Server service |
 | API Docs | OpenAPI | generated from code |
-| CI | GitHub Actions | build → unit tests → architecture tests → integration tests (no format step in workflow) |
+| CI | GitHub Actions | build → format verify → unit tests → architecture tests → integration tests (all 18 test projects) |
 
 ## Implemented Functionality (through A1-11)
 
@@ -267,7 +267,7 @@ SupplyForge/
 ├── scripts/                            # quota and checkpoint tooling
 ├── README.md                           # this file
 ├── AGENTS.md                           # AI-assisted development agreements
-├── HANDOFF.md                          # root handoff (byte-identical to docs/HANDOFF.md)
+├── HANDOFF.md                          # root handoff (redirect to docs/HANDOFF.md; not byte-identical)
 └── docker-compose.yml                  # SQL Server service
 ```
 
@@ -309,7 +309,7 @@ The host seeds the permission catalogue and system role bundles at startup (idem
 
 ### 5. Migrations (owner approval required)
 
-Migrations change module-owned schema and require owner approval before running. All migration files exist but none have been applied to the dev database. When approved:
+Migrations change module-owned schema and require owner approval before running. All 49 migrations across 10 contexts were applied to the dev database on 2026-12-16 (per-context history in `docs/MIGRATION-APPLY-READINESS.md`). Pending: 0. When applying to other environments:
 
 ```bash
 dotnet ef database update --project <module> --startup-project src/Host/SupplyForge.Host
@@ -318,42 +318,31 @@ dotnet ef database update --project <module> --startup-project src/Host/SupplyFo
 ### 6. Tests and Format
 
 ```bash
-dotnet build                          # 0 errors, 0 warnings
+dotnet build                          # 0 errors; 16 pre-existing NU1903 warnings (Microsoft.Bcl.Cryptography 10.0.2)
 dotnet test                           # unit + integration + architecture tests
 dotnet format --verify-no-changes     # formatting check
 ```
 
 Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database (requires the `IsCompanyWide` migration to be applied).
 
-## Verification Results (full suite, 2026-12-03)
+## Verification Results (full gate, 2026-12-16 post-migration)
 
-All 15 test projects run **sequentially** via `scripts/test-all.sh` on real SQL Server throwaway DBs. Total **976/976 passed**.
+All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Total **1367/1367 passed**, EXIT=0, zero Failed.
 
 | Check | Result |
 |-------|--------|
-| `dotnet build` | 0 errors, 0 warnings |
-| Unit tests (all 8 projects) | 479/479 passed (Finance 167, Procurement 57, Inbound 75, PlatformCore 77, Inventory 45, MasterData 24, Architecture 22, Sales 12) |
+| `dotnet build` | 0 errors; 16 pre-existing NU1903 warnings |
+| Unit tests (8 projects) | 542/542 passed (Inventory 49, PlatformCore 83, MasterData 24, Procurement 57, Inbound 75, Finance 231, Sales 12, Shipping 11) |
 | ArchitectureTests | 22/22 passed |
-| Integration tests (all 7 projects) | 497/497 passed (Finance 70, Procurement 19, MasterData 56, PlatformCore 150, Inbound 36, Inventory 159, Sales 7) |
+| Integration tests (10 projects) | 825/825 passed (Architecture 22, Inventory 194, PlatformCore 300, MasterData 58, Procurement 20, Inbound 37, Finance 113, Sales 34, Shipping 25, Fulfillment 22) |
+| Full gate (`scripts/test-all.sh`, single invocation) | 1367/1367, 18 projects, EXIT=0 |
 | `dotnet format --verify-no-changes` | Clean |
-| Migrations from scratch (NFR-050) | All 7 modules apply on an empty DB, no pending model changes |
-| Migrations applied to dev DB | None (file only) |
+| Migrations from scratch (NFR-050) | All 10 contexts apply on an empty DB |
+| Migrations applied to dev DB | All 49 applied 2026-12-16; 0 pending |
 
 ## Migration Status
 
-All migrations are file-only — not applied to the development database. Owner approval required before applying.
-
-| Migration | Module | Description |
-|-----------|--------|-------------|
-| `20261124181017_A1WarehousesLocations` | Master Data | Warehouse + StorageLocation |
-| `20261125171326_A1InventoryLedger` | Inventory | StockMovement + StockBalance + ProductCost |
-| `20261126004151_A1TransferOrchestration` | Inventory | Transfer + Adjustment + OpeningImport |
-| `20261126213917_A1_UnitCostPrecision` | Inventory | UnitCost precision 18→8 |
-| `20261126235623_A1_ReplenishmentAvailability` | Inventory | ReorderPoint + OpeningImport tables |
-| `20261127232810_A1_UserIsCompanyWide` | Platform Core | `IsCompanyWide` column on `platform.User` |
-| `20261127171551_A1_StockMovementAuditing` | Inventory | StockMovement.BranchId, CreatedByUserId, CorrelationId + INSTEAD OF triggers + DENY |
-| `20261127182116_A1_IdempotencyKeyUpdatedAt` | Platform Core | IdempotencyKey.UpdatedAt column |
-| `20261127192836_A1_ReplenishmentIndexes` | Inventory | filtered unique indexes on ReorderPoint and IncomingProjection |
+All 49 migrations across 10 contexts are applied to the dev database (2026-12-16); 0 pending. Per-context history and table counts are in `docs/MIGRATION-APPLY-READINESS.md` §1b.
 
 ## CI/CD Status
 

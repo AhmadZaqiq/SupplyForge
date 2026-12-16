@@ -6,14 +6,18 @@
 ## Topology (linear — both fast-forwardable)
 
 ```
-main 4161e1f ──(+4)── plt 1c4656d ──(+64)── d14 a72b466
+main 4161e1f ──(+4)── plt 1c4656d ──(+68)── d14 daebb58
 ```
 
 - `main` is ancestor of both (`merge-base` = `4161e1f` for both).
 - `fix/plt-032-failclosed` is ancestor of `fix/d14-inert-by-default`.
 - Zero commits on `main` outside either branch (`plt..main = 0`,
-  `d14..main = 0`); `wip/checkpoint-2026-12-08` adds nothing beyond d14.
-- Counts: main..plt = 4 · plt..d14 = 64 · main..d14 = 68.
+  `d14..main = 0`). Stale local/remote branches `fix/ci-shipping-tests`,
+  `fix/fin-027-awaiting-invoice` and `wip/checkpoint-2026-12-08` had zero
+  unique commits vs `fix/d14-inert-by-default` (proven via
+  `git merge-base --is-ancestor` = exit 0 and `git log d14..<branch>` empty)
+  and were deleted 2026-12-16; recovery SHAs recorded in `docs/HANDOFF.md`.
+- Counts: main..plt = 4 · plt..d14 = 68 · main..d14 = 72.
 
 The 4 plt commits: PLT-032 fail-closed fix + HANDOFF update, Inventory
 CI-fix, B1/B2 Finance + Procurement A2 + Inbound module (`1c4656d`).
@@ -23,7 +27,7 @@ CI-fix, B1/B2 Finance + Procurement A2 + Inbound module (`1c4656d`).
 | Merge | Command | Result |
 |---|---|---|
 | main ← plt | `git merge-tree --write-tree main fix/plt-032-failclosed` | exit 0, tree `283dd0a…` — **clean, no conflicts** (pure fast-forward) |
-| main ← d14 | `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `5c45de3…` — **clean, no conflicts** (pure fast-forward) |
+| main ← d14 | `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `7c4ef8a5996031da78bd30ee17c5ce7f80d91284` — **clean, no conflicts** (pure fast-forward) |
 
 No conflicted files expected in either direction because there is no
 divergence: every commit is reachable in order.
@@ -57,11 +61,12 @@ Gaps found (updated 2026-12-16):
 Option A (preferred, one step): merge `fix/d14-inert-by-default` →
 `main` directly (fast-forward, or `--no-ff` if a merge commit is wanted
 for the record). plt is fully contained, so a separate plt merge adds
-nothing. Then delete `fix/plt-032-failclosed` and
-`wip/checkpoint-2026-12-08` (or keep as historical pointers).
+nothing. `fix/plt-032-failclosed` remains (not deleted — it is the
+protected plt branch per the owner scope); the zero-unique-commit
+branches were already deleted (see recovery table in `docs/HANDOFF.md`).
 
 Option B (staged): plt → main (FF, 4 commits), verify CI green, then
-d14 → main (FF, 64 commits). Useful only if the owner wants a green-CI
+d14 → main (FF, 68 commits). Useful only if the owner wants a green-CI
 checkpoint after the PLT-032 fix before the larger d14 landing.
 
 Pre-merge checklist either way:

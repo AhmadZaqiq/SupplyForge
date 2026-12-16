@@ -23,9 +23,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
   FIN-020: plan `d15c51a`, INC1 code `5e12d1b`, INC1 docs `bfb4beb`,
   INC2 code `29fbb39`, INC2 docs `03e8f5c`, INC3 code `f7bae03`,
-  INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin;
-  Part B docs uncommitted on top).
-  INC1 migration was file-only; APPLIED to dev DB 2026-12-16 (see Tests bullet).
+  INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin).
+  All FIN-020 migrations (INC1 `FIN020CustomerInvoiceSchema`, INC3
+  `FIN020DispatchedAtSnapshotTotals`, D5 `FIN020CustomerPaymentTerm`) applied
+  to dev DB 2026-12-16.
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
@@ -100,8 +101,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `AwaitingInvoice` (D4/D11); reconciliation flags them
   `missing_dispatch_snapshot`, awaiting-with-snapshot not flagged (FIN-039).
   Fulfillment payload + snapshot contract carry frozen SO totals/qty.
-  TWO file-only migrations, NOT applied: `finance/FIN020DispatchedAtSnapshotTotals`,
-  `masterdata/FIN020CustomerPaymentTerm` (D5, owner-approved).
+  TWO migrations (`finance/FIN020DispatchedAtSnapshotTotals`,
+  `masterdata/FIN020CustomerPaymentTerm` — D5, owner-approved), applied to
+  dev DB 2026-12-16.
   Tests: FIN_020/021/022/023/026/027/028/029/036/038/039 unit+integration,
   `FIN_021_CustomerQuery_DueDaysFromPaymentTerm` (MasterData). Existing
   IDEM_05/IDEM_06 integration tests updated for the per-attempt key (svc2 may
@@ -201,12 +203,8 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `finance/FIN020DispatchedAtSnapshotTotals` + `masterdata/FIN020CustomerPaymentTerm`
   (FIN-020 INC3/D5, 2026-12-15) · `finance/FIN025CustomerCreditNote`
   (FIN-025 INC1, 2026-12-15).
-  Full read-only dev-DB enumeration (30 pending of 45 files) in
-  `docs/SHIP-1-PROGRESS.md` §"Dev-DB pending migrations".
-  FIN-020 INC1 + INC3 migrations created file-only (not applied); D5
-  MasterData migration created in INC3. Before applying
-  `FIN020CustomerInvoiceSchema` anywhere: check for legacy
-  `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
+  All 49 migrations applied to dev DB 2026-12-16; 0 pending across all 10
+  contexts. Previously approval-tracked file-only pending (10, now applied):
 - Next action: owner to open PR from `fix/d14-inert-by-default` → `main`
   (body ready in `docs/PR-BODY.md`; gh unavailable on this machine, CI
   status unverified here) and merge per `docs/MERGE-READINESS.md`.
@@ -217,6 +215,21 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
   B-12 (HTTP permission matrix), next-slice decisions.
   ADR-013/ADR-014 Accepted 2026-12-14. Merge to main not approved.
+
+### Branch cleanup recovery table (2026-12-16)
+
+Branches with zero unique commits vs `fix/d14-inert-by-default` (proven via
+`git merge-base --is-ancestor` = exit 0 AND `git log d14..<branch>` empty;
+local tip == origin tip for each). Deleted from local and `origin` on
+2026-12-16. To restore a local ref: `git branch <name> <sha>` then
+`git push origin <name>`.
+
+| branch | tip SHA | restore command |
+| fix/ci-shipping-tests | 0174434d361eb6622922f4a3e23cc0b9f65556c0 | `git branch fix/ci-shipping-tests 0174434d361eb6622922f4a3e23cc0b9f65556c0` |
+| fix/fin-027-awaiting-invoice | 2dd24bbd5262a589fb3168f859488d544c8fc7ba | `git branch fix/fin-027-awaiting-invoice 2dd24bbd5262a589fb3168f859488d544c8fc7ba` |
+| wip/checkpoint-2026-12-08 | 81eef788b82088287a722d921bfa2ea623b7f80b | `git branch wip/checkpoint-2026-12-08 81eef788b82088287a722d921bfa2ea623b7f80b` |
+
+Never delete `main`, `fix/d14-inert-by-default`, or `fix/plt-032-failclosed`.
 
 ### 2a. History archive pointer
 Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
@@ -262,7 +275,7 @@ SupplyForge/
 │       ├─ Procurement/           built (A2): purchase orders, RFQs, quotes, side-by-side comparison, expected date history, direct PO threshold
 │       ├─ Inbound/               built (A2): expected deliveries, goods receipt, inspection, putaway, discrepancies, supplier returns
 │       ├─ Finance/               built (B1+B2): InvoiceGeneration + InvoiceGenerationAttempt + SupplierInvoice + SupplierInvoiceLine + ReconciliationReport + ReconciliationMismatch + SupplierReturnExpectation + SupplierInvoiceLineMatch + CreditNote + SupplierPayment + CustomerPayment + CustomerCreditExposure + CreditReservation (finance schema); domain services for create/process/skip/retry with permission checks, reconciliation job (ReconciliationJobService + ReconciliationWorker BackgroundService), monitoring query, reconciliation query; branch guard, audit, idempotency; FIN-003 ThreeWayMatchService (MatchInvoiceAsync compares invoice lines against PO price + accepted qty within tolerance, sets per-line match status and overall invoice status; mocks IPurchaseOrderLineQuery + IAcceptedQtyQuery cross-module contracts)
-│       ├─ Sales/                 built (A3 foundation + draft + confirm credit path; SAL-041 stock reservation blocked on D-14)
+│       ├─ Sales/                 built (A3 foundation + draft + confirm credit path; SAL-041 stock reservation unblocked — D-14 flag ON in appsettings.json)
 │       ├─ Fulfillment/           empty (.gitkeep only; A4 core)
 │       ├─ Shipping/              built (A4 SHP-001 only): Carrier master
 │       └─ Reporting/             planned, not built (B3)
@@ -432,6 +445,14 @@ item needs an owner decision before the slice that would touch it. Verified agai
    scheme is JWT Bearer.
 6. **No integration test proves branch isolation yet.** BRN-012 (the foreign-branch leg) lands
    with the **first branch-owned entity in A1**; current tests only cover status discrimination.
+
+**Verification (2026-12-16):** gap status re-checked against current source:
+1. Password policy — **resolved as non-P1**: SEC-02 Complete (KDF PBKDF2 100k per ADR-004); complexity/expiry/history not P1 requirements.
+2. Refresh-token rotation atomicity — **still open**: `RefreshToken` has no `RowVersion`/`IsConcurrencyToken` (`IdentityEntities.cs:73-88`).
+3. Outbox under-specified/unowned — **resolved**: PLT-071 Complete — `OutboxMessage` carries BranchId/CausationId/NextAttemptAt/ClaimedAt/ClaimId; `OutboxDispatcher` retry+backoff+dead-letter+RetryDeadLetterAsync implemented.
+4. Container root + sa — **still open**: `Dockerfile` has no `USER` directive; app connects as sa.
+5. API-key auth not a scheme — **still open**: manual `X-Api-Key` header check in `GET /api/v1/api-keys/me` (`.AllowAnonymous()`), not a registered authentication scheme.
+6. No branch-isolation integration test — **resolved**: SEC-12 Complete — `SEC_12_IDOR_ForeignBranch_CannotReadOrMutateSalesOrder` proves foreign-branch 404/403 on Sales Order (first branch-owned resource).
 
 ### D0 findings (read-only): do the two integration projects run in parallel?
 

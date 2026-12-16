@@ -8,8 +8,8 @@
 
 ## Summary
 
-70 commits, linear fast-forward from `main` (`4161e1f`): `main` →
-`fix/plt-032-failclosed` (+4) → `fix/d14-inert-by-default` (+64 more).
+72 commits, linear fast-forward from `main` (`4161e1f`): `main` →
+`fix/plt-032-failclosed` (+4) → `fix/d14-inert-by-default` (+68 more).
 `git merge-tree` dry runs for both steps: clean, no conflicts
 (`docs/MERGE-READINESS.md`).
 

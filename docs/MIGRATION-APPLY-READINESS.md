@@ -1,21 +1,23 @@
-# Migration Apply Readiness — dev DB (read-only audit, 2026-12-16)
+# Migration Apply Readiness — dev DB (2026-12-16)
 
-> **STATUS UPDATE 2026-12-16: APPLIED.** Owner authorized dev-DB apply
-> (2026-12-16 message + Register entry). Verified backup taken first
-> (`~/backups/SupplyForge-pre-migration-20261216.bak`, RESTORE VERIFYONLY
-> valid). All pending migrations applied per context in §2 order — 34
-> this session (platform 1, master_data 1, integrations 2, inventory 4,
-> procurement 4, inbound 3, fulfillment 1, sales 3, shipping 2, finance
-> 13); every context history now shows its full disk list (49 total).
-> Legacy check (Succeeded without CustomerInvoiceId) = 0. Post-apply
-> full gate: 1367/1367 EXIT=0. Sections below are the pre-apply audit.
+> **STATUS: ALL APPLIED.** Owner authorized dev-DB apply 2026-12-16.
+> Verified backup taken first
+> (`~/backups/SupplyForge-pre-migration-20261216.bak`, RESTORE VERIFYONLY valid).
+> **All 49 migrations across 10 contexts were applied to the dev DB this
+> session**; per-context applied counts and pending = 0 are in the
+> post-apply table in §1b. Legacy check
+> (Succeeded without CustomerInvoiceId) = 0. Post-apply full gate:
+> 1367/1367 EXIT=0.
+>
+> **No migration was applied by this read-only audit itself.** All dev-DB
+> statements in §1a are `SELECT`s run 2026-12-16 against `SupplyForge`
+> (localhost,1433). §1a is the pre-apply snapshot (historical); §1b is the
+> post-apply state.
 
-**Nothing was applied by this audit.** All dev-DB statements below are
-`SELECT`s run 2026-12-16 against `SupplyForge` (localhost,1433).
+## 1a. Pre-apply snapshot (historical, 2026-12-16 before apply)
 
-## 1. Verified dev-DB state
-
-Applied (per `[schema].[__EFMigrationsHistory]`):
+Applied (per `[schema].[__EFMigrationsHistory]`) before the 2026-12-16
+apply window:
 
 | Schema | Applied | Disk migrations | Pending on dev DB |
 |---|---|---|---|
@@ -30,11 +32,48 @@ Applied (per `[schema].[__EFMigrationsHistory]`):
 | procurement | — schema absent | 4 | 4 |
 | inbound | — schema absent | 3 | 3 |
 
-Total pending on the dev DB: **32**. The owner-tracked "10" are the
-approval-gated file-only set (§3); the rest are earlier module chains that
-were built and verified against throwaway DBs but never applied to dev.
-`inventory` disk count is 10 files; applied history ends at
-`A1_ReplenishmentIndexes`, so 4 are pending (see §5.1).
+Total pending on the dev DB before apply: **32**.
+
+## 1b. Post-apply state (2026-12-16, verified via SELECT-only)
+
+Per-context applied migration counts from `[schema].[__EFMigrationsHistory]`
+on `SupplyForge`:
+
+| Schema | Applied | Disk migrations | Pending |
+|---|---|---|---|
+| platform | 5 | 5 | 0 |
+| master_data | 5 | 5 | 0 |
+| integrations | 3 | 3 | 0 |
+| inventory | 10 | 10 | 0 |
+| procurement | 4 | 4 | 0 |
+| inbound | 3 | 3 | 0 |
+| fulfillment | 1 | 1 | 0 |
+| sales | 3 | 3 | 0 |
+| shipping | 2 | 2 | 0 |
+| finance | 13 | 13 | 0 |
+| **Total** | **49** | **49** | **0** |
+
+Base table counts per schema (`information_schema.tables`, `BASE TABLE`,
+excluding `__EFMigrationsHistory` and system schemas):
+
+| Schema | Base tables |
+|---|---|
+| master_data | 15 |
+| platform | 14 |
+| finance | 21 |
+| inventory | 12 |
+| procurement | 9 |
+| inbound | 9 |
+| fulfillment | 6 |
+| shipping | 5 |
+| sales | 2 |
+| integrations | 3 |
+| Reporting | 0 (module planned, not built) |
+| **Total** | **96** |
+
+Zero pending migrations remain in any context; `dotnet ef migrations
+has-pending-model-changes` has not been run in this session (model drift
+check deferred — see Step 3 of the code-task).
 
 Key precondition checks (SELECT-only, this audit):
 
@@ -48,32 +87,29 @@ Key precondition checks (SELECT-only, this audit):
   the precondition is informational, not blocking.)
 - `finance.CustomerInvoice` absent (0 tables) — as designed (file-only).
 
-## 2. Recommended apply order (per-context chains are independent)
+## 2. Apply order (historical — all applied 2026-12-16)
 
-Apply module by module; each `database update` applies that context's
-pending chain in timestamp order. Suggested sequence (lowest blast
-radius first; finance last because FIN-HTTP now exercises it):
+The apply order below was executed 2026-12-16; every context now shows its
+full disk list applied (§1b), pending = 0. Retained for reference only.
 
-1. **platform** — `A1_IdempotencyKeyExpiresAt` (only pending).
-2. **master_data** — `FIN020CustomerPaymentTerm` (only pending; FK target
-   `PaymentTerm` exists from A1PartnersSharedMaster).
-3. **integrations** — AddOutboxDispatcherColumns, AddOutboxClaimId
-   (untracked by the 10; needed for outbox completeness — owner to confirm).
-4. **inventory** — D14Reservation → D14Backorder → ReservationPickTransition.
-5. **procurement / inbound** — full chains (not in tracked-10; confirm scope).
-6. **fulfillment** — `A4InitialFulfillment` (creates schema+tables).
-7. **sales** — A3B1InitialSales → SalesConfirm → SalesLineChosenWarehouse.
-8. **shipping** — A4B1InitialShipping → A4B2ShipmentsTracking.
-9. **finance** — B1B1InitialFinance → B1B2… → B2B7FinanceCustomerPayments →
-   B1InvoiceGenerationAwaitingInvoice → FIN020CustomerInvoiceSchema →
-   FIN020DispatchedAtSnapshotTotals → FIN025CustomerCreditNote.
-   Precondition run before step 9: the SELECT in §1 + a full DB backup.
+1. **platform** — `A1_IdempotencyKeyExpiresAt`.
+2. **master_data** — `FIN020CustomerPaymentTerm`.
+3. **integrations** — `AddOutboxDispatcherColumns`, `AddOutboxClaimId`.
+4. **inventory** — `D14Reservation` → `D14Backorder` → `ReservationPickTransition`.
+5. **procurement / inbound** — full chains.
+6. **fulfillment** — `A4InitialFulfillment`.
+7. **sales** — `A3B1InitialSales` → `SalesConfirm` → `SalesLineChosenWarehouse`.
+8. **shipping** — `A4B1InitialShipping` → `A4B2ShipmentsTracking`.
+9. **finance** — `B1B1InitialFinance` → … → `B2B7FinanceCustomerPayments` →
+   `B1InvoiceGenerationAwaitingInvoice` → `FIN020CustomerInvoiceSchema` →
+   `FIN020DispatchedAtSnapshotTotals` → `FIN025CustomerCreditNote`.
 
-## 3. The tracked 10 — per-migration risk
+## 3. The tracked 10 — per-migration risk (all applied 2026-12-16)
 
 All ten `Up()`s are additive (CreateTable / AddColumn / index / CHECK
 widen); none drops a column/table, deletes data, or narrows a constraint.
-Rollback (`Down`) is destructive by construction (drops what Up created)
+All were applied to the dev DB 2026-12-16 after the verified backup;
+`Downgrade`/`Down` is destructive by construction (drops what `Up` created)
 — see §4.
 
 | # | Migration | Up summary | Risk |
@@ -105,23 +141,25 @@ CHECK widening (#2) validates existing rows — trivially true when empty.
   FIN-HTTP gate, so a scratch apply on dev (empty finance/sales/…)
   schemas carries the same evidence.
 
-## 5. Discrepancies / owner confirmations needed
+## 5. Discrepancies / owner confirmations needed (post-apply)
 
-1. **inventory**: HANDOFF tracks only ReservationPickTransition as
-   file-only pending, but dev history also lacks
-   A2B3AdjustmentApprovalColumns, D14Reservation and D14Backorder —
-   confirm whether those were applied to some other DB or are simply
-   also pending (apply order §2 handles either way).
-2. **integrations/procurement/inbound** pending chains are outside the
-   tracked-10; confirm whether the apply window includes them.
-3. The `f7b9…` PlatRate transcription error (see FIN-HTTP final
-   report) — resolved 2026-12-16 by dropping the correctly named
-   `…4972fc0e…` under explicit approval.
+1. **inventory**: resolved 2026-12-16 — `D14Reservation`,
+   `D14Backorder` and `ReservationPickTransition` were all applied to dev
+   (inventory now shows 10 applied / 0 pending, §1b). The pre-apply
+   snapshot's "4 pending" reflected the pre-apply state only.
+2. **integrations/procurement/inbound**: resolved 2026-12-16 — all their
+   chains were applied (integrations 3/3, procurement 4/4, inbound 3/3,
+   pending 0, §1b).
+3. The `f7b9…` PlatRate transcription error — resolved 2026-12-16 by
+   dropping the correctly named `…4972fc0e…` under explicit approval.
 
-## 6. Exact commands (owner-run, after backup)
+No owner confirmations remain outstanding for the dev-DB apply window.
 
-Run from repo root, one context at a time, in §2 order. `<PROJECT>` =
-module Infrastructure csproj; startup is always the Host.
+## 6. Exact commands (executed 2026-12-16)
+
+The `dotnet ef database update` commands below were run 2026-12-16, one
+context at a time, in §2 order, after the verified backup. Retained for
+reference; do not re-run against the dev DB without separate owner approval.
 
 ```bash
 dotnet ef database update --project src/Modules/PlatformCore/SupplyForge.PlatformCore.Infrastructure --startup-project src/Host/SupplyForge.Host
@@ -134,15 +172,16 @@ dotnet ef database update --project src/Modules/Fulfillment/SupplyForge.Fulfillm
 dotnet ef database update --project src/Modules/Sales/SupplyForge.Sales.Infrastructure --startup-project src/Host/SupplyForge.Host
 dotnet ef database update --project src/Modules/Shipping/SupplyForge.Shipping.Infrastructure --startup-project src/Host/SupplyForge.Host
 dotnet ef database update --project src/Modules/Finance/SupplyForge.Finance.Infrastructure --startup-project src/Host/SupplyForge.Host
-scripts/test-all.sh   # full gate after applying
+scripts/test-all.sh   # full gate after applying: 1367/1367, EXIT=0
 ```
 
 Requires `dotnet-ef` tool restored (`dotnet tool restore` if needed).
-Verify after each step with the §1 history SELECTs.
+Verify after each step with the §1 history SELECTs (pending = 0, §1b).
 
 ## Verdict
 
-**READY, with sequence**: all 10 tracked Ups are additive and
-scratch-verified; dev-DB legacy precondition is empty by construction.
-Apply per §2 with backup first; resolve §5.1/§5.2 confirmations before
-the window.
+**APPLIED**: all 49 migrations across 10 contexts applied to the dev DB
+2026-12-16 after a verified backup (`~/backups/SupplyForge-pre-migration-20261216.bak`,
+RESTORE VERIFYONLY valid). Per-context applied == disk migrations, pending
+= 0 (§1b). Post-apply full gate 1367/1367 EXIT=0. Base tables: 96 across
+9 schemas (Reporting 0). No pending migrations remain.

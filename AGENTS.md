@@ -14,7 +14,7 @@ Modular-monolith backend for the full goods lifecycle: supplier → purchase →
 
 ## Source authority (highest to lowest)
 1. Latest explicit owner decisions — `docs/Decision Register.md` §8/§9 and owner instructions.
-2. Accepted ADRs — `ADR/ADR-001…006, 008, 009`; govern architecture unless superseded.
+2. Accepted ADRs — `ADR/ADR-001…006, 008, 009, 013, 014`; govern architecture unless superseded.
 3. PRD — `docs/prd/` (start `INDEX.md`, `00-how-to-use.md`); governs product requirements.
 4. `docs/HANDOFF.md` — current operational state and exact next action.
 5. `docs/A1-PROGRESS.md` — increment progress and verification evidence.
@@ -32,7 +32,7 @@ Not by default: microservices, Redis, RabbitMQ, MediatR, CQRS frameworks (PRD MO
 | Engineering rules + loading index | `my-ai-knowledge/AGENTS.md` (already loaded through `opencode.json`) |
 | Workflows, general rules, expertise, templates | `my-ai-knowledge/`, opened on demand through that index |
 | Requirements (authority) | `docs/prd/`, start at `docs/prd/INDEX.md` |
-| Accepted decisions | `ADR/ADR-001` … `ADR-016` directory: accepted ADR-001…006, 008, 009. ADR-007, 011, 013–016 are Proposed. ADR-010 and ADR-012 do not exist. ADR-017 … 019 are proposals, not decisions |
+| Accepted decisions | `ADR/ADR-001` … `ADR-016` directory: accepted ADR-001…006, 008, 009, 013, 014. ADR-007, 011, 015, 016 are Proposed. ADR-010 and ADR-012 do not exist. ADR-017, 018, 019, 020 are not drafted (proposals, not decisions) |
 | Decision tracking | `docs/Decision Register.md` |
 | Conceptual diagram | `SF.png` (conceptual, read-only) |
 | Archived single-file PRD | `docs/prd/_archive/`. Never read it |
