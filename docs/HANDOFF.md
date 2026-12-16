@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-HTTP INC2 committed; INC3 next)
+- Last refreshed: 2026-12-15 (FIN-HTTP complete INC1–INC3 committed)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -31,9 +31,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-15, FIN-HTTP INC2): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1344/1344 (1330 after INC1 +14); Finance unit
-  231, Finance integration 110, PlatformCore integration 280. Format exit 0.
+- Tests (2026-12-15, FIN-HTTP INC3): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1367/1367 (1344 after INC2 +23); Finance unit
+  231, Finance integration 113, PlatformCore integration 300. Format exit 0.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -168,6 +168,19 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   paymentDate defaults to UtcNow per request — idempotent retries must
   resend the same date (payload hash). Gate: single `test-all.sh` 1344/1344.
   INC3 (credit notes) next.
+- FIN-HTTP INC3 complete (2026-12-15): credit-note endpoints over
+  `CustomerCreditNoteService` + new `CustomerCreditNoteQueryService` —
+  `POST /customer-credit-notes` (create Draft),
+  `POST .../{id}/apply` (FIN-CALC-13 caps, Paid flip),
+  `POST .../{id}/void` (blocked when it would reopen Paid),
+  `GET /customer-credit-notes` (filters customerInvoiceId/customerId/status)
+  + `GET .../{id}` (foreign → 404 BRN-012). Permissions
+  finance.creditnote.create/apply/void + finance.customercreditnote.read
+  (CompanyAdmin-only). HTTP tests ×5 (create→apply→Paid flow,
+  void-after-Paid 409, over-balance 409, get/list + foreign 404,
+  missing-key 400) + query integration ×3 + matrix +5 rows. No migration.
+  Gate: single `test-all.sh` 1367/1367. FIN-HTTP slice closed; final leak
+  check + approved PlatRate drop executed at slice close (see final report).
 - Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
   NONE applied to the dev DB. Approval-tracked file-only pending (10):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
@@ -183,10 +196,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-HTTP INC3 (customer credit note endpoints
-  create/apply/void/get/list) in progress on branch
-  `fix/d14-inert-by-default`; then final leak check + approved PlatRate drop. 10 pending migrations still
-  file-only (pre-apply check pending owner go-ahead). Owner review of SHIP-1
+- Next action: FIN-HTTP slice complete (INC1–INC3). 10 pending migrations
+  still file-only (pre-apply check pending owner go-ahead); next slice per
+  owner (candidates: B3 prerequisites, migration pre-apply check). Owner
+  review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.
