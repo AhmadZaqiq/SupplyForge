@@ -189,7 +189,7 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
     }
 
-    // ---- INC2: payments (FIN-030, FIN-014, FIN-047) ----
+    // ---- INC2: payments (FIN-030 incl. reversal, FIN-047) ----
 
     [Fact]
     public async Task FIN_030_Http_RecordThenAllocate_HappyFlow()
@@ -289,7 +289,7 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FIN_014_Http_ReversePayment_StateIdempotent()
+    public async Task FIN_030_Http_ReversePayment_StateIdempotent()
     {
         var branchId = Guid.NewGuid();
         var (token, _) = await CreateFinanceUserAsync(companyWide: true, "finance.payment.record");

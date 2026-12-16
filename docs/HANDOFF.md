@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-15 (FIN-HTTP complete INC1–INC3 committed)
+- Last refreshed: 2026-12-16 (CI gap closed + FIN-014 traceability; audit reports committed)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -31,9 +31,14 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-15, FIN-HTTP INC3): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1367/1367 (1344 after INC2 +23); Finance unit
+- Tests (2026-12-16, CI-gap commit): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1367/1367 (renames only — count unchanged); Finance unit
   231, Finance integration 113, PlatformCore integration 300. Format exit 0.
+- Read-only audit (2026-12-16): approved PlatRate `…4972fc0e…` dropped
+  (COUNT 1→0). Reports `docs/MIGRATION-APPLY-READINESS.md` +
+  `docs/MERGE-READINESS.md` committed `ba2eea0`. CI gap closed same day:
+  Fulfillment.IntegrationTests step added (only missing project of 18);
+  FIN-014 clarified AP-side in Register, AR tests re-tagged FIN_030.
 - Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
   `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
   "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
@@ -161,7 +166,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   `finance.payment.record`; recordingBranchId required in body per FIN-046),
   `POST /customer-payments/{id}/allocations` (FIN-030/FIN-047,
   `finance.payment.allocate`; cross-branch → service 409 without
-  `cross_branch`), `POST .../reverse` (FIN-014 AR, reversedBy = caller
+  `cross_branch`), `POST .../reverse` (FIN-030 AR reversal, reversedBy = caller
   identity). Idempotency-Key mandatory on all POSTs. HTTP tests ×5
   (happy record→allocate→PartiallyPaid, replay, missing-key 400, reverse
   idempotent, FIN-047 cross-branch 409) + matrix +3 rows. Note: omitted

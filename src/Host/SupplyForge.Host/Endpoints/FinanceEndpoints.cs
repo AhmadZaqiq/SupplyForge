@@ -131,7 +131,7 @@ public static class FinanceEndpoints
         .WithName("AllocateCustomerPayment")
         .WithSummary("FIN-030: allocate a customer payment across invoices");
 
-        // FIN-014 (AR): reverse a payment; reversedBy = caller identity.
+        // FIN-030 (AR reversal; PRD FIN-014 is AP-side): reversedBy = caller identity.
         app.MapPost(ApiRoutes.Finance.ReverseCustomerPayment, async (
             Guid id,
             [FromBody] ReverseCustomerPaymentRequest request,
@@ -156,7 +156,7 @@ public static class FinanceEndpoints
         })
         .RequireAuthorization(SupplyForgeAuthorization.FinancePaymentRecordPolicy)
         .WithName("ReverseCustomerPayment")
-        .WithSummary("FIN-014: reverse a customer payment");
+        .WithSummary("FIN-030: reverse a customer payment");
 
         // FIN-025: create a credit note (Draft; branch+customer from invoice).
         app.MapPost(ApiRoutes.Finance.CreateCustomerCreditNote, async (
@@ -370,7 +370,7 @@ public sealed record AllocateCustomerPaymentRequest(List<AllocationRequest> Allo
 /// <summary>FIN-030: one allocation leg.</summary>
 public sealed record AllocationRequest(Guid CustomerInvoiceId, decimal Amount);
 
-/// <summary>FIN-014 (AR): reverse request body.</summary>
+/// <summary>FIN-030 (AR reversal): reverse request body.</summary>
 public sealed record ReverseCustomerPaymentRequest(string Reason);
 
 /// <summary>FIN-030: payment response DTO (never the EF entity).</summary>

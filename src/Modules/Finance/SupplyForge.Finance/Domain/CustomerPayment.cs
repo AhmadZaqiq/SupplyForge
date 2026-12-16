@@ -92,7 +92,8 @@ public class CustomerPaymentAllocation
 }
 
 /// <summary>
-/// FIN-014 (P1B) applied to AR: customer payment reversal record. Payments are never
+/// FIN-030 (AR reversal; PRD FIN-014 is AP-side — same rule mirrored):
+/// customer payment reversal record. Payments are never
 /// deleted; a reversal entry with reason is created instead.
 /// </summary>
 public class CustomerPaymentReversal

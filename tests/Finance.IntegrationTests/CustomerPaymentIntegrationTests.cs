@@ -85,7 +85,7 @@ public sealed class CustomerPaymentIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FIN_014_Integration_ReversePayment_PersistsReversal()
+    public async Task FIN_030_Integration_ReversePayment_PersistsReversal()
     {
         var customerId = Guid.NewGuid();
         var payment = await _service.RecordPaymentAsync(

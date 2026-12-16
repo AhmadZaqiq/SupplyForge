@@ -37,12 +37,13 @@ Host container image build → SQL Server container → sequential test steps
 Finance, Sales, Shipping; architecture; integration: same 8 modules) →
 container teardown (`if: always()`).
 
-Gaps found:
+Gaps found (updated 2026-12-16):
 
-1. **Fulfillment tests are not run in CI** — no Fulfillment unit/integration
-   step exists, although `tests/Fulfillment.IntegrationTests` (22 tests)
-   runs in the local `scripts/test-all.sh` gate (1367/1367 at FIN-HTTP
-   INC3). Recommend adding both steps before or with the merge.
+1. ~~**Fulfillment tests are not run in CI**~~ — **RESOLVED 2026-12-16**:
+   `Run integration tests (Fulfillment)` step added to ci.yml; CI now runs
+   all 18 test projects from `scripts/test-all.sh` exactly once (verified
+   by set-equality check + YAML parse; actionlint unavailable offline).
+   There is no Fulfillment.UnitTests project.
 2. CI runs 8 of the local gate's 18 projects by module steps (unit +
    integration pairs) — coverage is equivalent locally, but the
    PlatformCore **HTTP** tests (host-process, incl. `FinanceArHttpTests`)
@@ -65,7 +66,7 @@ checkpoint after the PLT-032 fix before the larger d14 landing.
 
 Pre-merge checklist either way:
 
-1. Add Fulfillment CI steps (gap 1) — ideally on d14 before merging.
+1. ~~Add Fulfillment CI steps (gap 1)~~ — done 2026-12-16 (see gap 1).
 2. Full local gate green at merge tip (last verified: FIN-HTTP INC3
    1367/1367 at `a72b466`; re-run if CI steps change).
 3. Owner resolves the migration-apply window separately
@@ -75,5 +76,5 @@ Pre-merge checklist either way:
 
 ## Verdict
 
-**READY**: both merges are conflict-free fast-forwards; the only
-pre-merge action recommended is closing the Fulfillment CI gap.
+**READY**: both merges are conflict-free fast-forwards; the Fulfillment
+CI gap is closed (2026-12-16).

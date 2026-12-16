@@ -120,6 +120,9 @@ jobs:
       - name: Run integration tests (Shipping)
         run: dotnet test tests/Shipping.IntegrationTests/
 
+      - name: Run integration tests (Fulfillment)
+        run: dotnet test tests/Fulfillment.IntegrationTests/
+
       - name: Stop and remove SQL Server container
         if: always()
         run: |

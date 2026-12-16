@@ -58,7 +58,7 @@ public static class SupplyForgeAuthorization
     /// <summary>FIN-HTTP INC3: perm:finance.customercreditnote.read — customer credit note reads (FIN-025).</summary>
     public const string FinanceCustomerCreditNoteReadPolicy = PermissionPolicyPrefix + PermissionCodes.FinanceCustomerCreditNoteRead;
 
-    /// <summary>FIN-HTTP INC2: perm:finance.payment.record — record/reverse customer payments (FIN-030, FIN-014).</summary>
+    /// <summary>FIN-HTTP INC2: perm:finance.payment.record — record/reverse customer payments (FIN-030).</summary>
     public const string FinancePaymentRecordPolicy = PermissionPolicyPrefix + PermissionCodes.FinancePaymentRecord;
 
     /// <summary>FIN-HTTP INC2: perm:finance.payment.allocate — allocate customer payments (FIN-030, FIN-047).</summary>

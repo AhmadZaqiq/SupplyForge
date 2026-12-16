@@ -136,7 +136,7 @@ public static class ApiRoutes
         /// <summary>FIN-030/FIN-047: allocate a payment across invoices (Idempotency-Key required).</summary>
         public const string AllocateCustomerPayment = Base + "/customer-payments/{id:guid}/allocations";
 
-        /// <summary>FIN-014 (AR): reverse a customer payment (Idempotency-Key required).</summary>
+        /// <summary>FIN-030 (AR reversal; PRD FIN-014 is AP-side): reverse a customer payment (Idempotency-Key required).</summary>
         public const string ReverseCustomerPayment = Base + "/customer-payments/{id:guid}/reverse";
 
         /// <summary>FIN-025: create a customer credit note Draft (Idempotency-Key required).</summary>

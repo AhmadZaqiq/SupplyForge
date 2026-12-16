@@ -13,8 +13,9 @@ namespace SupplyForge.Finance.Infrastructure.Services;
 /// Records a payment received from a customer (manual path; provider events are P2
 /// FIN-032). An overpayment is kept as customer credit on the payment
 /// (<see cref="CustomerPayment.UnallocatedAmount"/>) until customer invoices (FIN-020)
-/// exist to allocate against. Payments are never deleted (FIN-014) — reversal creates a
-/// reversal entry. Idempotent (IDEM-01..07), audited, branch-safe (BRN-010), and
+/// exist to allocate against. Payments are never deleted — reversal creates a
+/// reversal entry (FIN-030 AR reversal; PRD FIN-014 states the same rule AP-side).
+/// Idempotent (IDEM-01..07), audited, branch-safe (BRN-010), and
 /// transactional (MOD-TXN-01). Finance owns this table — no cross-module table access.
 /// <para>
 /// Allocation to customer invoices (FIN-020 INC4, FIN-030 allocation leg)
@@ -523,7 +524,8 @@ public sealed class CustomerPaymentService
         $"customer-payment-allocation:{(userId?.ToString() ?? "anon")}:{paymentId}:{idempotencyKey}";
 
     /// <summary>
-    /// FIN-014 (AR): reverse a customer payment. Payments are never deleted; a reversal
+    /// FIN-030 (AR reversal; PRD FIN-014 is AP-side — same never-delete/reversal
+    /// rule mirrored): reverse a customer payment. Payments are never deleted; a reversal
     /// entry with reason is created and the payment moves to Reversed. Reversing an
     /// already-reversed payment is an idempotent no-op.
     /// </summary>

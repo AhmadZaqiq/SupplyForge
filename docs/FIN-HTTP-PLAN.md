@@ -9,7 +9,7 @@ this slice only; Register 2026-12-15). Branch `fix/d14-inert-by-default`.
 |---|---|---|
 | `CustomerPaymentService` | `RecordPaymentAsync(customerId, recordingBranchId, paymentDate, method, reference, amount, idempotencyKey)` FIN-030/013 | `finance.payment.record` |
 | | `AllocateAsync(paymentId, allocations, idempotencyKey)` FIN-020 INC4, FIN-045…049 | `finance.payment.allocate` (+`finance.payment.cross_branch` foreign branch) |
-| | `ReversePaymentAsync(paymentId, reversalReason, reversedBy)` FIN-014 (AR) | `finance.payment.record` |
+| | `ReversePaymentAsync(paymentId, reversalReason, reversedBy)` FIN-030 (AR reversal; PRD FIN-014 AP-side) | `finance.payment.record` |
 | `CustomerCreditNoteService` | `CreateCreditNoteAsync(invoiceId, noteNumber, amount, reason, noteDate?, key?)` FIN-025 | `finance.creditnote.create` |
 | | `ApplyCreditNoteAsync(noteId, key?)` FIN-025, FIN-CALC-13 | `finance.creditnote.apply` |
 | | `VoidCreditNoteAsync(noteId, reason?)` FIN-025 (void-after-Paid blocked) | `finance.creditnote.void` |

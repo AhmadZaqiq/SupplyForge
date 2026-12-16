@@ -124,7 +124,7 @@ public sealed class CustomerPaymentServiceTests
     }
 
     [Fact]
-    public async Task FIN_014_ReversePayment_CreatesReversal_NeverDeletes()
+    public async Task FIN_030_ReversePayment_CreatesReversal_NeverDeletes()
     {
         await using var db = NewContext();
         var customerId = Guid.NewGuid();
@@ -142,7 +142,7 @@ public sealed class CustomerPaymentServiceTests
     }
 
     [Fact]
-    public async Task FIN_014_ReversePayment_AlreadyReversed_Idempotent()
+    public async Task FIN_030_ReversePayment_AlreadyReversed_Idempotent()
     {
         await using var db = NewContext();
         var customerId = Guid.NewGuid();
