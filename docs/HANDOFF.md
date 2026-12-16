@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-16 (CI gap closed + FIN-014 traceability; audit reports committed)
+- Last refreshed: 2026-12-16 (dev-DB migrations APPLIED; PR prepared via PR-BODY)
 - Active agent: none
 - Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
   plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
@@ -25,15 +25,19 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   INC2 code `29fbb39`, INC2 docs `03e8f5c`, INC3 code `f7bae03`,
   INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin;
   Part B docs uncommitted on top).
-  INC1 migration file-only, NOT applied to dev DB.
+  INC1 migration was file-only; APPLIED to dev DB 2026-12-16 (see Tests bullet).
 - Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
 - Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-16, CI-gap commit): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1367/1367 (renames only — count unchanged); Finance unit
-  231, Finance integration 113, PlatformCore integration 300. Format exit 0.
+- Tests (2026-12-16, post-migration): `scripts/test-all.sh` single invocation
+  exit 0, 18 projects, 1367/1367. All dev-DB migrations applied 2026-12-16
+  (34 this session; 49 total across 10 contexts) after verified backup
+  `~/backups/SupplyForge-pre-migration-20261216.bak`; legacy
+  Succeeded-without-CustomerInvoiceId = 0. PR body prepared in
+  `docs/PR-BODY.md` (gh unavailable locally — PR NOT yet opened; CI status
+  unverified from this machine).
 - Read-only audit (2026-12-16): approved PlatRate `…4972fc0e…` dropped
   (COUNT 1→0). Reports `docs/MIGRATION-APPLY-READINESS.md` +
   `docs/MERGE-READINESS.md` committed `ba2eea0`. CI gap closed same day:
@@ -186,8 +190,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   missing-key 400) + query integration ×3 + matrix +5 rows. No migration.
   Gate: single `test-all.sh` 1367/1367. FIN-HTTP slice closed; final leak
   check + approved PlatRate drop executed at slice close (see final report).
-- Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1);
-  NONE applied to the dev DB. Approval-tracked file-only pending (10):
+- Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1)
+  AND applied to the dev DB 2026-12-16 (34 migrations this session, 49 total;
+  backup `~/backups/SupplyForge-pre-migration-20261216.bak`). Previously
+  approval-tracked file-only pending (10, now applied):
   `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
   `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
   `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking` ·
@@ -201,10 +207,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   MasterData migration created in INC3. Before applying
   `FIN020CustomerInvoiceSchema` anywhere: check for legacy
   `Succeeded`-without-`CustomerInvoiceId` rows (CHECK validation would fail).
-- Next action: FIN-HTTP slice complete (INC1–INC3). 10 pending migrations
-  still file-only (pre-apply check pending owner go-ahead); next slice per
-  owner (candidates: B3 prerequisites, migration pre-apply check). Owner
-  review of SHIP-1
+- Next action: owner to open PR from `fix/d14-inert-by-default` → `main`
+  (body ready in `docs/PR-BODY.md`; gh unavailable on this machine, CI
+  status unverified here) and merge per `docs/MERGE-READINESS.md`.
+  Next slice per owner (B3 prerequisites candidate). Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
   except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
   still open.

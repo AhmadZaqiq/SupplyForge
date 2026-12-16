@@ -1,5 +1,15 @@
 # Migration Apply Readiness — dev DB (read-only audit, 2026-12-16)
 
+> **STATUS UPDATE 2026-12-16: APPLIED.** Owner authorized dev-DB apply
+> (2026-12-16 message + Register entry). Verified backup taken first
+> (`~/backups/SupplyForge-pre-migration-20261216.bak`, RESTORE VERIFYONLY
+> valid). All pending migrations applied per context in §2 order — 34
+> this session (platform 1, master_data 1, integrations 2, inventory 4,
+> procurement 4, inbound 3, fulfillment 1, sales 3, shipping 2, finance
+> 13); every context history now shows its full disk list (49 total).
+> Legacy check (Succeeded without CustomerInvoiceId) = 0. Post-apply
+> full gate: 1367/1367 EXIT=0. Sections below are the pre-apply audit.
+
 **Nothing was applied by this audit.** All dev-DB statements below are
 `SELECT`s run 2026-12-16 against `SupplyForge` (localhost,1433).
 
