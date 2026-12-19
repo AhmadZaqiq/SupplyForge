@@ -17,17 +17,18 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-19 (Group A defect fixes + FIN-036 regression test pushed to origin/fix/d14-inert-by-default; gate green; worktree ../SupplyForge-A removed).
+- Last refreshed: 2026-12-19 (final docs checkpoint `e1626c2` pushed; full gate re-run green 1374/1374 EXIT=0 on that tip; worktree ../SupplyForge-A removed; /tmp scratch cleaned).
 - Active agent: none.
-- Main repo branch `fix/d14-inert-by-default` at `2512e3c`, clean (0 uncommitted), origin SHA matches local SHA.
+- Main repo branch `fix/d14-inert-by-default` at `e1626c2`, clean (0 uncommitted), origin SHA matches local SHA (pushed 2026-12-19).
 - Commits on `fix/d14-inert-by-default` (ff-only merged from `fix/defects-a`, both pushed):
   - `56d54e0` fix: FUL-IDEM-04 (FulfillmentService.CreateClaim/PackDispatch/Pick hashing + load-before-claim), INB-037/040/041 (SupplierReturnService source-line validation), PLT-SEC-10 (PermissionResolver IsActive gate), FIN-036 (InvoiceGenerationService IsFinalDispatchForLineAsync hunk only — `gen.Id != generation.Id` exclusion).
   - `99d0892` test: PLT-SEC-10 inactive user permissions (PLT_SEC_10_InactiveUserTests).
   - `31ae4fa` test: FIN-036 rounding remainder regression sequential (FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression). NOTE: passes on both old and new IsFinalDispatchForLineAsync (algebraically equivalent for sequential execution); guards rounding-remainder behavior only, does NOT prove the FIN-036 race.
   - `2512e3c` docs: refresh HANDOFF §2 and PR-BODY for fix/defects-a (Group A + FIN-036 regression test).
+  - `e1626c2` docs: refresh stale gate numbers, dev-DB drift, and post-push handoff state (final docs checkpoint).
 - FIN-036 hunk verified to contain ONLY the IsFinalDispatchForLineAsync change (no IOutbox, no InvoiceGenerationFailed, no AttemptNumber).
 - Build: 0 errors (16 pre-existing NU1903 warnings); `dotnet format --verify-no-changes` exit 0.
-- Full gate (`scripts/test-all.sh`, single invocation, 18 projects): **1374/1374, EXIT=0** on final tip `2512e3c`. Touched-project run: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0 — all exit 0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
+- Full gate (`scripts/test-all.sh`, single invocation, 18 projects): **1374/1374, EXIT=0** re-run on final tip `e1626c2` (2026-12-19); also green on prior tip `2512e3c`. Touched-project run: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0 — all exit 0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement, Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: deleted 2026-12-16.
 - Next action: owner decides (1) PR `fix/d14-inert-by-default` → `main` after CI is verified on GitHub (gh unavailable locally; PR body in `docs/PR-BODY.md`), (2) the B3 decision (approve D1–D11 / shelve — B3 code only on local `wip/b3-snapshot-2026-12-19` at `aed3c94`, bundle `~/backups/SupplyForge-b3-snapshot-20261219.bundle`), (3) the unexplained dev-DB drift (dev DB 51 migrations vs 49 on this branch; the 2 extra are the B3 migrations).
