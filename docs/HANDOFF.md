@@ -17,204 +17,31 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-16 (dev-DB migrations APPLIED; PR prepared via PR-BODY)
-- Active agent: none
-- Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
-  plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
-  FIN-020: plan `d15c51a`, INC1 code `5e12d1b`, INC1 docs `bfb4beb`,
-  INC2 code `29fbb39`, INC2 docs `03e8f5c`, INC3 code `f7bae03`,
-  INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin).
-  All FIN-020 migrations (INC1 `FIN020CustomerInvoiceSchema`, INC3
-  `FIN020DispatchedAtSnapshotTotals`, D5 `FIN020CustomerPaymentTerm`) applied
-  to dev DB 2026-12-16.
-- Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
-- Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
-  Inbound module), not merged to `main`.
-- Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
-- Build: 0 errors (16 pre-existing NU1903 warnings); format exit 0 — 2026-12-15.
-- Tests (2026-12-16, post-migration): `scripts/test-all.sh` single invocation
-  exit 0, 18 projects, 1367/1367. All dev-DB migrations applied 2026-12-16
-  (34 this session; 49 total across 10 contexts) after verified backup
-  `~/backups/SupplyForge-pre-migration-20261216.bak`; legacy
-  Succeeded-without-CustomerInvoiceId = 0. PR body prepared in
-  `docs/PR-BODY.md` (gh unavailable locally — PR NOT yet opened; CI status
-  unverified from this machine).
-- Read-only audit (2026-12-16): approved PlatRate `…4972fc0e…` dropped
-  (COUNT 1→0). Reports `docs/MIGRATION-APPLY-READINESS.md` +
-  `docs/MERGE-READINESS.md` committed `ba2eea0`. CI gap closed same day:
-  Fulfillment.IntegrationTests step added (only missing project of 18);
-  FIN-014 clarified AP-side in Register, AR tests re-tagged FIN_030.
-- Flake (2026-12-14): Inventory teardown timeout in a FIN-020 `test-all` run —
-  `INV_040_InvalidMovementTypeSign_Rejected_NoPersistence(movementType:
-  "Receipt", qty: 0)` FAILED in `DisposeAsync` → `ThrowawayDatabase.DropAsync`
-  with `SqlException: Execution Timeout Expired` (193/194 passed). Passed
-  194/194 alone (5m32s) and in the background suite (6m04s); unrelated to
-  FIN-020. Leak rule (owner 2026-12-14): `cleanup-throwaway-dbs.sh` dry-run
-  only — never drop any database without explicit owner approval (two
-  2026-12-14 throwaway leaks were dropped with `--apply` before this rule; none since).
-- Current focus: none active. SHIP-1 complete: P1A Shipping built
-  (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
-  Fulfillment `ShipmentDispatched`; HTTP `/api/v1/shipping` (15 endpoints);
-  evidence `docs/SHIP-1-PROGRESS.md`, plan `docs/SHIP-1-PLAN.md`.
-- FIN-020-PLAN (2026-12-14, planning only): `docs/FIN-020-PLAN.md` — evidence
-  per FIN-020…030, upstream-data gap check, 4 increments (schema/snapshot/
-  generation+Failed+retry-key/allocation), owner decisions D1–D11 in plan §7.
-  Key findings: no `CustomerInvoice` entity; Finance consumer drops payload
-  lines; price/tax/discount absent from `ShipmentDispatched` payload; no
-  Customer/SO→PaymentTerm link for FIN-021 due date; §7 items 1–3 still open,
-  item 4 (retention) already resolved 2026-12-10. Owner approved D1–D11
-  2026-12-14 (Register §1/§7, ADR-013/014 Accepted; D5 fallback 30 days).
-- FIN-020 INC1 complete (2026-12-14; code `5e12d1b` + docs `bfb4beb`, pushed,
-  HEAD == origin): `CustomerInvoice`(+Line,
-  FIN-022 enum, Overdue derived), `InvoiceGenerationLine` snapshot,
-  `CustomerPaymentAllocation` entities; FinanceDbContext CHECKs incl.
-  `CK_InvoiceGeneration_Succeeded_HasInvoice`, unique DispatchId +
-  InvoiceNumber, branch scope; ONE file-only Finance migration
-  `FIN020CustomerInvoiceSchema` (not applied). Tests: FIN_022 unit,
-  FIN_020/021/022/027/028/030 integration schema. Existing FIN_037/FIN_039
-  integration seeds fixed for the new CHECK.
-- FIN-020 INC2 complete (2026-12-14; code `29fbb39` + docs `03e8f5c`, pushed,
-  HEAD == origin at INC3 start):
-  `ShipmentDispatched` v1 payload enriched by Fulfillment with frozen
-  `UnitPrice/Discount/TaxRate` per line + `DispatchedAt` (fail-closed if a
-  frozen line is missing); Host consumer forwards enriched lines as
-  `DispatchLineSnapshot`, legacy payloads (no Lines / null prices) forward
-  null snapshot — row created, no snapshot, consumer never fails (D4);
-  `CreateFromDispatchAsync` persists `InvoiceGenerationLine` rows in-TXN
-  (validation: empty/duplicate/qty≤0 rejected; replay never duplicates).
-  `DispatchedAt` is on payload + consumer DTO but not yet stored (INC3).
-  Tests: FIN_020 unit validation ×3 + integration ×4, `FUL_032` payload.
-  No migration. `DispatchedAt` storage landed in INC3.
-- FIN-020 INC3 complete (2026-12-15; code `f7bae03` + this docs commit, pushed
-  to `fix/d14-inert-by-default`):
-  `ProcessGenerationAsync` now creates the `Issued` `CustomerInvoice` from the
-  dispatch snapshot at frozen SO prices (discount prorated, tax on dispatched
-  net; final partial invoice absorbs the rounding remainder vs frozen SO
-  totals, D8); invoice date = `DispatchedAt`, due date from payment term with
-  30-day fallback (D5); exposure conversion (`OutstandingInvoices` +
-  `IReleaseCredit.ReleaseAsync`, key `invoice:{DispatchId}`); `InvoiceIssued`
-  v1 outbox; Host consumer calls Process inline after create. Per-attempt
-  process key `process:{id}:attempt:{n}` (D6); creation failure marks Failed
-  in a fresh TXN (rowversion-guarded so a concurrent loser never clobbers the
-  winner, FIN-028) then rethrows; Failed generations reprocess via Process
-  (FIN-036 redelivery) and via FIN-038 Retry. Snapshot-less rows stay
-  `AwaitingInvoice` (D4/D11); reconciliation flags them
-  `missing_dispatch_snapshot`, awaiting-with-snapshot not flagged (FIN-039).
-  Fulfillment payload + snapshot contract carry frozen SO totals/qty.
-  TWO migrations (`finance/FIN020DispatchedAtSnapshotTotals`,
-  `masterdata/FIN020CustomerPaymentTerm` — D5, owner-approved), applied to
-  dev DB 2026-12-16.
-  Tests: FIN_020/021/022/023/026/027/028/029/036/038/039 unit+integration,
-  `FIN_021_CustomerQuery_DueDaysFromPaymentTerm` (MasterData). Existing
-  IDEM_05/IDEM_06 integration tests updated for the per-attempt key (svc2 may
-  now block on txF1's attempt insert before the txP1 claim insert).
-  Leak: dry-run COUNT=1 — `SupplyForge_FinanceStatus_cd889fa09310446b8d8753a0a6cabbb5`
-  (leftover from the aborted 2026-12-15 test run); dropped 2026-12-15 with
-  explicit owner approval of exactly that one DB (dry-run COUNT=1 → apply → 0).
-- FIN-020 INC4 complete (2026-12-15; code `ae60f02` + this docs commit,
-  pushed; FIN-020 service layer closed — HTTP blocked by B-12, FIN-025
-  deferred):
-  `CustomerPaymentService.AllocateAsync` (FIN-030 allocation leg): allocates
-  `UnallocatedAmount` to 1+ `CustomerInvoice`s; FIN-CALC-14 (Σ per invoice ≤
-  open balance, credit-note term reserved 0 per D9) and FIN-CALC-15 (Σ ≤
-  unallocated) enforced under per-invoice UPDLOCK; invoice forward-only
-  Issued→PartiallyPaid→Paid (FIN-022); `OutstandingInvoices` decremented in
-  the same TXN; IDEM-01..06 scoped key + replay; FIN-047: allocate permission
-  + recording-branch scope always, cross-branch additionally
-  `finance.payment.cross_branch` and audited with both branch ids. Mirrors
-  `SupplierPaymentService` pattern. No migration, no HTTP, no FIN-025.
-  Tests: FIN_030 partial/full/exceeds-open-balance, FIN_026 multi-invoice,
-  FIN_047 denied + audited (unit ×6), FIN_030 integration paid+exposure and
-  same-key replay (×2). Over-balance allocation is rejected whole (nothing
-  persisted, amount stays unallocated) — plan test-name reading; see plan.
-- FIN-025 INC1 complete (2026-12-15; code + this docs commit, pushed):
-  `CustomerCreditNote` entity (Draft/Issued/Applied/Voided, unique
-  (CustomerId, NoteNumber), FK→CustomerInvoice Restrict, branch filter +
-  BRN-010 write guard), `CustomerInvoice.OpenBalance` /
-  `StatusAfterCoverage` domain helpers (amendment: balance 0 → Paid,
-  forward-only), ONE file-only migration `20261215190201_FIN025CustomerCreditNote`
-  (additive CreateTable, NOT applied). No lines entity (PRD FIN-025 silent;
-  AP lines not mirrored). Tests: domain worked examples ×7 (1000/600/200,
-  fully-paid, amendment Paid flip) + schema integration ×7 (FK, unique,
-  CHECK, branch filter/guard). Gate: single `test-all.sh` 1295/1295.
-  INC2 authorized by owner full-authority message 2026-12-15 (same message
-  authorized INC1 close + commit); see INC2 bullet when landed.
-- FIN-025 INC2 complete (2026-12-15; code + this docs commit, pushed):
-  `CustomerCreditNoteService` create (Draft, branch+customer derived from
-  invoice)/apply/void; permissions finance.creditnote.create/apply/void
-  (existing constants, shared AP/AR); per-invoice UPDLOCK; FIN-CALC-13
-  cumulative cap; over-open-balance whole-reject on unpaid invoices
-  (FIN-CALC-14); Paid-invoice apply → customer credit (no exposure change);
-  unpaid apply decrements OutstandingInvoices same TXN; Paid flip via
-  `StatusAfterCoverage` (forward-only); void of Applied blocked when it
-  would reopen a Paid invoice (Register 2026-12-15 safest-option decision);
-  IDEM scoped keys on create/apply, void state-idempotent. FIN-CALC-14
-  credit term activated in `CustomerPaymentService.AllocateAsync` (D9 term
-  no longer 0). DI scoped registration. No migration (schema sufficient),
-  no HTTP. Tests: unit ×19 (worked examples, caps, rejection, exposure,
-  Paid case, replay, permission/branch denial, void rules, allocate-after-
-  credit) + integration ×3. Gate: single `test-all.sh` 1317/1317.
-  Leak dry-run at INC2 close: COUNT=1 PlatRate (dropped later under separate
-  approval in FIN-HTTP final step — see below).
-- FIN-HTTP INC1 complete (2026-12-15; plan `d710ce9`): B-12 Option B AR HTTP
-  reads. `CustomerInvoiceQueryService` + `ICustomerInvoiceQuery` contract
-  (list filters customerId/status/branchId; detail with lines + coverage,
-  FIN-CALC-14); endpoints `GET /api/v1/finance/customer-invoices[/{id}]`
-  (`finance.customerinvoice.read`, CompanyAdmin-only); new codes
-  `finance.customerinvoice.read`/`finance.customercreditnote.read` +
-  Host `FinanceArSeed` (all 8 AR codes, CompanyAdministrator-only; command
-  codes previously unseeded). Auth-matrix +2 rows; HTTP tests
-  `FinanceArHttpTests` (real Host; Finance migrations applied to throwaway
-  clone only — template predates file-only AR migrations). No migration.
-  Gate: single `test-all.sh` 1330/1330. INC2 (payments) next.
-- FIN-HTTP INC2 complete (2026-12-15): payment endpoints over
-  `CustomerPaymentService` — `POST /customer-payments` (FIN-030 record,
-  `finance.payment.record`; recordingBranchId required in body per FIN-046),
-  `POST /customer-payments/{id}/allocations` (FIN-030/FIN-047,
-  `finance.payment.allocate`; cross-branch → service 409 without
-  `cross_branch`), `POST .../reverse` (FIN-030 AR reversal, reversedBy = caller
-  identity). Idempotency-Key mandatory on all POSTs. HTTP tests ×5
-  (happy record→allocate→PartiallyPaid, replay, missing-key 400, reverse
-  idempotent, FIN-047 cross-branch 409) + matrix +3 rows. Note: omitted
-  paymentDate defaults to UtcNow per request — idempotent retries must
-  resend the same date (payload hash). Gate: single `test-all.sh` 1344/1344.
-  INC3 (credit notes) next.
-- FIN-HTTP INC3 complete (2026-12-15): credit-note endpoints over
-  `CustomerCreditNoteService` + new `CustomerCreditNoteQueryService` —
-  `POST /customer-credit-notes` (create Draft),
-  `POST .../{id}/apply` (FIN-CALC-13 caps, Paid flip),
-  `POST .../{id}/void` (blocked when it would reopen Paid),
-  `GET /customer-credit-notes` (filters customerInvoiceId/customerId/status)
-  + `GET .../{id}` (foreign → 404 BRN-012). Permissions
-  finance.creditnote.create/apply/void + finance.customercreditnote.read
-  (CompanyAdmin-only). HTTP tests ×5 (create→apply→Paid flow,
-  void-after-Paid 409, over-balance 409, get/list + foreign 404,
-  missing-key 400) + query integration ×3 + matrix +5 rows. No migration.
-  Gate: single `test-all.sh` 1367/1367. FIN-HTTP slice closed; final leak
-  check + approved PlatRate drop executed at slice close (see final report).
-- Migrations: all apply from scratch (`AllMigrationsApplyFromScratchTests` 1/1)
-  AND applied to the dev DB 2026-12-16 (34 migrations this session, 49 total;
-  backup `~/backups/SupplyForge-pre-migration-20261216.bak`). Previously
-  approval-tracked file-only pending (10, now applied):
-  `platform/A1_IdempotencyKeyExpiresAt` · `finance/B1InvoiceGenerationAwaitingInvoice` ·
-  `sales/SalesLineChosenWarehouse` · `fulfillment/A4InitialFulfillment` ·
-  `inventory/ReservationPickTransition` · `shipping/A4B2ShipmentsTracking` ·
-  `finance/FIN020CustomerInvoiceSchema` (FIN-020 INC1, 2026-12-14) ·
-  `finance/FIN020DispatchedAtSnapshotTotals` + `masterdata/FIN020CustomerPaymentTerm`
-  (FIN-020 INC3/D5, 2026-12-15) · `finance/FIN025CustomerCreditNote`
-  (FIN-025 INC1, 2026-12-15).
-  All 49 migrations applied to dev DB 2026-12-16; 0 pending across all 10
-  contexts. Previously approval-tracked file-only pending (10, now applied):
-- Next action: owner to open PR from `fix/d14-inert-by-default` → `main`
-  (body ready in `docs/PR-BODY.md`; gh unavailable on this machine, CI
-  status unverified here) and merge per `docs/MERGE-READINESS.md`.
-  Next slice per owner (B3 prerequisites candidate). Owner review of SHIP-1
-  agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs
-  except overdue sweep, Delivered-only-with-proof, 7-day SHP-023 window)
-  still open.
-  Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine),
-  B-12 (HTTP permission matrix), next-slice decisions.
-  ADR-013/ADR-014 Accepted 2026-12-14. Merge to main not approved.
+- Last refreshed: 2026-12-19 (Group A defect fixes + FIN-036 regression test committed on fix/defects-a; gate green; awaiting push/PR approval).
+- Active agent: none.
+- Main repo branch `fix/d14-inert-by-default` at `21d0aff`, clean (0 uncommitted). Worktree `../SupplyForge-A` is on `fix/defects-a` at `31ae4fa` (3 commits ahead of 21d0aff).
+- Commits on `fix/defects-a`:
+  - `56d54e0` fix: FUL-IDEM-04 (FulfillmentService.CreateClaim/PackDispatch/Pick hashing + load-before-claim), INB-037/040/041 (SupplierReturnService source-line validation), PLT-SEC-10 (PermissionResolver IsActive gate), FIN-036 (InvoiceGenerationService IsFinalDispatchForLineAsync hunk only — `gen.Id != generation.Id` exclusion).
+  - `99d0892` test: PLT-SEC-10 inactive user permissions (PLT_SEC_10_InactiveUserTests).
+  - `31ae4fa` test: FIN-036 rounding remainder regression sequential (FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression). NOTE: passes on both old and new IsFinalDispatchForLineAsync (algebraically equivalent for sequential execution); guards rounding-remainder behavior only, does NOT prove the FIN-036 race.
+- FIN-036 hunk verified to contain ONLY the IsFinalDispatchForLineAsync change (no IOutbox, no InvoiceGenerationFailed, no AttemptNumber).
+- Build: 0 errors (16 pre-existing NU1903 warnings); `dotnet format --verify-no-changes` exit 0.
+- Full gate (`scripts/test-all.sh`, single invocation, 18 projects): **1374/1374, EXIT=0** (final run on fix/defects-a). Touched-project run: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0 — all exit 0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
+- Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement, Inbound module), not merged to `main`.
+- Branch `wip/checkpoint-2026-12-08`: at `1c4656d`.
+- Next action: owner to approve push of `fix/defects-a` → origin, then ff-only merge `fix/d14-inert-by-default` ← `fix/defects-a` (ff-only required; if not possible, STOP) and push `fix/d14-inert-by-default`. PR body in `docs/PR-BODY.md` (gh unavailable locally; CI status unverified). Merge to main NOT approved.
+- Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine), B-12 (HTTP permission matrix), next-slice decisions. ADR-013/ADR-014 Accepted 2026-12-14.
+
+### B3 Reporting — NOT on this branch
+- B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).
+- B3 D1–D11 are still unapproved (planning only). `docs/B3-PLAN.md` (on wip branch): "Planning only — no code changes. Awaiting owner approval before implementation." `docs/B3-IMPLEMENTATION-REPORT.md` (on wip branch) is UNRELIABLE: claims 4 migrations (actual: 2 — `20261217015630_B3InventoryVersionColumn`, `20261217015803_B3InitialReporting`) and a `PaymentReceived` publisher that does not exist (events are StockBalanceState/ProductCostState/StockMovementPosted/StockSnapshotPosted/InvoiceGenerationFailed/InvoiceIssued); claims integration tests cannot run because migrations are file-only — false for the dev DB, where both B3 migrations are applied.
+- B3 code (ReservationService, StockMovementPoster, Version properties, Reporting module, Host DI, both B3 migrations) is NOT on fix/defects-a and NOT in this PR.
+
+### Dev-DB drift (read-only findings, no restore/cleanup without owner decision)
+- Dev DB `__EFMigrationsHistory` (all contexts): 51 migrations applied. fix/d14 / fix/defects-a source: 49 migrations. Dev DB is AHEAD by exactly 2 — both B3 migrations (`inventory.20261217015630_B3InventoryVersionColumn`, `reporting.20261217015803_B3InitialReporting`). Applied by an unidentified actor after the 2026-12-16 authorization; no `dotnet ef database update` in shell history (`~/.bash_history`); pre-migration backup `~/backups/SupplyForge-pre-migration-20261216.bak` (2026-12-16 05:34) exists; docs commits `afdf958` / `ba2eea0` record "dev-DB migrations applied 2026-12-16".
+- Version columns (INFORMATION_SCHEMA): `inventory.ProductCost.Version` = `int NO ((0))`; `inventory.StockBalance.Version` = `int NO ((0))` — NOT NULL, default ((0)). Migration file declares `nullable: false, defaultValue: 0` for both → **DB matches migration**. Designer confirms `b.Property<int>("Version").IsConcurrencyToken().HasColumnType("int")` on both.
+- Row counts: StockBalance = 0 rows, ProductCost = 0 rows (Version IS NULL = 0). Reporting schema tables (`ExecutiveDashboard`, `InvoiceGenerationSummary`, `ReportMetadata`, `StockLevel`, `StockMovementHistory`) = 0 rows each; `reporting.__EFMigrationsHistory` = 1 row (B3InitialReporting).
+- `sys.dm_exec_sessions`: only current sqlcmd session + CEIP; no dotnet/EF session → no last-write evidence for who applied the B3 migrations. No restore, no cleanup without a separate owner decision.
 
 ### Branch cleanup recovery table (2026-12-16)
 
