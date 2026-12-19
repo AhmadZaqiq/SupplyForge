@@ -1043,4 +1043,60 @@ public sealed class InvoiceGenerationServiceTests
     }
 
     #endregion
+
+    #region FIN-036: final-partial rounding remainder exclusion
+
+    /// <summary>
+    /// FIN-036: two partial dispatches on one sales-order line with a rounding
+    /// remainder. The final partial absorbs the residual so that the sum of
+    /// invoice net amounts equals the sales-order net. The current generation
+    /// is excluded from the "already invoiced" sum when deciding whether it is
+    /// final (gen.Id != generation.Id).
+    ///
+    /// NOTE: this test passes on both the old and the new
+    /// IsFinalDispatchForLineAsync. For sequential execution they are
+    /// algebraically equivalent (old: dispatchedTotal >= qty includes the
+    /// current generation; new: priorDispatched + currentQty >= qty excludes
+    /// it then adds it back), so this regression test guards the
+    /// rounding-remainder behaviour only — it does NOT prove the FIN-036
+    /// race and does not distinguish old vs new logic.
+    /// Requirement IDs are included in every test name (NFR-051).
+    /// </summary>
+    [Fact]
+    public async Task FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var salesOrderLineId = Guid.NewGuid();
+        var salesOrderId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+        var dispatchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+
+        // Dispatch 1: 1 of 2 units — not final, no remainder absorption.
+        var gen1Id = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), salesOrderId, customerId,
+            [new DispatchLineSnapshot(salesOrderLineId, Guid.NewGuid(), 1m, 33.335m, 0m, 8.25m,
+                SalesOrderQty: 2m, SalesOrderNetAmount: 66.67m, SalesOrderTaxAmount: 5.50m, SalesOrderTotalAmount: 72.17m)],
+            dispatchedAt);
+        await service.ProcessGenerationAsync(gen1Id);
+
+        // Dispatch 2: final 1 of 2 units — absorbs the rounding remainder.
+        var gen2Id = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), salesOrderId, customerId,
+            [new DispatchLineSnapshot(salesOrderLineId, Guid.NewGuid(), 1m, 33.335m, 0m, 8.25m,
+                SalesOrderQty: 2m, SalesOrderNetAmount: 66.67m, SalesOrderTaxAmount: 5.50m, SalesOrderTotalAmount: 72.17m)],
+            dispatchedAt);
+        await service.ProcessGenerationAsync(gen2Id);
+
+        var lines = await db.CustomerInvoiceLines.OrderBy(l => l.NetAmount).ToListAsync();
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(66.67m, lines.Sum(l => l.NetAmount));   // Σ invoice nets = SO net
+    }
+
+    #endregion
+
 }
