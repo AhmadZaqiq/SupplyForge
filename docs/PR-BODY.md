@@ -9,8 +9,8 @@
 ## Summary
 
 This PR contains **only** Group A defect fixes plus two regression tests,
-committed locally on `fix/defects-a` (3 commits ahead of `fix/d14-inert-by-default`
-at `21d0aff`), then ff-only merged into `fix/d14-inert-by-default`:
+committed locally on `fix/defects-a` (4 commits), ff-only merged into
+`fix/d14-inert-by-default`, and both branches pushed to origin:
 
 - `56d54e0` fix: FUL-IDEM-04 (FulfillmentService.CreateClaim/PackDispatch/Pick hashing + load-before-claim),
   INB-037/040/041 (SupplierReturnService source-line validation),
@@ -20,6 +20,7 @@ at `21d0aff`), then ff-only merged into `fix/d14-inert-by-default`:
 - `99d0892` test: PLT-SEC-10 inactive user permissions (`PLT_SEC_10_InactiveUserTests`).
 - `31ae4fa` test: FIN-036 rounding remainder regression sequential
   (`FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression`).
+- `2512e3c` docs: refresh HANDOFF §2 and PR-BODY for fix/defects-a (Group A + FIN-036 regression test).
 
 ### What this PR does NOT contain
 - **No B3 Reporting code.** B3 lives only on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`; bundle `~/backups/SupplyForge-b3-snapshot-20261219.bundle`). B3 D1–D11 are still unapproved (planning only).
@@ -29,7 +30,7 @@ at `21d0aff`), then ff-only merged into `fix/d14-inert-by-default`:
 
 ## Tests
 
-- Full local gate (`scripts/test-all.sh`, single invocation): **1374/1374, 18 projects, EXIT=0** on final `fix/defects-a` tip (`31ae4fa`). Touched projects green: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
+- Full local gate (`scripts/test-all.sh`, single invocation): **1374/1374, 18 projects, EXIT=0** on final tip `2512e3c` (`fix/d14-inert-by-default`, pushed to origin). Touched projects green: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
 - `dotnet build`: 0 errors (16 pre-existing NU1903 warnings). `dotnet format --verify-no-changes`: exit 0.
 
 ## Migrations

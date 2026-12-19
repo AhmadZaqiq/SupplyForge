@@ -309,7 +309,7 @@ The host seeds the permission catalogue and system role bundles at startup (idem
 
 ### 5. Migrations (owner approval required)
 
-Migrations change module-owned schema and require owner approval before running. All 49 migrations across 10 contexts were applied to the dev database on 2026-12-16 (per-context history in `docs/MIGRATION-APPLY-READINESS.md`). Pending: 0. When applying to other environments:
+Migrations change module-owned schema and require owner approval before running. All 49 migrations across 10 contexts were applied to the dev database on 2026-12-16 (per-context history in `docs/MIGRATION-APPLY-READINESS.md`). A later read-only check found the dev DB at **51 migrations** — 2 more than this branch's 49 — the extra 2 being the B3 migrations (`20261217015630_B3InventoryVersionColumn`, `20261217015803_B3InitialReporting`) applied by an unidentified actor after the 2026-12-16 authorization. Pending relative to this branch: 0; unexplained dev-DB drift: 2 (B3). When applying to other environments:
 
 ```bash
 dotnet ef database update --project <module> --startup-project src/Host/SupplyForge.Host
@@ -327,7 +327,7 @@ Integration tests for Inventory create and drop throwaway SQL Server databases p
 
 ## Verification Results (full gate, 2026-12-16 post-migration)
 
-All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Total **1367/1367 passed**, EXIT=0, zero Failed.
+All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Total **1374/1374 passed**, EXIT=0, zero Failed.
 
 | Check | Result |
 |-------|--------|
@@ -335,14 +335,14 @@ All 18 test projects run **sequentially** via a single `scripts/test-all.sh` inv
 | Unit tests (8 projects) | 542/542 passed (Inventory 49, PlatformCore 83, MasterData 24, Procurement 57, Inbound 75, Finance 231, Sales 12, Shipping 11) |
 | ArchitectureTests | 22/22 passed |
 | Integration tests (10 projects) | 825/825 passed (Architecture 22, Inventory 194, PlatformCore 300, MasterData 58, Procurement 20, Inbound 37, Finance 113, Sales 34, Shipping 25, Fulfillment 22) |
-| Full gate (`scripts/test-all.sh`, single invocation) | 1367/1367, 18 projects, EXIT=0 |
+| Full gate (`scripts/test-all.sh`, single invocation) | 1374/1374, 18 projects, EXIT=0 |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations from scratch (NFR-050) | All 10 contexts apply on an empty DB |
-| Migrations applied to dev DB | All 49 applied 2026-12-16; 0 pending |
+| Migrations applied to dev DB | 49 applied 2026-12-16; dev DB now at 51 (2 unexplained B3 migrations) |
 
 ## Migration Status
 
-All 49 migrations across 10 contexts are applied to the dev database (2026-12-16); 0 pending. Per-context history and table counts are in `docs/MIGRATION-APPLY-READINESS.md` §1b.
+All 49 migrations across 10 contexts are applied to the dev database (2026-12-16); a later read-only check found 51 total (2 unexplained B3 migrations). Per-context history and table counts are in `docs/MIGRATION-APPLY-READINESS.md` §1b.
 
 ## CI/CD Status
 

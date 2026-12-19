@@ -185,3 +185,16 @@ Verify after each step with the §1 history SELECTs (pending = 0, §1b).
 RESTORE VERIFYONLY valid). Per-context applied == disk migrations, pending
 = 0 (§1b). Post-apply full gate 1367/1367 EXIT=0. Base tables: 96 across
 9 schemas (Reporting 0). No pending migrations remain.
+
+## Drift note (added 2026-12-19, read-only check)
+A later read-only `SELECT MigrationId` from every schema's
+`__EFMigrationsHistory` found **51 migrations applied on the dev DB**, 2
+more than this branch's 49 source migrations. The extra 2 are the B3
+migrations (`inventory.20261217015630_B3InventoryVersionColumn`,
+`reporting.20261217015803_B3InitialReporting`), applied by an unidentified
+actor after the 2026-12-16 authorization. No `dotnet ef database update`
+was found in shell history (`~/.bash_history`); no restore/cleanup has been
+performed. Pre-migration backup `~/backups/SupplyForge-pre-migration-20261216.bak`
+(2026-12-16 05:34) exists. Version columns on `inventory.StockBalance` and
+`inventory.ProductCost` match the migration (`int NOT NULL DEFAULT 0`);
+reporting schema tables are empty (0 rows each).
