@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SupplyForge.Reporting\SupplyForge.Reporting.csproj" />
+    <ProjectReference Include="..\SupplyForge.Reporting.Contracts\SupplyForge.Reporting.Contracts.csproj" />
+    <ProjectReference Include="../../../Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
+    <ProjectReference Include="../../Integrations/SupplyForge.Integrations.Infrastructure/SupplyForge.Integrations.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>

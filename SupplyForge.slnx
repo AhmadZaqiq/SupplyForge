@@ -40,6 +40,11 @@
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore.Infrastructure/SupplyForge.PlatformCore.Infrastructure.csproj" />
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore/SupplyForge.PlatformCore.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Reporting/">
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting.Contracts/SupplyForge.Reporting.Contracts.csproj" />
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting.Infrastructure/SupplyForge.Reporting.Infrastructure.csproj" />
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting/SupplyForge.Reporting.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Sales/">
     <Project Path="src/Modules/Sales/SupplyForge.Sales.Contracts/SupplyForge.Sales.Contracts.csproj" />
     <Project Path="src/Modules/Sales/SupplyForge.Sales/SupplyForge.Sales.csproj" />

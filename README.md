@@ -346,17 +346,17 @@ All 49 migrations across 10 contexts are applied to the dev database (2026-12-16
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` runs all 13 test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance)
+- `.github/workflows/ci.yml` runs all 18 test projects sequentially against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping), architecture, and integration (same 8 modules plus Fulfillment)
 
 ## Testing Strategy
 
 | Test Type | Project | Database | Requirement IDs in names |
 |-----------|---------|----------|-------------------------|
-| Unit | `tests/Inventory.UnitTests/` | None (pure domain logic) | Yes (NFR-051) |
-| Integration | `tests/Inventory.IntegrationTests/` | Throwaway SQL Server per run | Yes (NFR-051) |
+| Unit | `tests/*UnitTests/` (8 projects: Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping) | None (pure domain logic) | Yes (NFR-051) |
+| Integration | `tests/*IntegrationTests/` (9 projects: Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping, Fulfillment) | Throwaway SQL Server per run (PlatformCore uses shared dev DB) | Yes (NFR-051) |
 | Architecture | `tests/ArchitectureTests/` | None | Dependency direction rules |
 
-For sequential test execution (avoids SQL Server contention from concurrent integration projects), use `scripts/test-all.sh` (see `scripts/README.md` §4).
+All 18 test projects run sequentially via `scripts/test-all.sh` (see `scripts/README.md` §4).
 
 Requirement IDs are included in test names (NFR-051). Unit tests cover pure domain logic with no database. Integration tests use throwaway SQL Server databases per run for Inventory, or the shared dev database for PlatformCore. Architecture tests enforce dependency direction and module boundary rules.
 
@@ -390,9 +390,9 @@ No license file exists in this repository. This is a portfolio project, not a ce
 
 - **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B on branch `fix/plt-032-failclosed`; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance. Do NOT proceed to PRC-003/004 or A2-2 without ADR-007 acceptance.
 - MD-003 (Employee directory) placement undecided
-- Q-C (`IsCompanyWide` migration) dev DB application status unverified
+- Q-C (`IsCompanyWide` migration `A1_UserIsCompanyWide`) applied to dev DB 2026-12-16 (platform 5/5 per `docs/MIGRATION-APPLY-READINESS.md`)
 - **Inventory.IntegrationTests (INV_032, StockMovementHistoryTests):** status is **UNKNOWN** until CI runs against real SQL Server. `INV_032_TransferShortfall_Adjustment_AuditOnly_NoMovements` failed locally with "Only Approved transfers can be shipped"; `StockMovementHistoryTests.INV_013_History_*` failures could not be verified locally. Do not claim pre-existing or regression until CI results are available. SQL Server was unavailable locally (Docker daemon not running, port 1433 not listening).
-- No migrations applied to the shared development database
+- All 49 migrations across 10 contexts applied to dev DB 2026-12-16; 0 pending (see `docs/MIGRATION-APPLY-READINESS.md`)
 
 ## Disclaimer
 

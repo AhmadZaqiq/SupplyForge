@@ -49,19 +49,22 @@ public sealed class SupplierReturnServiceTests
             supplierReturn);
     }
 
-    private static (Guid BranchId, Guid WarehouseId, Guid LineId) SeedReceiptLine(InboundDbContext db)
+    private static (Guid BranchId, Guid WarehouseId, Guid LineId, Guid ProductId, Guid SupplierId, decimal UnitCost) SeedReceiptLine(InboundDbContext db)
     {
         var branchId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var grId = Guid.NewGuid();
         var lineId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var unitCost = 5m;
 
         var gr = new GoodsReceipt
         {
             Id = grId,
             BranchId = branchId,
             Status = GoodsReceiptStatus.Completed,
-            SupplierId = Guid.NewGuid(),
+            SupplierId = supplierId,
             WarehouseId = warehouseId,
             DeliveredAt = DateTimeOffset.UtcNow,
         };
@@ -69,18 +72,18 @@ public sealed class SupplierReturnServiceTests
         {
             Id = lineId,
             GoodsReceiptId = grId,
-            ProductId = Guid.NewGuid(),
+            ProductId = productId,
             ReceivedQty = 10m,
             RejectedQty = 2m,
             AcceptedQty = 8m,
             InspectedQty = 10m,
-            UnitCost = 5m,
+            UnitCost = unitCost,
             LocationId = Guid.NewGuid(),
             Unit = "ea",
         });
         db.GoodsReceipts.Add(gr);
         db.SaveChanges();
-        return (branchId, warehouseId, lineId);
+        return (branchId, warehouseId, lineId, productId, supplierId, unitCost);
     }
 
     #region Fakes
@@ -206,7 +209,7 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CreateReturn_Draft_WithLines()
     {
         using var db = NewContext();
-        var (branchId, warehouseId, lineId) = SeedReceiptLine(db);
+        var (branchId, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var outbox = new FakeOutbox();
         var audit = new FakeAuditWriter();
@@ -214,10 +217,10 @@ public sealed class SupplierReturnServiceTests
         var service = BuildService(db, idempotency, outbox, audit, new FakeSessionFactory(), new FakeBranchGuard(), supplierReturn);
 
         var returnId = await service.CreateReturnAsync(
-            supplierId: Guid.NewGuid(),
+            supplierId: supplierId,
             warehouseId: warehouseId,
             reason: "damaged goods",
-            lines: new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 2m, Guid.NewGuid(), 5m) },
+            lines: new[] { new SupplierReturnLineInput(lineId, productId, 2m, Guid.NewGuid(), unitCost) },
             idempotencyKey: "key-create-1");
 
         var ret = await db.SupplierReturns.Include(r => r.Lines).FirstAsync(r => r.Id == returnId);
@@ -233,12 +236,11 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CreateReturn_IdempotentReplay_NoDuplicate()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var service = BuildService(db, idempotency, new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
-        var input = new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 2m, Guid.NewGuid(), 5m) };
-        var supplierId = Guid.NewGuid();
+        var input = new[] { new SupplierReturnLineInput(lineId, productId, 2m, Guid.NewGuid(), unitCost) };
         var id1 = await service.CreateReturnAsync(supplierId, warehouseId, "reason", input, "key-dup");
         var id2 = await service.CreateReturnAsync(supplierId, warehouseId, "reason", input, "key-dup");
 
@@ -250,40 +252,39 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CreateReturn_RejectsEmptyReason()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var service = BuildService(db, new FakeIdempotencyStore(), new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "", new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k"));
+            supplierId, warehouseId, "", new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k"));
     }
 
     [Fact]
     public async Task INB_040_CreateReturn_RejectsNonPositiveQuantity()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var service = BuildService(db, new FakeIdempotencyStore(), new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "reason", new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 0m, Guid.NewGuid(), 1m) }, "k"));
+            supplierId, warehouseId, "reason", new[] { new SupplierReturnLineInput(lineId, productId, 0m, Guid.NewGuid(), unitCost) }, "k"));
     }
 
     [Fact]
     public async Task INB_041_ShipReturn_PostsMovement_AndPublishesEvent()
     {
         using var db = NewContext();
-        var (branchId, warehouseId, lineId) = SeedReceiptLine(db);
+        var (branchId, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var outbox = new FakeOutbox();
         var audit = new FakeAuditWriter();
         var supplierReturn = new FakeSupplierReturnCommand();
         var service = BuildService(db, idempotency, outbox, audit, new FakeSessionFactory(), new FakeBranchGuard(), supplierReturn);
 
-        var productId = Guid.NewGuid();
         var locationId = Guid.NewGuid();
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "damaged",
-            new[] { new SupplierReturnLineInput(lineId, productId, 2m, locationId, 5m) }, "key-create");
+            supplierId, warehouseId, "damaged",
+            new[] { new SupplierReturnLineInput(lineId, productId, 2m, locationId, unitCost) }, "key-create");
 
         await service.ShipReturnAsync(returnId, "key-ship");
 
@@ -296,7 +297,7 @@ public sealed class SupplierReturnServiceTests
         Assert.Equal(locationId, posted.LocationId);
         Assert.Equal(branchId, posted.BranchId);
         Assert.Equal(2m, posted.Qty);
-        Assert.Equal(5m, posted.UnitCost);
+        Assert.Equal(unitCost, posted.UnitCost);
         Assert.Contains("SupplierReturnPosted", outbox.Events.Select(e => e.EventType));
         Assert.Contains("SupplierReturnShipped", audit.Actions);
     }
@@ -305,14 +306,14 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_041_ShipReturn_IdempotentReplay_NoDoublePost()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var supplierReturn = new FakeSupplierReturnCommand();
         var service = BuildService(db, idempotency, new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), supplierReturn);
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
 
         await service.ShipReturnAsync(returnId, "ship");
         await service.ShipReturnAsync(returnId, "ship");
@@ -324,13 +325,13 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_ShipReturn_RejectsAlreadyShipped()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var service = BuildService(db, idempotency, new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
         await service.ShipReturnAsync(returnId, "ship");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ShipReturnAsync(returnId, "ship-again"));
@@ -340,14 +341,14 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_ConfirmBySupplier_Shipped_ToConfirmed()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var idempotency = new FakeIdempotencyStore();
         var audit = new FakeAuditWriter();
         var service = BuildService(db, idempotency, new FakeOutbox(), audit, new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
         await service.ShipReturnAsync(returnId, "ship");
 
         await service.ConfirmBySupplierAsync(returnId, "confirm");
@@ -362,12 +363,12 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CloseReturn_Confirmed_ToClosed()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var service = BuildService(db, new FakeIdempotencyStore(), new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
         await service.ShipReturnAsync(returnId, "ship");
         await service.ConfirmBySupplierAsync(returnId, "confirm");
 
@@ -381,12 +382,12 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CancelReturn_Draft_ToCancelled()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var service = BuildService(db, new FakeIdempotencyStore(), new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
 
         await service.CancelReturnAsync(returnId, "cancel");
 
@@ -398,12 +399,12 @@ public sealed class SupplierReturnServiceTests
     public async Task INB_040_CancelReturn_RejectsShipped()
     {
         using var db = NewContext();
-        var (_, warehouseId, lineId) = SeedReceiptLine(db);
+        var (_, warehouseId, lineId, productId, supplierId, unitCost) = SeedReceiptLine(db);
         var service = BuildService(db, new FakeIdempotencyStore(), new FakeOutbox(), new FakeAuditWriter(), new FakeSessionFactory(), new FakeBranchGuard(), new FakeSupplierReturnCommand());
 
         var returnId = await service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
-            new[] { new SupplierReturnLineInput(lineId, Guid.NewGuid(), 1m, Guid.NewGuid(), 1m) }, "k1");
+            supplierId, warehouseId, "r",
+            new[] { new SupplierReturnLineInput(lineId, productId, 1m, Guid.NewGuid(), unitCost) }, "k1");
         await service.ShipReturnAsync(returnId, "ship");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.CancelReturnAsync(returnId, "cancel"));

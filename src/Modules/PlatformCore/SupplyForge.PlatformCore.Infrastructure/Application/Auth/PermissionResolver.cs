@@ -29,6 +29,16 @@ public sealed class PermissionResolver : IPermissionResolver
             return false;
         }
 
+        // User must be active to hold permissions
+        bool userActive = await _db.Users
+            .Where(u => u.Id == userId)
+            .Select(u => u.IsActive)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (!userActive)
+        {
+            return false;
+        }
+
         return await _db.UserRoles
             .Where(userRole => userRole.UserId == userId)
             .SelectMany(userRole => userRole.Role.RolePermissions)

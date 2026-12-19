@@ -105,6 +105,7 @@ public class InventoryDbContext : DbContext
             e.Property(x => x.OnHand).HasPrecision(18, 4);
             e.Property(x => x.Reserved).HasPrecision(18, 4);
             e.Property(x => x.RowVersion).IsRowVersion();
+            e.Property(x => x.Version).IsConcurrencyToken();
         });
 
         // D-14: Reservation ledger (INV-020…026)
@@ -157,6 +158,7 @@ public class InventoryDbContext : DbContext
             e.Property(x => x.AvgCost).HasPrecision(18, 8);
             e.Property(x => x.QtyOnHand).HasPrecision(18, 4);
             e.Property(x => x.RowVersion).IsRowVersion();
+            e.Property(x => x.Version).IsConcurrencyToken();
         });
 
         // Branch scope filter: StockBalance/StockMovement/ProductCost carry WarehouseId directly.

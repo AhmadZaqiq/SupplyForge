@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Fulfillment;
 using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Fulfillment.Infrastructure;
+using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.Integrations.Infrastructure.Data;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -246,5 +247,54 @@ public sealed class FulfillmentPackDispatchIntegrationTests : IAsyncLifetime
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.DispatchAsync(orderId, null, "carrier-disp", carrierId: Guid.NewGuid()));
         Assert.Contains("FUL-030", ex.Message);
+    }
+
+    [Fact]
+    public async Task FUL_IDEM_04_Dispatch_PayloadMismatch_Throws()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, _, _) = await CreatePickedAsync(scope, 5, "idem-disp");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+        var query = scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>();
+        var soLineId = (await query.GetOrderAsync(orderId))!.Lines.Single().SalesOrderLineId;
+
+        await service.CreatePackageAsync(orderId,
+            [new FulfillmentService.PackageLineInput(soLineId, 5m)], "idem-disp-pack");
+
+        // First dispatch succeeds
+        var dispatchId1 = await service.DispatchAsync(orderId, null, "idem-disp-key", carrierId: _fx.CarrierId);
+
+        // Replay with SAME key but DIFFERENT payload (different carrier) must throw PayloadMismatch
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.DispatchAsync(orderId, null, "idem-disp-key", carrierId: Guid.NewGuid()));
+        Assert.Contains("Idempotency payload mismatch on dispatch (IDEM-04)", ex.Message);
+
+        // Verify no duplicate dispatch created
+        await using var db = new FulfillmentDbContext(_fx.FulfillmentOptions(), SystemBranchScope.Create());
+        Assert.Equal(1, await db.Dispatches.CountAsync(d => d.FulfillmentOrderId == orderId));
+    }
+
+    [Fact]
+    public async Task FUL_IDEM_04_CreatePackage_PayloadMismatch_Throws()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, _, _) = await CreatePickedAsync(scope, 5, "idem-pack");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+        var query = scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>();
+        var soLineId = (await query.GetOrderAsync(orderId))!.Lines.Single().SalesOrderLineId;
+
+        // First package creation succeeds
+        var packageId1 = await service.CreatePackageAsync(orderId,
+            [new FulfillmentService.PackageLineInput(soLineId, 5m)], "idem-pack-key");
+
+        // Replay with SAME key but DIFFERENT payload (different weight) must throw PayloadMismatch
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CreatePackageAsync(orderId,
+                [new FulfillmentService.PackageLineInput(soLineId, 5m)], "idem-pack-key", weightKg: 99m));
+        Assert.Contains("Idempotency payload mismatch on package create (IDEM-04)", ex.Message);
+
+        // Verify no duplicate package created
+        await using var db = new FulfillmentDbContext(_fx.FulfillmentOptions(), SystemBranchScope.Create());
+        Assert.Equal(1, await db.Packages.CountAsync(p => p.FulfillmentOrderId == orderId));
     }
 }

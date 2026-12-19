@@ -328,6 +328,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
                     b.HasKey("ProductId", "WarehouseId");
 
                     b.ToTable("ProductCost", "inventory");
@@ -484,6 +488,10 @@ namespace SupplyForge.Inventory.Infrastructure.Migrations
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
 
                     b.HasKey("ProductId", "WarehouseId", "LocationId");
 

@@ -76,7 +76,7 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
         await ThrowawayDatabase.DropAsync(_dbName);
     }
 
-    private async Task<(Guid BranchId, Guid WarehouseId, Guid LineId, Guid ProductId, Guid LocationId)> SeedReceiptLine()
+    private async Task<(Guid BranchId, Guid WarehouseId, Guid LineId, Guid ProductId, Guid LocationId, Guid SupplierId)> SeedReceiptLine()
     {
         var branchId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
@@ -84,13 +84,14 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
         var lineId = Guid.NewGuid();
         var productId = Guid.NewGuid();
         var locationId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
 
         var gr = new GoodsReceipt
         {
             Id = grId,
             BranchId = branchId,
             Status = GoodsReceiptStatus.Completed,
-            SupplierId = Guid.NewGuid(),
+            SupplierId = supplierId,
             WarehouseId = warehouseId,
             DeliveredAt = DateTimeOffset.UtcNow,
         };
@@ -109,16 +110,16 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
         });
         _db.GoodsReceipts.Add(gr);
         await _db.SaveChangesAsync();
-        return (branchId, warehouseId, lineId, productId, locationId);
+        return (branchId, warehouseId, lineId, productId, locationId, supplierId);
     }
 
     [Fact]
     public async Task INB_040_Integration_CreateReturn_PersistsDraft()
     {
-        var (_, warehouseId, lineId, productId, locationId) = await SeedReceiptLine();
+        var (_, warehouseId, lineId, productId, locationId, supplierId) = await SeedReceiptLine();
 
         var returnId = await _service.CreateReturnAsync(
-            supplierId: Guid.NewGuid(),
+            supplierId: supplierId,
             warehouseId: warehouseId,
             reason: "damaged",
             lines: new[] { new SupplierReturnLineInput(lineId, productId, 2m, locationId, 5m) },
@@ -134,10 +135,10 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task INB_041_Integration_ShipReturn_PostsMovement_AndPersistsShipped()
     {
-        var (branchId, warehouseId, lineId, productId, locationId) = await SeedReceiptLine();
+        var (branchId, warehouseId, lineId, productId, locationId, supplierId) = await SeedReceiptLine();
 
         var returnId = await _service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "damaged",
+            supplierId, warehouseId, "damaged",
             new[] { new SupplierReturnLineInput(lineId, productId, 2m, locationId, 5m) }, "key-create");
 
         await _service.ShipReturnAsync(returnId, "key-ship");
@@ -156,10 +157,10 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task INB_040_Integration_ConfirmAndClose_Lifecycle()
     {
-        var (_, warehouseId, lineId, productId, locationId) = await SeedReceiptLine();
+        var (_, warehouseId, lineId, productId, locationId, supplierId) = await SeedReceiptLine();
 
         var returnId = await _service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
+            supplierId, warehouseId, "r",
             new[] { new SupplierReturnLineInput(lineId, productId, 1m, locationId, 5m) }, "k1");
         await _service.ShipReturnAsync(returnId, "ship");
         await _service.ConfirmBySupplierAsync(returnId, "confirm");
@@ -173,10 +174,10 @@ public sealed class SupplierReturnIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task INB_040_Integration_CancelReturn_Draft()
     {
-        var (_, warehouseId, lineId, productId, locationId) = await SeedReceiptLine();
+        var (_, warehouseId, lineId, productId, locationId, supplierId) = await SeedReceiptLine();
 
         var returnId = await _service.CreateReturnAsync(
-            Guid.NewGuid(), warehouseId, "r",
+            supplierId, warehouseId, "r",
             new[] { new SupplierReturnLineInput(lineId, productId, 1m, locationId, 5m) }, "k1");
         await _service.CancelReturnAsync(returnId, "cancel");
 

@@ -1,5 +1,7 @@
 # NEXT-SLICE-PROPOSAL-2 — planning only (no code)
 
+**HISTORICAL** — prepared 2026-12-15 on branch `fix/d14-inert-by-default` @ `e98aeaf`. The state it describes is stale: FIN-025 INC1+INC2 complete, FIN-HTTP INC1–INC3 complete (B-12 AR done), all 49 migrations applied to dev DB 2026-12-16. This document is preserved as reference only; see `docs/HANDOFF.md` §2 for current state.
+
 Prepared 2026-12-15 on branch `fix/d14-inert-by-default` @ `e98aeaf`
 (= `origin/fix/d14-inert-by-default`, clean tree before this file).
 FIN-020 service layer closed: INC1 `5e12d1b`/`bfb4beb`, INC2 `29fbb39`/`03e8f5c`,

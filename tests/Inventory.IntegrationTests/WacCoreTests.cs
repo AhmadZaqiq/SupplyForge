@@ -64,7 +64,7 @@ public sealed class WacCoreTests : IAsyncLifetime
         _dbName = ThrowawayDatabase.NewName("WacTest");
         await ThrowawayDatabase.CreateAsync(_dbName);
 
-        // Apply migrations for all three modules
+        // Apply migrations for all four modules
         await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
         {
             await md.Database.MigrateAsync();
@@ -76,6 +76,10 @@ public sealed class WacCoreTests : IAsyncLifetime
         await using (var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
         {
             await inv.Database.MigrateAsync();
+        }
+        await using (var integ = new SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName)))
+        {
+            await integ.Database.MigrateAsync();
         }
 
         // Seed minimal master data: company, branches, product, warehouse, location
@@ -97,6 +101,9 @@ public sealed class WacCoreTests : IAsyncLifetime
         sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        sc.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox>(sp =>
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
         sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
         sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));

@@ -67,6 +67,10 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
         {
             await inv.Database.MigrateAsync();
         }
+        await using (var integ = new SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName)))
+        {
+            await integ.Database.MigrateAsync();
+        }
 
         await SeedAsync();
 
@@ -86,6 +90,9 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
         // D-14 flag ON for reservation integration tests (exercises INV-020…026).
         sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = true }));
+        sc.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox>(sp =>
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
         sc.AddScoped<StockMovementPoster>();
         sc.AddScoped<ReservationService>();
         sc.AddScoped<IReservationCommand>(sp => sp.GetRequiredService<ReservationService>());
@@ -105,11 +112,14 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
             sql.MigrationsHistoryTable("__EFMigrationsHistory", MasterDataDbContext.Schema)));
         sc.AddDbContext<InventoryDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory", InventoryDbContext.Schema)));
+        sc.AddDbContext<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext.Schema)));
 
         sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
             sp.GetRequiredService<PlatformCoreDbContext>(),
             sp.GetRequiredService<MasterDataDbContext>(),
-            sp.GetRequiredService<InventoryDbContext>()));
+            sp.GetRequiredService<InventoryDbContext>(),
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>()));
 
         _services = sc.BuildServiceProvider();
     }

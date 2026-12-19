@@ -165,4 +165,50 @@ public sealed class FulfillmentPickIntegrationTests : IAsyncLifetime
         Assert.Equal(3m, staging.OnHand);
         Assert.Equal(3m, staging.Reserved);
     }
+
+    [Fact]
+    public async Task FUL_IDEM_04_ConfirmPick_PayloadMismatch_Throws()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, lineId) = await CreateClaimedAsync(scope, 5, "idem-pick");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+
+        // First pick confirmation succeeds
+        await service.ConfirmPickAsync(orderId, lineId, 3m, null, "idem-pick-key",
+            scannedProductId: _fx.Product1Id, scannedLocationId: _fx.LocationA1Id);
+
+        // Replay with SAME key but DIFFERENT payload (different qty) must throw PayloadMismatch
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ConfirmPickAsync(orderId, lineId, 4m, null, "idem-pick-key",
+                scannedProductId: _fx.Product1Id, scannedLocationId: _fx.LocationA1Id));
+        Assert.Contains("Idempotency payload mismatch on pick confirmation (IDEM-04)", ex.Message);
+
+        // Verify pick not duplicated
+        var dto = await scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>().GetOrderAsync(orderId);
+        Assert.Equal(3m, dto!.Lines.Single().QtyPicked);
+    }
+
+    [Fact]
+    public async Task FUL_IDEM_04_ReturnPicked_PayloadMismatch_Throws()
+    {
+        using var scope = _fx.CreateScope(_fx.BranchScope(_fx.BranchId));
+        var (orderId, lineId) = await CreateClaimedAsync(scope, 5, "idem-ret");
+        var service = scope.ServiceProvider.GetRequiredService<FulfillmentService>();
+
+        // First pick confirmation
+        await service.ConfirmPickAsync(orderId, lineId, 5m, null, "pick-for-ret",
+            scannedProductId: _fx.Product1Id, scannedLocationId: _fx.LocationA1Id);
+
+        // First return succeeds
+        await service.ReturnPickedAsync(orderId, lineId, 2m, "idem-ret-key");
+
+        // Replay with SAME key but DIFFERENT payload (different qty) must throw PayloadMismatch
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ReturnPickedAsync(orderId, lineId, 3m, "idem-ret-key"));
+        Assert.Contains("Idempotency payload mismatch on picked return (IDEM-04)", ex.Message);
+
+        // Verify return not duplicated (only 2 returned, not 5)
+        var dto = await scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>().GetOrderAsync(orderId);
+        Assert.Equal(3m, dto!.Lines.Single().QtyPicked);
+    }
 }

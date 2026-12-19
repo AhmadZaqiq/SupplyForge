@@ -5,6 +5,7 @@
     <ProjectReference Include="..\SupplyForge.Inventory.Contracts\SupplyForge.Inventory.Contracts.csproj" />
     <ProjectReference Include="..\..\PlatformCore\SupplyForge.PlatformCore.Contracts\SupplyForge.PlatformCore.Contracts.csproj" />
     <ProjectReference Include="..\..\MasterData\SupplyForge.MasterData.Contracts\SupplyForge.MasterData.Contracts.csproj" />
+    <ProjectReference Include="..\..\Reporting\SupplyForge.Reporting.Contracts\SupplyForge.Reporting.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
   </ItemGroup>
 

@@ -7,6 +7,7 @@ public class ProductCost
     public decimal AvgCost { get; set; }
     public decimal QtyOnHand { get; set; }
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+    public int Version { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 

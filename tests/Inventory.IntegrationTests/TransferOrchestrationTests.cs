@@ -81,6 +81,10 @@ public sealed class TransferOrchestrationTests : IAsyncLifetime
         {
             await inv.Database.MigrateAsync();
         }
+        await using (var integ = new SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName)))
+        {
+            await integ.Database.MigrateAsync();
+        }
 
         await SeedMasterDataAsync();
 

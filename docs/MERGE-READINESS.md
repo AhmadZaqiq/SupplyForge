@@ -6,7 +6,7 @@
 ## Topology (linear — both fast-forwardable)
 
 ```
-main 4161e1f ──(+4)── plt 1c4656d ──(+68)── d14 daebb58
+main 4161e1f ──(+4)── plt 1c4656d ──(+69)── d14 21d0aff
 ```
 
 - `main` is ancestor of both (`merge-base` = `4161e1f` for both).
@@ -17,7 +17,7 @@ main 4161e1f ──(+4)── plt 1c4656d ──(+68)── d14 daebb58
   unique commits vs `fix/d14-inert-by-default` (proven via
   `git merge-base --is-ancestor` = exit 0 and `git log d14..<branch>` empty)
   and were deleted 2026-12-16; recovery SHAs recorded in `docs/HANDOFF.md`.
-- Counts: main..plt = 4 · plt..d14 = 68 · main..d14 = 72.
+- Counts: main..plt = 4 · plt..d14 = 69 · main..d14 = 73.
 
 The 4 plt commits: PLT-032 fail-closed fix + HANDOFF update, Inventory
 CI-fix, B1/B2 Finance + Procurement A2 + Inbound module (`1c4656d`).
@@ -27,7 +27,7 @@ CI-fix, B1/B2 Finance + Procurement A2 + Inbound module (`1c4656d`).
 | Merge | Command | Result |
 |---|---|---|
 | main ← plt | `git merge-tree --write-tree main fix/plt-032-failclosed` | exit 0, tree `283dd0a…` — **clean, no conflicts** (pure fast-forward) |
-| main ← d14 | `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `7c4ef8a5996031da78bd30ee17c5ce7f80d91284` — **clean, no conflicts** (pure fast-forward) |
+| main ← d14 | `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `7c4ef8a5996031da78bd30ee17c5ce7f80d91284` — **clean, no conflicts** (fast-forward to `21d0aff`) |
 
 No conflicted files expected in either direction because there is no
 divergence: every commit is reachable in order.

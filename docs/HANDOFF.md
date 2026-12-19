@@ -17,17 +17,20 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-16 (dev-DB migrations APPLIED; PR prepared via PR-BODY)
+- Last refreshed: 2026-12-18
 - Active agent: none
-- Current branch: `fix/d14-inert-by-default` — SHIP-1 commits PART 0 `5879cd6`,
-  plan `96d82ef`, INC1 `67d85db`, INC2 `4b99fd3`, INC3 `ba08599`, INC4 `a46f7ab`;
-  FIN-020: plan `d15c51a`, INC1 code `5e12d1b`, INC1 docs `bfb4beb`,
-  INC2 code `29fbb39`, INC2 docs `03e8f5c`, INC3 code `f7bae03`,
-  INC3 docs `c0a81d3`, INC4 code `ae60f02`, INC4 docs `e98aeaf` (== origin).
-  All FIN-020 migrations (INC1 `FIN020CustomerInvoiceSchema`, INC3
-  `FIN020DispatchedAtSnapshotTotals`, D5 `FIN020CustomerPaymentTerm`) applied
-  to dev DB 2026-12-16.
-- Last commit on `main`: `4161e1f` (not merged; `main` is 4 commits behind `1c4656d`)
+- Current branch: `fix/d14-inert-by-default`
+- B3 Reporting: implementation exists (Reporting module, StockMovementPoster changes, migrations) but Decision Register D1-D5 still pending owner approval — **conflict with B3-PLAN.md "Planning only"**. Do not extend B3 work without owner approval.
+- High-impact defects fixed this session (uncommitted):
+  1. FUL-IDEM-04 — Fulfillment idempotency hash includes all behavior-affecting inputs (CreateClaim, PackDispatch, Pick, PickedReturn)
+  2. INB-037/040/041 — Supplier return validation against source Goods Receipt line (supplier, warehouse, product, cost, branch)
+  3. PLT-SEC-10 — PermissionResolver checks User.IsActive before granting permissions
+  4. FIN-036 — Invoice rounding remainder race fixed (IsFinalDispatchForLineAsync excludes current generation)
+- All test suites verified:
+  - Unit: Architecture 22/22, Finance 231/231, PlatformCore 83/83, Inventory 49/49, Sales 12/12, Inbound 75/75, Procurement 57/57, MasterData 24/24, Shipping 11/11
+  - Integration: Fulfillment 26/26 (incl. 4 new FUL-IDEM-04 payload-mismatch tests), Inbound 37/37, Inventory 194/194, StockMovementPostingTests 42/42, WacCoreTests 27/27, ReservationDisabledTests 4/4, ReservationIntegrationTests 30/30, OpeningImportOrchestrationTests 7/7, TransferOrchestrationTests 32/32
+- Build: 0 errors (16 pre-existing NU1903 warnings); format clean (exit 0)
+- No commits, pushes, or migrations applied.
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement,
   Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: at `1c4656d` (from `fix/plt-032-failclosed` HEAD).
@@ -52,10 +55,23 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   FIN-020. Leak rule (owner 2026-12-14): `cleanup-throwaway-dbs.sh` dry-run
   only — never drop any database without explicit owner approval (two
   2026-12-14 throwaway leaks were dropped with `--apply` before this rule; none since).
-- Current focus: none active. SHIP-1 complete: P1A Shipping built
-  (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
+- Current focus: B3 Reporting (in progress) — StockMovementPoster now takes IDbSessionFactory + IOutbox; PostAsync begins ambient session if none exists; Reporting module with 4 consumers + version-guarded ConsumeAsync; StockMovementPostingTests 42/42 pass; Architecture 22/22; Inventory.Unit 49/49; format clean; build 0 errors. Awaiting owner approval before commit/push. Next: update docs/B3-IMPLEMENTATION-REPORT.md.
+- SHIP-1 complete: P1A Shipping built (SHP-001 Complete manual form; SHP-010…032 P1A Complete) consuming
   Fulfillment `ShipmentDispatched`; HTTP `/api/v1/shipping` (15 endpoints);
   evidence `docs/SHIP-1-PROGRESS.md`, plan `docs/SHIP-1-PLAN.md`.
+- B3 Reporting plan written (2026-12-16): `docs/B3-PLAN.md` (authoritative, replaces prior draft).
+  Canonical scope per `.kilo/plans/B3-LAST-BLOCKERS.md` D1–D5:
+  Included (P1B, conditional): RPT-001, RPT-002 (service-level branch scope), RPT-003
+  (period/warehouse/customer via identifiers; category NOT implementable — no CategoryId in events,
+  MOD-1 forbids MasterData reads), RPT-004 CSV (IF D4(a) HTTP endpoints approved), RPT-006
+  (IF D2(a) `InvoiceGenerationFailed` publisher approved), RPT-010 subset (warehouse-level stock
+  value + failure count, IF D3(b)), RPT-020 (warehouse-level stock level/value + movement history,
+  IF D1(a) `StockSnapshotPosted` bootstrap approved). Excluded: INB-043 (deferred beyond B3 per D5(b)),
+  category-level stock value, open PO/SO value, sales period, late shipments, overdue AR, AP due,
+  open alerts, gross margin, aging/slow/ABC, historical backfill, Reporting HTTP endpoints (pending D4).
+  Owner decisions D1–D11 pending before any implementation. No code changes; no migrations.
+  Verified: branch `fix/d14-inert-by-default`, HEAD `21d0aff`, tree clean, build 0 errors,
+  tests 1367/1367, dev-DB 49/49 migrations applied.
 - FIN-020-PLAN (2026-12-14, planning only): `docs/FIN-020-PLAN.md` — evidence
   per FIN-020…030, upstream-data gap check, 4 increments (schema/snapshot/
   generation+Failed+retry-key/allocation), owner decisions D1–D11 in plan §7.
@@ -112,8 +128,8 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (leftover from the aborted 2026-12-15 test run); dropped 2026-12-15 with
   explicit owner approval of exactly that one DB (dry-run COUNT=1 → apply → 0).
 - FIN-020 INC4 complete (2026-12-15; code `ae60f02` + this docs commit,
-  pushed; FIN-020 service layer closed — HTTP blocked by B-12, FIN-025
-  deferred):
+  pushed; FIN-020 service layer closed — HTTP AR done via FIN-HTTP INC1–3,
+  FIN-025 INC1+INC2 complete):
   `CustomerPaymentService.AllocateAsync` (FIN-030 allocation leg): allocates
   `UnallocatedAmount` to 1+ `CustomerInvoice`s; FIN-CALC-14 (Σ per invoice ≤
   open balance, credit-note term reserved 0 per D9) and FIN-CALC-15 (Σ ≤
@@ -205,8 +221,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   (FIN-025 INC1, 2026-12-15).
   All 49 migrations applied to dev DB 2026-12-16; 0 pending across all 10
   contexts. Previously approval-tracked file-only pending (10, now applied):
-- Next action: owner to open PR from `fix/d14-inert-by-default` → `main`
-  (body ready in `docs/PR-BODY.md`; gh unavailable on this machine, CI
+- Next action: owner to review and approve `docs/B3-PLAN.md` decisions D1–D11 (stock snapshot strategy,
+  `InvoiceGenerationFailed` publisher, RPT-010 scope, HTTP+permissions, INB-043 deferral, module creation,
+  event contracts, publisher changes, migration, no backfill, test project). Then owner to open PR from
+  `fix/d14-inert-by-default` → `main` (body ready in `docs/PR-BODY.md`; gh unavailable on this machine, CI
   status unverified here) and merge per `docs/MERGE-READINESS.md`.
   Next slice per owner (B3 prerequisites candidate). Owner review of SHIP-1
   agent defaults (permissions CompanyAdmin-only, Idempotency-Key on POSTs

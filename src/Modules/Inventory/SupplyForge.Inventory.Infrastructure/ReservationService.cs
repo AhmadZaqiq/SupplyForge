@@ -10,9 +10,11 @@ using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Contracts.Location;
 using SupplyForge.MasterData.Contracts.Warehouse;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Reporting.Contracts;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
+using SupplyForge.Shared.Outbox;
 
 namespace SupplyForge.Inventory.Infrastructure;
 
@@ -61,6 +63,7 @@ public sealed class ReservationService : IReservationCommand
     private readonly StockMovementPoster _poster;
     private readonly IServiceScopeFactory? _scopeFactory;
     private readonly ICurrentBranchScope? _currentBranchScope;
+    private readonly IOutbox _outbox;
 
     public ReservationService(
         InventoryDbContext db,
@@ -73,7 +76,8 @@ public sealed class ReservationService : IReservationCommand
         ILocationQuery locationQuery,
         StockMovementPoster poster,
         IServiceScopeFactory? scopeFactory = null,
-        ICurrentBranchScope? currentBranchScope = null)
+        ICurrentBranchScope? currentBranchScope = null,
+        IOutbox? outbox = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -86,6 +90,7 @@ public sealed class ReservationService : IReservationCommand
         _poster = poster;
         _scopeFactory = scopeFactory;
         _currentBranchScope = currentBranchScope;
+        _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
     }
 
     /// <summary>
@@ -188,7 +193,7 @@ public sealed class ReservationService : IReservationCommand
             ct);
 
         await _idempotency.CompleteAsync(key, JsonSerializer.Serialize(result), ct);
-        await _db.SaveChangesAsync(ct);
+        await PublishMutatedBalancesAsync(ct);
         await session.CommitAsync(ct);
         return result;
     }
@@ -421,7 +426,7 @@ public sealed class ReservationService : IReservationCommand
             ct);
 
         await _idempotency.CompleteAsync(key, null, ct);
-        await _db.SaveChangesAsync(ct);
+        await PublishMutatedBalancesAsync(ct);
         await session.CommitAsync(ct);
     }
 
@@ -583,7 +588,7 @@ public sealed class ReservationService : IReservationCommand
                 reservation, reservation.PickedQty, "SalesOrder", salesOrderId, key, hash, ct);
         }
 
-        await _db.SaveChangesAsync(ct);
+        await PublishMutatedBalancesAsync(ct);
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -685,7 +690,7 @@ public sealed class ReservationService : IReservationCommand
                 SourceDocumentType = "SalesOrder",
                 SourceDocumentId = command.SalesOrderId,
                 CreatedAt = now,
-            }, $"{key}:out", hash, consumeReservation: true, ct);
+            }, $"{key}:out", hash, consumeReservation: true, publishReportingEvents: false, ct: ct);
 
             await _poster.PostAsync(new StockMovement
             {
@@ -698,7 +703,11 @@ public sealed class ReservationService : IReservationCommand
                 SourceDocumentType = "SalesOrder",
                 SourceDocumentId = command.SalesOrderId,
                 CreatedAt = now,
-            }, $"{key}:in", hash, consumeReservation: false, ct);
+            }, $"{key}:in", hash, consumeReservation: false, publishReportingEvents: false, ct: ct);
+
+            // Flush the ambient transaction so the staging balance is visible to
+            // the subsequent LockBalanceAsync raw-SQL query (same transaction).
+            await _db.SaveChangesAsync(ct);
 
             StockBalance staging = await LockBalanceAsync(
                 reservation.ProductId, reservation.WarehouseId, command.StagingLocationId, ct)
@@ -737,12 +746,18 @@ public sealed class ReservationService : IReservationCommand
         }
 
         reservation.Status = RecomputeStatus(reservation);
+
+        // Persist the backorder so BackorderAllocator can see it (same TXN).
         await _db.SaveChangesAsync(ct);
 
         if (command.QtyToBackorder > 0m)
         {
             await BackorderAllocator.AllocateAsync(_db, _locationQuery, reservation.ProductId, reservation.WarehouseId, ct);
-            await _db.SaveChangesAsync(ct);
+            await PublishMutatedBalancesAsync(ct);
+        }
+        else
+        {
+            await PublishMutatedBalancesAsync(ct);
         }
 
         await _audit.WriteAsync(
@@ -826,7 +841,7 @@ public sealed class ReservationService : IReservationCommand
             SourceDocumentType = "SalesOrder",
             SourceDocumentId = salesOrderId,
             CreatedAt = now,
-        }, $"{key}:in", hash, consumeReservation: false, ct);
+        }, $"{key}:in", hash, consumeReservation: false, publishReportingEvents: false, ct: ct);
 
         staging.Reserved -= qty;
         storage.Reserved += qty;
@@ -844,11 +859,11 @@ public sealed class ReservationService : IReservationCommand
             SourceDocumentType = "SalesOrder",
             SourceDocumentId = salesOrderId,
             CreatedAt = now,
-        }, $"{key}:out", hash, consumeReservation: true, ct);
+        }, $"{key}:out", hash, consumeReservation: true, publishReportingEvents: false, ct: ct);
 
         reservation.PickedQty -= qty;
         reservation.Status = RecomputeStatus(reservation);
-        await _db.SaveChangesAsync(ct);
+        await PublishMutatedBalancesAsync(ct);
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -892,7 +907,7 @@ public sealed class ReservationService : IReservationCommand
 
         Reservation reservation = await LoadActiveReservationAsync(salesOrderId, salesOrderLineId, ct);
         await ConsumePickedCoreAsync(reservation, qty, "Dispatch", dispatchId, key, hash, ct);
-        await _db.SaveChangesAsync(ct);
+        await PublishMutatedBalancesAsync(ct);
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -963,7 +978,7 @@ public sealed class ReservationService : IReservationCommand
             SourceDocumentType = sourceDocumentType,
             SourceDocumentId = sourceDocumentId,
             CreatedAt = DateTimeOffset.UtcNow,
-        }, $"{key}:{reservation.Id}", hash, consumeReservation: true, ct);
+        }, $"{key}:{reservation.Id}", hash, consumeReservation: true, publishReportingEvents: false, ct: ct);
     }
 
     private async Task<Reservation> LoadActiveReservationAsync(
@@ -1237,5 +1252,143 @@ public sealed class ReservationService : IReservationCommand
         }
         byte[] bytes = Encoding.UTF8.GetBytes(sb.ToString());
         return Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    /// <summary>
+    /// Increments Version on every currently-modified tracked StockBalance and
+    /// ProductCost before SaveChangesAsync, then publishes state events after
+    /// SaveChangesAsync. Saves ALL pending changes (including StockMovement
+    /// additions left unsaved by the poster when publishReportingEvents=false).
+    /// Call this pattern at the end of each *OnceAsync method.
+    /// </summary>
+    private async Task PublishMutatedBalancesAsync(CancellationToken ct)
+    {
+        var mutatedBalances = _db.ChangeTracker.Entries<StockBalance>()
+            .Where(e => e.State == EntityState.Modified)
+            .Select(e => e.Entity)
+            .ToList();
+
+        var mutatedCosts = _db.ChangeTracker.Entries<ProductCost>()
+            .Where(e => e.State == EntityState.Modified)
+            .Select(e => e.Entity)
+            .ToList();
+
+        var addedMovements = _db.ChangeTracker.Entries<StockMovement>()
+            .Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity)
+            .ToList();
+
+        foreach (var balance in mutatedBalances)
+        {
+            balance.Version++;
+        }
+        foreach (var cost in mutatedCosts)
+        {
+            cost.Version++;
+        }
+
+        if (mutatedBalances.Count == 0 && mutatedCosts.Count == 0 && addedMovements.Count == 0 && !_db.ChangeTracker.HasChanges())
+        {
+            return;
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        foreach (var balance in mutatedBalances)
+        {
+            await PublishBalanceStateAsync(balance, ct);
+        }
+        foreach (var cost in mutatedCosts)
+        {
+            await PublishCostStateAsync(cost, ct);
+        }
+        foreach (var movement in addedMovements)
+        {
+            await PublishMovementPostedAsync(movement, ct);
+        }
+    }
+
+    private async Task PublishMovementPostedAsync(StockMovement movement, CancellationToken ct)
+    {
+        Guid? branchId = await _warehouseBranchResolver.GetBranchIdAsync(movement.WarehouseId, ct);
+        if (branchId is null)
+        {
+            return;
+        }
+
+        await _outbox.EnqueueAsync(
+            "StockMovementPosted",
+            System.Text.Json.JsonSerializer.Serialize(new StockMovementPostedV1(
+                movement.MovementId,
+                movement.ProductId,
+                movement.WarehouseId,
+                movement.LocationId,
+                branchId.Value,
+                movement.MovementType,
+                movement.Qty,
+                movement.UnitCost,
+                movement.CreatedAt,
+                movement.SourceDocumentType,
+                movement.SourceDocumentId,
+                movement.CorrelationId)),
+            version: 1,
+            correlationId: movement.CorrelationId,
+            causationId: movement.MovementId,
+            branchId: branchId.Value.ToString(),
+            ct);
+    }
+
+    private async Task PublishBalanceStateAsync(StockBalance balance, CancellationToken ct)
+    {
+        Guid? branchId = await _warehouseBranchResolver.GetBranchIdAsync(balance.WarehouseId, ct);
+        if (branchId is null)
+        {
+            return;
+        }
+
+        var productCost = await _db.ProductCosts
+            .FirstOrDefaultAsync(pc => pc.ProductId == balance.ProductId && pc.WarehouseId == balance.WarehouseId, ct);
+
+        await _outbox.EnqueueAsync(
+            "StockBalanceState",
+            System.Text.Json.JsonSerializer.Serialize(new StockBalanceStateV1(
+                balance.ProductId,
+                balance.WarehouseId,
+                balance.LocationId,
+                branchId.Value,
+                balance.OnHand,
+                balance.Reserved,
+                productCost?.AvgCost ?? 0m,
+                productCost?.Version ?? 0,
+                balance.Version)),
+            version: 1,
+            correlationId: null,
+            causationId: null,
+            branchId: branchId.Value.ToString(),
+            ct);
+    }
+
+    private async Task PublishCostStateAsync(ProductCost cost, CancellationToken ct)
+    {
+        Guid? branchId = await _warehouseBranchResolver.GetBranchIdAsync(cost.WarehouseId, ct);
+        if (branchId is null)
+        {
+            return;
+        }
+
+        await _outbox.EnqueueAsync(
+            "ProductCostState",
+            System.Text.Json.JsonSerializer.Serialize(new ProductCostStateV1(
+                cost.ProductId,
+                cost.WarehouseId,
+                branchId.Value,
+                cost.AvgCost,
+                cost.QtyOnHand,
+                cost.Version)),
+            version: 1,
+            correlationId: null,
+            causationId: null,
+            branchId: branchId.Value.ToString(),
+            ct);
     }
 }

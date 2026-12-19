@@ -440,6 +440,7 @@ public sealed class InvoiceGenerationService
                     invoice.BranchId,
                     invoice.CustomerId,
                     invoice.TotalAmount,
+                    AttemptNumber = attemptNumber,
                 }),
                 version: 1,
                 correlationId: generation.Id.ToString(),
@@ -507,6 +508,22 @@ public sealed class InvoiceGenerationService
             OccurredAt = DateTimeOffset.UtcNow,
         });
         await _db.SaveChangesAsync(ct);
+
+        await _outbox.EnqueueAsync(
+            "InvoiceGenerationFailed",
+            JsonSerializer.Serialize(new
+            {
+                DispatchId = generation.DispatchId,
+                CustomerId = generation.CustomerId,
+                BranchId = generation.BranchId,
+                AttemptNumber = attemptNumber,
+                Error = trimmedError,
+            }),
+            version: 1,
+            correlationId: generation.Id.ToString(),
+            causationId: generation.DispatchId,
+            branchId: generation.BranchId.ToString(),
+            ct);
 
         await _audit.WriteAsync(
             actorType: "System",
@@ -629,15 +646,18 @@ public sealed class InvoiceGenerationService
     private async Task<bool> IsFinalDispatchForLineAsync(
         InvoiceGeneration generation, InvoiceGenerationLine line, CancellationToken ct)
     {
-        decimal dispatchedTotal = await (
+        // Sum of quantities from OTHER generations (already invoiced) for this SO line
+        decimal priorDispatched = await (
             from snapshotLine in _db.InvoiceGenerationLines.IgnoreQueryFilters()
             join gen in _db.InvoiceGenerations.IgnoreQueryFilters()
                 on snapshotLine.InvoiceGenerationId equals gen.Id
             where gen.SalesOrderId == generation.SalesOrderId
+                && gen.Id != generation.Id  // Exclude current generation
                 && snapshotLine.SalesOrderLineId == line.SalesOrderLineId
             select snapshotLine.Qty).SumAsync(ct);
 
-        return dispatchedTotal >= line.SalesOrderQty;
+        // Current generation is final if prior dispatched + this generation's qty >= SO qty
+        return priorDispatched + line.Qty >= line.SalesOrderQty;
     }
 
     private async Task<(decimal Net, decimal Tax)> PriorInvoicedSumsAsync(Guid salesOrderLineId, CancellationToken ct)

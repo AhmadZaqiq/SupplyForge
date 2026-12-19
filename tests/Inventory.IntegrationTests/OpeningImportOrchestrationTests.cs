@@ -73,6 +73,10 @@ public sealed class OpeningImportOrchestrationTests : IAsyncLifetime
         {
             await inv.Database.MigrateAsync();
         }
+        await using (var integ = new SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName)))
+        {
+            await integ.Database.MigrateAsync();
+        }
 
         await SeedMasterDataAsync();
 
@@ -90,6 +94,9 @@ public sealed class OpeningImportOrchestrationTests : IAsyncLifetime
         sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
         sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        sc.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox>(sp =>
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
         sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());

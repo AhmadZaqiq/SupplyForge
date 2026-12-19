@@ -78,6 +78,10 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
         {
             await inv.Database.MigrateAsync();
         }
+        await using (var integ = new SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName)))
+        {
+            await integ.Database.MigrateAsync();
+        }
 
         // Seed minimal master data: company, branches, product, warehouse, location
         await SeedMasterDataAsync();
@@ -99,6 +103,9 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
         // D-14 flag default OFF in tests; reservation tests set Enabled=true via fixture.
         sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = false }));
+        sc.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>();
+        sc.AddScoped<SupplyForge.Shared.Outbox.IOutbox>(sp =>
+            sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Outbox.Outbox>());
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
         sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
@@ -128,6 +135,9 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        // Sessions are not explicitly disposed here: their DbContexts are already
+        // disposed when each test scope's `finally { scope.Dispose(); }` runs.
+        // The throwaway database is dropped below, which cleans up everything.
         (_services as IDisposable)?.Dispose();
         await ThrowawayDatabase.DropAsync(_dbName);
     }
@@ -221,6 +231,8 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
 
     /// <summary>
     /// Creates a new scope with system branch scope set, returns the poster and db context.
+    /// The caller must ensure an ambient session is active before calling PostAsync
+    /// (StockMovementPoster creates one internally if none exists).
     /// </summary>
     private (IServiceScope Scope, StockMovementPoster Poster, InventoryDbContext InventoryDb, BranchScopeHolder Holder) CreateSystemScope()
     {
@@ -235,12 +247,12 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     /// <summary>
     /// Creates a new scope with specific branch scope set, returns the poster and db context.
     /// </summary>
-    private async Task<(IServiceScope Scope, StockMovementPoster Poster, InventoryDbContext InventoryDb, BranchScopeHolder Holder)> CreateBranchScopeAsync(Guid branchId)
+    private (IServiceScope Scope, StockMovementPoster Poster, InventoryDbContext InventoryDb, BranchScopeHolder Holder) CreateBranchScopeAsync(Guid branchId)
     {
         var scope = _services.CreateScope();
         var provider = scope.ServiceProvider.GetRequiredService<IBranchScopeProvider>();
         var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
-        holder.Scope = await provider.ResolveAsync(branchId);
+        holder.Scope = provider.ResolveAsync(branchId).GetAwaiter().GetResult();
         var poster = scope.ServiceProvider.GetRequiredService<StockMovementPoster>();
         var inventoryDb = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
         return (scope, poster, inventoryDb, holder);
@@ -843,7 +855,7 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     public async Task BRN_012_CrossBranch_Rejected()
     {
         // Arrange - set scope to branch 1
-        var (scope, poster, inventoryDb, _) = await CreateBranchScopeAsync(_branch1Id);
+        var (scope, poster, inventoryDb, _) = CreateBranchScopeAsync(_branch1Id);
         try
         {
             // Act & Assert - try to post to warehouse in branch 2

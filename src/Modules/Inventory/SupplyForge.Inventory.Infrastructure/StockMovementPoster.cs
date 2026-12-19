@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SupplyForge.Inventory.Domain;
@@ -5,7 +6,10 @@ using SupplyForge.Inventory.Infrastructure.Data;
 using SupplyForge.MasterData.Contracts.Location;
 using SupplyForge.MasterData.Contracts.Warehouse;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Reporting.Contracts;
+using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
+using SupplyForge.Shared.Outbox;
 
 namespace SupplyForge.Inventory.Infrastructure;
 
@@ -19,6 +23,8 @@ public sealed class StockMovementPoster
     private readonly ILocationQuery _locationQuery;
     private readonly IBranchGuard _branchGuard;
     private readonly InventoryReservationOptions _reservationOptions;
+    private readonly IOutbox _outbox;
+    private readonly IDbSessionFactory _sessionFactory;
 
     public StockMovementPoster(
         InventoryDbContext db,
@@ -28,7 +34,9 @@ public sealed class StockMovementPoster
         IWarehouseBranchResolver warehouseBranchResolver,
         ILocationQuery locationQuery,
         IBranchGuard branchGuard,
-        IOptions<InventoryReservationOptions> reservationOptions)
+        IOptions<InventoryReservationOptions> reservationOptions,
+        IOutbox outbox,
+        IDbSessionFactory sessionFactory)
     {
         _db = db;
         _currentUser = currentUser;
@@ -38,10 +46,12 @@ public sealed class StockMovementPoster
         _locationQuery = locationQuery;
         _branchGuard = branchGuard;
         _reservationOptions = reservationOptions.Value;
+        _outbox = outbox;
+        _sessionFactory = sessionFactory;
     }
 
     public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, CancellationToken ct = default)
-        => await PostAsync(movement, idempotencyKey, payloadHash, consumeReservation: false, ct);
+        => await PostAsync(movement, idempotencyKey, payloadHash, consumeReservation: false, publishReportingEvents: true, ct: ct);
 
     /// <summary>
     /// Posts a stock movement. When <paramref name="consumeReservation"/> is true the
@@ -49,7 +59,7 @@ public sealed class StockMovementPoster
     /// INV-026) has already decremented <c>StockBalance.Reserved</c> in this same
     /// transaction, so the movement legitimately consumes reserved stock.
     /// </summary>
-    public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, bool consumeReservation, CancellationToken ct = default)
+    public async Task PostAsync(StockMovement movement, string idempotencyKey, string payloadHash, bool consumeReservation, CancellationToken ct = default, bool publishReportingEvents = true)
     {
         ValidateMovementTypeAndSign(movement);
 
@@ -65,6 +75,13 @@ public sealed class StockMovementPoster
         movement.CorrelationId = _correlationIdProvider.GetCorrelationId();
 
         await ValidateLocationAsync(movement, ct);
+
+        // Create an ambient session if the caller hasn't already. Production callers
+        // (GoodsReceiptService, ReservationService, …) own the session; this becomes
+        // a nested session whose commit is a no-op. Tests without a caller session
+        // get their own session that is committed below, so fresh contexts can read
+        // the committed data.
+        await using var session = await _sessionFactory.BeginAsync(ct);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(idempotencyKey, payloadHash, ct);
         if (claim.Status == IdempotencyClaimStatus.AlreadyCompleted)
@@ -88,7 +105,7 @@ public sealed class StockMovementPoster
         {
             try
             {
-                await PostInternalAsync(movement, consumeReservation, ct);
+                await PostInternalAsync(movement, consumeReservation, publishReportingEvents, ct);
             }
             catch (Exception ex) when (
                 attempt < MaxRetries - 1
@@ -135,6 +152,7 @@ public sealed class StockMovementPoster
             // never release the claim: the side effect already happened, and a
             // released key would let a replay post a duplicate movement.
             await _idempotency.CompleteAsync(idempotencyKey, null, ct);
+            await session.CommitAsync(ct);
             return;
         }
     }
@@ -264,7 +282,7 @@ public sealed class StockMovementPoster
         }
     }
 
-    private async Task PostInternalAsync(StockMovement movement, bool consumeReservation, CancellationToken ct)
+    private async Task PostInternalAsync(StockMovement movement, bool consumeReservation, bool publishReportingEvents, CancellationToken ct)
     {
         // D-14 defect #1/#2 remediation (brief §15): when reservations are
         // enabled and this movement increases stock, the allocator's wide
@@ -312,6 +330,7 @@ public sealed class StockMovementPoster
                 OnHand = movement.Qty,
                 CreatedAt = movement.CreatedAt,
                 UpdatedAt = movement.CreatedAt,
+                Version = 1,
             };
             _db.StockBalances.Add(balance);
         }
@@ -332,11 +351,20 @@ public sealed class StockMovementPoster
             }
             existing.OnHand = newOnHand;
             existing.UpdatedAt = movement.CreatedAt;
+            if (publishReportingEvents)
+            {
+                existing.Version++;
+            }
         }
 
         ProductCost productCost = await GetOrCreateProductCostAsync(movement, ct);
+        bool costIsNew = _db.Entry(productCost).State == EntityState.Added;
         ApplyWacLogic(movement, productCost);
         productCost.UpdatedAt = movement.CreatedAt;
+        if (!costIsNew && publishReportingEvents)
+        {
+            productCost.Version++;
+        }
 
         // D-14 §3a: any stock increase must re-allocate to the oldest pending demand
         // (FIFO, INV-022) in the SAME ambient transaction and balance-lock protocol.
@@ -352,6 +380,65 @@ public sealed class StockMovementPoster
 
         _db.StockMovements.Add(movement);
         await _db.SaveChangesAsync(ct);
+
+        if (publishReportingEvents)
+        {
+            // Publish full-state events in the same ambient transaction as the
+            // domain change (atomically via shared SQL transaction — see §2.3).
+            await _outbox.EnqueueAsync(
+                "StockBalanceState",
+                JsonSerializer.Serialize(new StockBalanceStateV1(
+                    movement.ProductId,
+                    movement.WarehouseId,
+                    movement.LocationId,
+                    movement.BranchId,
+                    existing is null ? movement.Qty : existing.OnHand,
+                    existing is null ? 0m : existing.Reserved,
+                    productCost.AvgCost,
+                    productCost.Version,
+                    existing is null ? 1 : existing.Version)),
+                version: 1,
+                correlationId: movement.CorrelationId,
+                causationId: movement.MovementId,
+                branchId: movement.BranchId.ToString(),
+                ct);
+
+            await _outbox.EnqueueAsync(
+                "ProductCostState",
+                JsonSerializer.Serialize(new ProductCostStateV1(
+                    movement.ProductId,
+                    movement.WarehouseId,
+                    movement.BranchId,
+                    productCost.AvgCost,
+                    productCost.QtyOnHand,
+                    productCost.Version)),
+                version: 1,
+                correlationId: movement.CorrelationId,
+                causationId: movement.MovementId,
+                branchId: movement.BranchId.ToString(),
+                ct);
+
+            await _outbox.EnqueueAsync(
+                "StockMovementPosted",
+                JsonSerializer.Serialize(new StockMovementPostedV1(
+                    movement.MovementId,
+                    movement.ProductId,
+                    movement.WarehouseId,
+                    movement.LocationId,
+                    movement.BranchId,
+                    movement.MovementType,
+                    movement.Qty,
+                    movement.UnitCost,
+                    movement.CreatedAt,
+                    movement.SourceDocumentType,
+                    movement.SourceDocumentId,
+                    movement.CorrelationId)),
+                version: 1,
+                correlationId: movement.CorrelationId,
+                causationId: movement.MovementId,
+                branchId: movement.BranchId.ToString(),
+                ct);
+        }
     }
 
     private async Task<ProductCost> GetOrCreateProductCostAsync(StockMovement movement, CancellationToken ct)
@@ -381,6 +468,7 @@ public sealed class StockMovementPoster
                 QtyOnHand = 0m,
                 CreatedAt = movement.CreatedAt,
                 UpdatedAt = movement.CreatedAt,
+                Version = 1,
             };
             _db.ProductCosts.Add(productCost);
         }

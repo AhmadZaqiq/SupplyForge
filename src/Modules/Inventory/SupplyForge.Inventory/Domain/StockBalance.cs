@@ -15,6 +15,7 @@ public class StockBalance
     public decimal Reserved { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+    public int Version { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }

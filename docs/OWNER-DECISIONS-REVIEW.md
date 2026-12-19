@@ -62,7 +62,7 @@ unit + integration tests).
     IDEM-01…05, ambient transaction MOD-TXN-01, audit on every transition, negative-qty outbound
     (INV-040) — all present.
 - Known limitation (documented, not a defect): Inbound/Finance have **no HTTP endpoints** (service
-  layer only; B-12 deferred). `gh` CLI not installed → PR/Actions status unverifiable.
+  layer only; B-12 deferred — Finance AR HTTP complete via FIN-HTTP INC1–3, AP+Inbound HTTP open). `gh` CLI not installed → PR/Actions status unverifiable.
 
 ---
 
@@ -90,7 +90,7 @@ Status legend (from `docs/Decision Register.md`): **Open-PO** = owner answer req
 | 6 | **OD-04** Line-discount approval detail | Open | SAL-022, A3 | Medium — A3 pricing |
 | 7 | **Q-C** `IsCompanyWide` scope semantics | **Accepted** (Decision Register §8, 2026-11-24) | BRN-010, all branch scoping | Medium — cross-branch visibility |
 | 8 | **Q-E** Null branch scope fail-closed | Open | BRN-001…014, seeding/migration | Medium — security + seed ops |
-| 9 | **ADR-013** Dispatch remains billable | Not drafted | FIN-029a, SAL-052, B1 | Medium — B1 already coded on it |
+| 9 | **ADR-013** Dispatch remains billable | Accepted | FIN-029a, SAL-052, B1 | Medium — B1 already coded on it |
 | 10 | **ADR-016** PRC-055 invoiced counters @ B2 | Not drafted | PRC-055 | Medium — B2 counters |
 | 11 | **OD-02 / ADR-017** `PurchaseOrderClosed` partial-close | Proposed | PRC-054, INB-006, INV-064 | Medium — A2 close path |
 | 12 | **OD-07 / ADR-020** GR decrements incoming same TXN | Proposal | INV-065 | Medium — A2 projection |

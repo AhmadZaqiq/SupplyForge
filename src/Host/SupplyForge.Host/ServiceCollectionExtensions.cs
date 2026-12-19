@@ -30,6 +30,9 @@ using SupplyForge.Integrations.Contracts.Outbox;
 using SupplyForge.Integrations.Infrastructure.Outbox;
 using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
+using SupplyForge.Reporting.Infrastructure.Consumers;
+using SupplyForge.Reporting.Infrastructure.Data;
+using SupplyForge.Reporting.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Notifications;
 
@@ -128,6 +131,14 @@ public static class ServiceCollectionExtensions
                 sql.MigrationsHistoryTable(
                     "__EFMigrationsHistory",
                     SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext.Schema)));
+
+        // B3: Reporting module DbContext (reporting read model). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Reporting.Infrastructure.Data.ReportingDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Reporting.Infrastructure.Data.ReportingDbContext.Schema)));
 
         services.AddScoped<PlatformSharedServices>();
         // PLT-041/PLT-045: branch-scoped audit search (service layer only;
@@ -417,6 +428,21 @@ public static class ServiceCollectionExtensions
         // ShipmentException outbox events.
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
             SupplyForge.Host.Integrations.ShipmentExceptionNotificationConsumer>();
+        // B3: Reporting projection consumers.
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.StockBalanceStateConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.ProductCostStateConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.StockMovementPostedConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.StockSnapshotPostedConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.InvoiceIssuedConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.InvoiceGenerationFailedConsumer>();
+        // B3: executive dashboard service (RPT-010 subset).
+        services.AddScoped<SupplyForge.Reporting.Infrastructure.Services.ExecutiveDashboardService>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();

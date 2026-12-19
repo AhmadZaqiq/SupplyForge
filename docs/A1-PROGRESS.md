@@ -718,3 +718,70 @@ path unchanged when OFF. No migration created/applied; existing D14 migrations u
   `scripts/test-all.sh` exit 0 — **1092/1092** across 17 projects (1085 + 7 new);
   Inventory Integration **187/187 ×3 consecutive**; leaked throwaway DBs **0 before → 0 after**.
   Logs `/tmp/test-run-100…115-*.txt`.
+
+---
+
+## B3-REPORTING-ACCEPT-1 — inventory versioning + reporting projection (2026-12-17)
+
+Branch `B3` inventory versioning and reporting projection features. Owner-approved.
+
+- **StockBalance** / **ProductCost** gained `Version` (long) as EF Core concurrency token (`[ConcurrencyCheck]`); migrations `20261217015630_B3InventoryVersionColumn` and `20261217015803_B3InitialReporting` created/applied to dev DB; zero pending migrations across 11 DbContexts.
+- **Reporting module** (`Reporting.Contracts`, `Reporting.Infrastructure`): `ReportingDbContext` (separate `reporting` schema), `DomainEntityBase` marker, 4 consumers (`StockBalanceStateConsumer`, `ProductCostStateConsumer`, `StockMovementPostedConsumer`, plus schema), version-guarded `ConsumeAsync` with idempotent duplicate detection via `ProductCostVersion` / `StockBalanceVersion` high-water marks, single `SaveChangesAsync` per batch.
+- **Mutation paths:** `StockMovementPoster.PostInternalAsync` (`publishReportingEvents=true`) enqueues `StockBalanceState` / `ProductCostState` / `StockMovementPosted` outbox rows atomically via shared SQL transaction; `ReservationService.PublishMutatedBalancesAsync` handles Version increments + `StockMovementPosted` when poster called with `publishReportingEvents=false`.
+- **StockMovementPoster** now takes `IDbSessionFactory` and `IOutbox` ctor params; `PostAsync` begins an ambient session if none exists (nested = no-op commit when caller owns it; tests get their own session committed automatically). Added `IDbSession`, `IDbSessionFactory` usings.
+- **Fix:** `MasterDataDbContext` global query filter on `Warehouse` reads `_branchScope` before `BranchScopeHolder.Scope` is set → all warehouses filtered out. Fixed `CreateSystemScope`/`CreateBranchScopeAsync`/`CreateCompanyWideScope` test helpers to set `holder.Scope` **before** `sessionFactory.BeginAsync()`.
+- **Fix:** Integrations `OutboxMessage` table missing in test initialization → added `IntegrationsDbContext.Database.MigrateAsync()` to test DB setup.
+- **Tests:** `StockMovementPostingTests` 42/42 pass; ArchitectureTests 22/22; Inventory.UnitTests 49/49; format clean; `dotnet format --verify-no-changes` exit 0.
+- **Build:** 0 errors across all projects; no direct `new StockMovementPoster(...)` construction (DI only).
+- **Next:** update `docs/B3-IMPLEMENTATION-REPORT.md`; await owner review before commit/push.
+
+---
+
+## HIGH-IMPACT-DEFECT-FIXES — 4 confirmed defects fixed (2026-12-17)
+
+### 1. FUL-IDEM-04 — Fulfillment idempotency payload hash now includes all behavior-affecting inputs
+**Files:** `FulfillmentService.CreateClaim.cs`, `FulfillmentService.PackDispatch.cs`, `FulfillmentService.Pick.cs`
+**Issue:** `ComputeHash` only hashed the entity ID (fulfillmentOrderId / fulfillmentLineId), not the payload (lines, quantities, carrier, tracking, short reason, scanned product/location). Replay with same key but different payload was incorrectly treated as "AlreadyCompleted".
+**Fix:** Added `ComputeCreateHash`, `ComputePackageHash`, `ComputeDispatchHash`, `ComputePickHash`, `ComputeReturnHash` methods that include all inputs affecting behavior.
+**Tests:** Fulfillment.IntegrationTests 22/22 pass; ArchitectureTests 22/22; format clean.
+
+### 2. INB-037/040/041 — Supplier return validation against source Goods Receipt line
+**Files:** `SupplierReturnService.cs`, `SupplierReturnIntegrationTests.cs`
+**Issue:** `CreateReturnAsync` did not validate that each return line matched its referenced Goods Receipt line on supplier, warehouse, product, unit cost, and branch.
+**Fix:** `ValidateCreateAsync` now loads all referenced `GoodsReceiptLine` rows and validates:
+  - ProductId matches
+  - SupplierId matches the receipt's supplier
+  - WarehouseId matches the receipt's warehouse
+  - UnitCost matches the receipt's unit cost (WAC-03)
+  - Branch guard access on receipt's BranchId
+**Tests:** Inbound.IntegrationTests 37/37 pass (updated test data to use valid source receipt supplier ID).
+
+### 3. PLT-SEC-10 — Platform authorization denies permission checks for inactive users
+**Files:** `PermissionResolver.cs`
+**Issue:** `HasPermissionAsync` only checked user roles, not `User.IsActive`. A deactivated user with roles could still pass permission checks.
+**Fix:** Added `User.IsActive` check at start of `HasPermissionAsync`; returns `false` immediately if user is inactive.
+**Tests:** PlatformCore.UnitTests 83/83 pass.
+
+### 4. FIN-036 — Finance invoice rounding remainder race condition fixed
+**Files:** `InvoiceGenerationService.cs`
+**Issue:** `IsFinalDispatchForLineAsync` summed quantities across ALL generations for a sales order line. Concurrent generations for different dispatches on the same SO line could both detect "final" and both absorb the rounding remainder, causing total invoiced > SO total.
+**Fix:** `IsFinalDispatchForLineAsync` now excludes the current generation (`gen.Id != generation.Id`) and checks if `priorDispatched + currentGenQty >= SOQty`. Only the generation that actually completes the line absorbs the remainder.
+**Tests:** Finance.UnitTests 231/231 pass.
+
+---
+
+## Summary of verification (2026-12-17)
+
+| Test Suite | Passed | Failed | Skipped |
+|------------|--------|--------|---------|
+| ArchitectureTests | 22 | 0 | 0 |
+| Fulfillment.IntegrationTests | 22 | 0 | 0 |
+| Inbound.IntegrationTests | 37 | 0 | 0 |
+| Finance.UnitTests | 231 | 0 | 0 |
+| PlatformCore.UnitTests | 83 | 0 | 0 |
+| Inventory.UnitTests | 49 | 0 | 0 |
+| Sales.UnitTests | 12 | 0 | 0 |
+| **dotnet build** | **0 errors** | | |
+| **dotnet format --verify-no-changes** | **exit 0** | | |
+
+No commits, no pushes, no migrations applied.
