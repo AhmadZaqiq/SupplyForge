@@ -629,15 +629,18 @@ public sealed class InvoiceGenerationService
     private async Task<bool> IsFinalDispatchForLineAsync(
         InvoiceGeneration generation, InvoiceGenerationLine line, CancellationToken ct)
     {
-        decimal dispatchedTotal = await (
+        // Sum of quantities from OTHER generations (already invoiced) for this SO line
+        decimal priorDispatched = await (
             from snapshotLine in _db.InvoiceGenerationLines.IgnoreQueryFilters()
             join gen in _db.InvoiceGenerations.IgnoreQueryFilters()
                 on snapshotLine.InvoiceGenerationId equals gen.Id
             where gen.SalesOrderId == generation.SalesOrderId
+                && gen.Id != generation.Id  // Exclude current generation
                 && snapshotLine.SalesOrderLineId == line.SalesOrderLineId
             select snapshotLine.Qty).SumAsync(ct);
 
-        return dispatchedTotal >= line.SalesOrderQty;
+        // Current generation is final if prior dispatched + this generation's qty >= SO qty
+        return priorDispatched + line.Qty >= line.SalesOrderQty;
     }
 
     private async Task<(decimal Net, decimal Tax)> PriorInvoicedSumsAsync(Guid salesOrderLineId, CancellationToken ct)

@@ -46,8 +46,13 @@ public sealed partial class FulfillmentService
 
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+        FulfillmentLine line = order.Lines.FirstOrDefault(l => l.Id == fulfillmentLineId)
+            ?? throw new InvalidOperationException(
+                $"Fulfillment line {fulfillmentLineId} was not found on order {fulfillmentOrderId} (FUL-010).");
+
         string key = BuildKey($"pick:{fulfillmentLineId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentLineId);
+        string hash = ComputePickHash(fulfillmentLineId, qtyPicked, shortReason, scannedProductId, scannedLocationId, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -61,16 +66,11 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this pick confirmation (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         if (order.Status is not (FulfillmentOrderStatus.Released or FulfillmentOrderStatus.Picking))
         {
             throw new InvalidOperationException(
                 $"Fulfillment order {fulfillmentOrderId} in status '{order.Status}' cannot confirm picks (FUL-010).");
         }
-
-        FulfillmentLine line = order.Lines.FirstOrDefault(l => l.Id == fulfillmentLineId)
-            ?? throw new InvalidOperationException(
-                $"Fulfillment line {fulfillmentLineId} was not found on order {fulfillmentOrderId} (FUL-010).");
 
         if (scannedProductId is { } scannedProduct && scannedProduct != line.ProductId)
         {
@@ -178,8 +178,13 @@ public sealed partial class FulfillmentService
 
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+        FulfillmentLine line = order.Lines.FirstOrDefault(l => l.Id == fulfillmentLineId)
+            ?? throw new InvalidOperationException(
+                $"Fulfillment line {fulfillmentLineId} was not found on order {fulfillmentOrderId} (FUL-040).");
+
         string key = BuildKey($"return:{fulfillmentLineId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentLineId);
+        string hash = ComputeReturnHash(fulfillmentLineId, qty, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -192,11 +197,6 @@ public sealed partial class FulfillmentService
             case IdempotencyClaimStatus.InProgress:
                 throw new InvalidOperationException("A concurrent request is already processing this picked return (IDEM-05).");
         }
-
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
-        FulfillmentLine line = order.Lines.FirstOrDefault(l => l.Id == fulfillmentLineId)
-            ?? throw new InvalidOperationException(
-                $"Fulfillment line {fulfillmentLineId} was not found on order {fulfillmentOrderId} (FUL-040).");
 
         if (qty > line.QtyPicked)
         {

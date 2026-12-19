@@ -78,7 +78,7 @@ public sealed class SupplierReturnService
         string idempotencyKey,
         CancellationToken ct = default)
     {
-        ValidateCreate(supplierId, warehouseId, reason, lines);
+        await ValidateCreateAsync(supplierId, warehouseId, reason, lines, ct);
 
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
@@ -486,11 +486,12 @@ public sealed class SupplierReturnService
         return line.GoodsReceipt.BranchId;
     }
 
-    private static void ValidateCreate(
+    private async Task ValidateCreateAsync(
         Guid supplierId,
         Guid warehouseId,
         string reason,
-        IReadOnlyList<SupplierReturnLineInput> lines)
+        IReadOnlyList<SupplierReturnLineInput> lines,
+        CancellationToken ct)
     {
         if (supplierId == Guid.Empty)
         {
@@ -508,6 +509,23 @@ public sealed class SupplierReturnService
         {
             throw new ArgumentException("At least one supplier return line is required (INB-040).", nameof(lines));
         }
+
+        // Load all referenced GoodsReceiptLines in one query
+        var grlIds = lines.Select(l => l.GoodsReceiptLineId).Distinct().ToList();
+        var goodsReceiptLines = await _db.GoodsReceiptLines
+            .IgnoreQueryFilters()
+            .Where(grl => grlIds.Contains(grl.Id))
+            .Select(grl => new
+            {
+                grl.Id,
+                grl.GoodsReceiptId,
+                grl.ProductId,
+                grl.UnitCost,
+                grl.GoodsReceipt.SupplierId,
+                grl.GoodsReceipt.WarehouseId,
+                grl.GoodsReceipt.BranchId,
+            })
+            .ToDictionaryAsync(grl => grl.Id, ct);
 
         int index = 0;
         foreach (SupplierReturnLineInput line in lines)
@@ -532,6 +550,41 @@ public sealed class SupplierReturnService
             {
                 throw new ArgumentException($"Return line {index} unit cost cannot be negative (WAC-03).", nameof(lines));
             }
+
+            // Validate against the source Goods Receipt line
+            if (!goodsReceiptLines.TryGetValue(line.GoodsReceiptLineId, out var grl))
+            {
+                throw new InvalidOperationException(
+                    $"Source goods receipt line {line.GoodsReceiptLineId} not found (INB-037).");
+            }
+
+            if (grl.ProductId != line.ProductId)
+            {
+                throw new InvalidOperationException(
+                    $"Return line {index} product {line.ProductId} does not match source goods receipt line product {grl.ProductId} (INB-037/040).");
+            }
+
+            if (grl.SupplierId != supplierId)
+            {
+                throw new InvalidOperationException(
+                    $"Return line {index} supplier {supplierId} does not match source goods receipt supplier {grl.SupplierId} (INB-037/040).");
+            }
+
+            if (grl.WarehouseId != warehouseId)
+            {
+                throw new InvalidOperationException(
+                    $"Return line {index} warehouse {warehouseId} does not match source goods receipt warehouse {grl.WarehouseId} (INB-037/040).");
+            }
+
+            // Unit cost should match the original receipt (WAC-03)
+            if (Math.Abs(grl.UnitCost - line.UnitCost) > 0.00000001m)
+            {
+                throw new InvalidOperationException(
+                    $"Return line {index} unit cost {line.UnitCost} does not match source goods receipt unit cost {grl.UnitCost} (INB-041/WAC-03).");
+            }
+
+            _branchGuard.RequireAccess(grl.BranchId);
+
             index++;
         }
     }

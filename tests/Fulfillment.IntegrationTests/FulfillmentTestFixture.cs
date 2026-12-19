@@ -16,6 +16,7 @@ using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Sales;
 using SupplyForge.Sales.Infrastructure.Data;
+using SupplyForge.Shipping.Domain;
 using SupplyForge.Shipping.Infrastructure.Data;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
@@ -58,6 +59,8 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
     public Guid LocationWh2Id { get; } = Guid.NewGuid();
 
     public Guid Staging1Id { get; } = Guid.NewGuid();
+
+    public Guid CarrierId { get; } = Guid.NewGuid();
 
     public Guid UserId { get; } = Guid.NewGuid();
 
@@ -112,6 +115,17 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         await using (var ship = new ShippingDbContext(ShippingOptions(), SystemBranchScope.Create()))
         {
             await ship.Database.MigrateAsync();
+            // Seed a carrier for dispatch tests
+            ship.Carriers.Add(new SupplyForge.Shipping.Domain.Carrier
+            {
+                Id = CarrierId,
+                Name = "Test Carrier",
+                Code = "TEST",
+                IsActive = true,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            await ship.SaveChangesAsync();
         }
 
         await SeedMasterDataAsync();

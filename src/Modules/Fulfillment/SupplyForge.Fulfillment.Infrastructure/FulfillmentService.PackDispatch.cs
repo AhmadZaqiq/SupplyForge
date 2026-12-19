@@ -47,8 +47,10 @@ public sealed partial class FulfillmentService
 
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+
         string key = BuildKey($"package:{fulfillmentOrderId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentOrderId);
+        string hash = ComputePackageHash(fulfillmentOrderId, lines, code, weightKg, lengthCm, widthCm, heightCm, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -68,7 +70,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this package create (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         if (order.Status is not (FulfillmentOrderStatus.Picked or FulfillmentOrderStatus.Packing))
         {
             throw new InvalidOperationException(
@@ -146,8 +147,10 @@ public sealed partial class FulfillmentService
     {
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+
         string key = BuildKey($"ready:{fulfillmentOrderId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentOrderId);
+        string hash = ComputeHash(fulfillmentOrderId, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -161,7 +164,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this command (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         if (order.Status == FulfillmentOrderStatus.ReadyForDispatch)
         {
             await _idempotency.CompleteAsync(key, null, ct);
@@ -221,8 +223,10 @@ public sealed partial class FulfillmentService
 
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+
         string key = BuildKey($"dispatch:{fulfillmentOrderId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentOrderId);
+        string hash = ComputeDispatchHash(fulfillmentOrderId, lines, carrierId, trackingNumber, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -242,7 +246,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this dispatch (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         if (order.Status is not (FulfillmentOrderStatus.Packed or FulfillmentOrderStatus.ReadyForDispatch))
         {
             throw new InvalidOperationException(
@@ -438,8 +441,10 @@ public sealed partial class FulfillmentService
 
         await using var session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+
         string key = BuildKey($"cancel:{fulfillmentOrderId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentOrderId);
+        string hash = ComputeHash(fulfillmentOrderId, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -453,7 +458,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this fulfillment cancel (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         if (order.Status is FulfillmentOrderStatus.Dispatched or FulfillmentOrderStatus.Cancelled)
         {
             throw new InvalidOperationException(

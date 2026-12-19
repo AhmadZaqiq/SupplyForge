@@ -88,7 +88,15 @@ public sealed partial class FulfillmentService
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
         string key = BuildKey("create", idempotencyKey);
-        string hash = ComputeHash(salesOrderId);
+
+        // Need branch for hash - fetch sales order first (read-only)
+        SalesOrderDetailDto? order = await _salesOrderQuery.GetSalesOrderDetailAsync(salesOrderId, ct);
+        if (order is null)
+        {
+            throw new InvalidOperationException(
+                $"Sales order {salesOrderId} was not found in the caller's branch scope (FUL-001/BRN-011).");
+        }
+        string hash = ComputeCreateHash(salesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -103,13 +111,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("Idempotency payload mismatch on fulfillment create (IDEM-04).");
             case IdempotencyClaimStatus.InProgress:
                 throw new InvalidOperationException("A concurrent request is already processing this fulfillment create (IDEM-05).");
-        }
-
-        SalesOrderDetailDto? order = await _salesOrderQuery.GetSalesOrderDetailAsync(salesOrderId, ct);
-        if (order is null)
-        {
-            throw new InvalidOperationException(
-                $"Sales order {salesOrderId} was not found in the caller's branch scope (FUL-001/BRN-011).");
         }
 
         _branchGuard.RequireAccess(order.BranchId);
@@ -219,8 +220,10 @@ public sealed partial class FulfillmentService
     {
         await using IDbSession session = await _sessionFactory.BeginAsync(ct);
 
+        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
+
         string key = BuildKey($"claim:{fulfillmentOrderId}", idempotencyKey);
-        string hash = ComputeHash(fulfillmentOrderId);
+        string hash = ComputeHash(fulfillmentOrderId, order.SalesOrderId, order.BranchId);
 
         IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
         switch (claim.Status)
@@ -234,7 +237,6 @@ public sealed partial class FulfillmentService
                 throw new InvalidOperationException("A concurrent request is already processing this fulfillment claim (IDEM-05).");
         }
 
-        FulfillmentOrder order = await LoadOrderAsync(fulfillmentOrderId, ct);
         Guid userId = _currentUser.UserId
             ?? throw new InvalidOperationException("Claiming a fulfillment order requires an authenticated user (FUL-011).");
 
@@ -310,9 +312,113 @@ public sealed partial class FulfillmentService
         return $"fulfillment:{commandType}:{userId}:{idempotencyKey}";
     }
 
-    private static string ComputeHash(Guid id)
+    private static string ComputeHash(Guid fulfillmentOrderId, Guid salesOrderId, Guid branchId)
     {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(id.ToString()));
+        var sb = new StringBuilder();
+        sb.Append(fulfillmentOrderId);
+        sb.Append('|');
+        sb.Append(salesOrderId);
+        sb.Append('|');
+        sb.Append(branchId);
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static string ComputePackageHash(
+        Guid fulfillmentOrderId,
+        IReadOnlyList<PackageLineInput> lines,
+        string? code,
+        decimal? weightKg,
+        decimal? lengthCm,
+        decimal? widthCm,
+        decimal? heightCm,
+        Guid salesOrderId,
+        Guid branchId)
+    {
+        var sb = new StringBuilder();
+        sb.Append(fulfillmentOrderId).Append('|');
+        sb.Append(salesOrderId).Append('|');
+        sb.Append(branchId).Append('|');
+        foreach (var line in lines.OrderBy(l => l.SalesOrderLineId))
+        {
+            sb.Append(line.SalesOrderLineId).Append(':').Append(line.Qty).Append(';');
+        }
+        if (!string.IsNullOrWhiteSpace(code)) sb.Append("code:").Append(code).Append('|');
+        if (weightKg.HasValue) sb.Append("w:").Append(weightKg.Value).Append('|');
+        if (lengthCm.HasValue) sb.Append("l:").Append(lengthCm.Value).Append('|');
+        if (widthCm.HasValue) sb.Append("w:").Append(widthCm.Value).Append('|');
+        if (heightCm.HasValue) sb.Append("h:").Append(heightCm.Value).Append('|');
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static string ComputeDispatchHash(
+        Guid fulfillmentOrderId,
+        IReadOnlyList<DispatchLineInput>? lines,
+        Guid? carrierId,
+        string? trackingNumber,
+        Guid salesOrderId,
+        Guid branchId)
+    {
+        var sb = new StringBuilder();
+        sb.Append(fulfillmentOrderId).Append('|');
+        sb.Append(salesOrderId).Append('|');
+        sb.Append(branchId).Append('|');
+        if (lines is not null)
+        {
+            foreach (var line in lines.OrderBy(l => l.SalesOrderLineId))
+            {
+                sb.Append(line.SalesOrderLineId).Append(':').Append(line.Qty).Append(';');
+            }
+        }
+        if (carrierId.HasValue) sb.Append("carrier:").Append(carrierId.Value).Append('|');
+        if (!string.IsNullOrWhiteSpace(trackingNumber)) sb.Append("track:").Append(trackingNumber).Append('|');
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static string ComputePickHash(
+        Guid fulfillmentLineId,
+        decimal qtyPicked,
+        string? shortReason,
+        Guid? scannedProductId,
+        Guid? scannedLocationId,
+        Guid salesOrderId,
+        Guid branchId)
+    {
+        var sb = new StringBuilder();
+        sb.Append(fulfillmentLineId).Append('|');
+        sb.Append(salesOrderId).Append('|');
+        sb.Append(branchId).Append('|');
+        sb.Append("qty:").Append(qtyPicked).Append('|');
+        if (!string.IsNullOrWhiteSpace(shortReason)) sb.Append("short:").Append(shortReason).Append('|');
+        if (scannedProductId.HasValue) sb.Append("prod:").Append(scannedProductId.Value).Append('|');
+        if (scannedLocationId.HasValue) sb.Append("loc:").Append(scannedLocationId.Value).Append('|');
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static string ComputeReturnHash(
+        Guid fulfillmentLineId,
+        decimal qty,
+        Guid salesOrderId,
+        Guid branchId)
+    {
+        var sb = new StringBuilder();
+        sb.Append(fulfillmentLineId).Append('|');
+        sb.Append(salesOrderId).Append('|');
+        sb.Append(branchId).Append('|');
+        sb.Append("qty:").Append(qty);
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static string ComputeCreateHash(Guid salesOrderId, Guid branchId)
+    {
+        var sb = new StringBuilder();
+        sb.Append(salesOrderId).Append('|');
+        sb.Append(branchId);
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash);
     }
 }
