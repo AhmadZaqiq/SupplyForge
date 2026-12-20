@@ -14,6 +14,11 @@ COPY --from=build /app/publish .
 # The aspnet base image listens on 8080 (ASPNETCORE_HTTP_PORTS default).
 EXPOSE 8080
 
+# B4-1: run as the image's non-root user (app, UID/GID 1654 == $APP_UID).
+# The app needs no write access to /app; it writes logs to stdout/stderr and
+# any temp files to /tmp (world-writable).
+USER app
+
 # Connection string, JWT settings, and rate limits arrive as environment
 # variables (ConnectionStrings__SupplyForge, Auth__*, RateLimit__*) — never
 # baked into the image (SEC-20).
