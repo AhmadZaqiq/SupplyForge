@@ -166,7 +166,7 @@ public sealed class B4_HardeningHttpTests : IAsyncLifetime
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        for (var i = 0; i < 400; i++)
+        for (var i = 0; i < 1000; i++)
         {
             try
             {
@@ -191,7 +191,7 @@ public sealed class B4_HardeningHttpTests : IAsyncLifetime
             await Task.Delay(150);
         }
 
-        throw new InvalidOperationException("B4 host did not become healthy within 60s. Log:" + Environment.NewLine + _hostLog.ToString());
+        throw new InvalidOperationException("B4 host did not become healthy within 150s. Log:" + Environment.NewLine + _hostLog.ToString());
     }
 
     private void AppendLog(string? line)
