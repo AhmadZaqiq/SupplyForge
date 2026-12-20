@@ -7,11 +7,38 @@ using SupplyForge.Host.Integrations;
 using SupplyForge.Host.Middleware;
 using SupplyForge.Host.OpenApi;
 using SupplyForge.Host.RateLimiting;
+using SupplyForge.Host.Security;
+using Microsoft.AspNetCore.HttpsPolicy;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// B4-2: HTTP hardening (security headers, conditional HSTS/HTTPS, request
+// body size limit, CORS). Safe defaults: no HTTPS enforcement, 10 MB body cap,
+// no CORS origins (no cross-origin, same as today).
+var securityOptions = SecurityOptions.Bind(builder.Configuration);
+if (securityOptions.EnforceHttps)
+{
+    // Register HSTS options so app.UseHsts() actually emits
+    // Strict-Transport-Security on HTTPS requests (default MaxAge).
+    builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(90));
+}
+builder.WebHost.ConfigureKestrel(options =>
+    options.Limits.MaxRequestBodySize = securityOptions.MaxRequestBodyBytes);
+if (securityOptions.AllowedOrigins.Length > 0)
+{
+    builder.Services.AddCors(options =>
+    {
+        options.AddPolicy("Cors", policy => policy
+            .WithOrigins(securityOptions.AllowedOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod());
+    });
+}
+
+// A0-8 / SEC-20 guard lives in ServiceCollectionExtensions (DevelopmentPlaceholderSecret).
 
 // INT-052: OpenAPI from code; ADR-006 §8–9 — both auth schemes documented,
 // per-endpoint security from endpoint metadata (SupplyForgeOpenApi).
@@ -21,15 +48,40 @@ builder.Services.AddProblemDetails();
 
 var app = builder.Build();
 
-app.UseMiddleware<CorrelationAndProblemDetailsMiddleware>();
-
-// SEC-04 (A0-2): forwarded client IPs are opt-in and proxy-gated; off in the
-// A0 topology, where the socket peer is the real client.
+// Forwarded headers must run BEFORE HTTPS redirection/HSTS so X-Forwarded-Proto
+// is honored when EnforceHttps=true behind a proxy, and before the rate limiter
+// so it keys on the real client IP. Registered only when enabled (default off).
 var rateLimitOptions = AuthRateLimitOptions.Bind(builder.Configuration);
 if (rateLimitOptions.EnableForwardedHeaders)
 {
     app.UseForwardedHeaders();
 }
+
+// B4-2: HTTP hardening. Security headers on every response (first, so they
+// apply to all responses incl. errors/redirects). HSTS + HTTPS redirection
+// ONLY when Security:EnforceHttps=true (default false: the container serves
+// plain HTTP behind a proxy). CORS only when Cors:AllowedOrigins is non-empty
+// (empty default = no cross-origin, same effective behaviour as today).
+app.UseMiddleware<SecurityHeadersMiddleware>();
+if (securityOptions.EnforceHttps)
+{
+    app.UseHttpsRedirection();
+    app.UseHsts();
+}
+if (securityOptions.AllowedOrigins.Length > 0)
+{
+    app.UseCors("Cors");
+}
+
+// AllowedHosts "*" outside Development: warn (not error), so operators notice.
+if (!app.Environment.IsDevelopment() &&
+    string.Equals(builder.Configuration["AllowedHosts"], "*", StringComparison.Ordinal))
+{
+    app.Logger.LogWarning(
+        "AllowedHosts is '*' outside Development; restrict it to known hosts in production.");
+}
+
+app.UseMiddleware<CorrelationAndProblemDetailsMiddleware>();
 
 // The rate-limit policy needs the login user name from the body first.
 app.UseMiddleware<LoginBodyBufferingMiddleware>();
