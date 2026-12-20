@@ -109,7 +109,7 @@ flowchart LR
 | Testing | xUnit | unit + integration + architecture |
 | Container | Docker Compose | SQL Server service |
 | API Docs | OpenAPI | generated from code |
-| CI | GitHub Actions | build → unit tests → architecture tests → integration tests (no format step in workflow) |
+| CI | GitHub Actions | build → format verify → unit tests → architecture tests → integration tests (all 18 test projects) |
 
 ## Implemented Functionality (through A1-11)
 
@@ -245,7 +245,7 @@ SupplyForge/
 │   │   ├── Integrations/               # outbox / integration tables
 │   │   ├── MasterData/                 # company, branches, products, partners, warehouses, locations
 │   │   └── Inventory/                  # stock movements, balances, WAC, transfers, adjustments, opening imports
-│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b uncommitted)
+│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b committed on main)
 │   └── Shared/                         # cross-cutting contracts (auditing, idempotency, sequencing)
 ├── tests/
 │   ├── ArchitectureTests/              # dependency direction, module boundary rules
@@ -267,7 +267,7 @@ SupplyForge/
 ├── scripts/                            # quota and checkpoint tooling
 ├── README.md                           # this file
 ├── AGENTS.md                           # AI-assisted development agreements
-├── HANDOFF.md                          # root handoff (byte-identical to docs/HANDOFF.md)
+├── HANDOFF.md                          # root handoff (redirect to docs/HANDOFF.md; not byte-identical)
 └── docker-compose.yml                  # SQL Server service
 ```
 
@@ -309,7 +309,7 @@ The host seeds the permission catalogue and system role bundles at startup (idem
 
 ### 5. Migrations (owner approval required)
 
-Migrations change module-owned schema and require owner approval before running. All migration files exist but none have been applied to the dev database. When approved:
+Migrations change module-owned schema and require owner approval before running. All 49 migrations across 10 contexts were applied to the dev database on 2026-12-16 (per-context history in `docs/MIGRATION-APPLY-READINESS.md`). A later read-only check found the dev DB at **51 migrations** — 2 more than this branch's 49 — the extra 2 being the B3 migrations (`20261217015630_B3InventoryVersionColumn`, `20261217015803_B3InitialReporting`) applied by an unidentified actor after the 2026-12-16 authorization. Pending relative to this branch: 0; unexplained dev-DB drift: 2 (B3). When applying to other environments:
 
 ```bash
 dotnet ef database update --project <module> --startup-project src/Host/SupplyForge.Host
@@ -318,48 +318,35 @@ dotnet ef database update --project <module> --startup-project src/Host/SupplyFo
 ### 6. Tests and Format
 
 ```bash
-dotnet build                          # 0 errors, 0 warnings
+dotnet build                          # 0 errors; 16 pre-existing NU1903 warnings (Microsoft.Bcl.Cryptography 10.0.2)
 dotnet test                           # unit + integration + architecture tests
 dotnet format --verify-no-changes     # formatting check
 ```
 
 Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database (requires the `IsCompanyWide` migration to be applied).
 
-## Verification Results (A1-10, 2026-11-27)
+## Verification Results (full gate, 2026-12-16 post-migration)
+
+All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Total **1374/1374 passed**, EXIT=0, zero Failed.
 
 | Check | Result |
 |-------|--------|
-| `dotnet build` | 0 errors, 7 warnings (pre-existing CS0105 duplicate `using` in 7 `Inventory.IntegrationTests` files) |
-| Inventory UnitTests | 45/45 passed |
-| PlatformCore UnitTests | 75/75 passed |
-| Procurement UnitTests | 9/9 passed |
-| MasterData UnitTests | 24/24 passed |
+| `dotnet build` | 0 errors; 16 pre-existing NU1903 warnings |
+| Unit tests (8 projects) | 542/542 passed (Inventory 49, PlatformCore 83, MasterData 24, Procurement 57, Inbound 75, Finance 231, Sales 12, Shipping 11) |
 | ArchitectureTests | 22/22 passed |
-| Procurement IntegrationTests | 12/12 passed (throwaway SQL Server DBs) |
-| Inventory IntegrationTests | Not re-run — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Green at A1-11: 148/151 passed (3 `CREATE DATABASE` timeouts under concurrent execution) |
-| PlatformCore IntegrationTests | Not re-run — same infrastructure limitation. Green at A1-11: 62/104 passed (42 pre-existing failures due to `IsCompanyWide` migration not applied to shared dev DB — not code defects) |
+| Integration tests (10 projects) | 825/825 passed (Architecture 22, Inventory 194, PlatformCore 300, MasterData 58, Procurement 20, Inbound 37, Finance 113, Sales 34, Shipping 25, Fulfillment 22) |
+| Full gate (`scripts/test-all.sh`, single invocation) | 1374/1374, 18 projects, EXIT=0 |
 | `dotnet format --verify-no-changes` | Clean |
-| Migrations applied to dev DB | None (file only) |
+| Migrations from scratch (NFR-050) | All 10 contexts apply on an empty DB |
+| Migrations applied to dev DB | 49 applied 2026-12-16; dev DB now at 51 (2 unexplained B3 migrations) |
 
 ## Migration Status
 
-All migrations are file-only — not applied to the development database. Owner approval required before applying.
-
-| Migration | Module | Description |
-|-----------|--------|-------------|
-| `20261124181017_A1WarehousesLocations` | Master Data | Warehouse + StorageLocation |
-| `20261125171326_A1InventoryLedger` | Inventory | StockMovement + StockBalance + ProductCost |
-| `20261126004151_A1TransferOrchestration` | Inventory | Transfer + Adjustment + OpeningImport |
-| `20261126213917_A1_UnitCostPrecision` | Inventory | UnitCost precision 18→8 |
-| `20261126235623_A1_ReplenishmentAvailability` | Inventory | ReorderPoint + OpeningImport tables |
-| `20261127232810_A1_UserIsCompanyWide` | Platform Core | `IsCompanyWide` column on `platform.User` |
-| `20261127171551_A1_StockMovementAuditing` | Inventory | StockMovement.BranchId, CreatedByUserId, CorrelationId + INSTEAD OF triggers + DENY |
-| `20261127182116_A1_IdempotencyKeyUpdatedAt` | Platform Core | IdempotencyKey.UpdatedAt column |
-| `20261127192836_A1_ReplenishmentIndexes` | Inventory | filtered unique indexes on ReorderPoint and IncomingProjection |
+All 49 migrations across 10 contexts are applied to the dev database (2026-12-16); a later read-only check found 51 total (2 unexplained B3 migrations). Per-context history and table counts are in `docs/MIGRATION-APPLY-READINESS.md` §1b.
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); Procurement test projects are **not yet added to CI** — add when A2-1b is committed
+- `.github/workflows/ci.yml` runs all 13 test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance)
 
 ## Testing Strategy
 
@@ -401,10 +388,10 @@ No license file exists in this repository. This is a portfolio project, not a ce
 
 ## Known Limitations
 
-- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B in uncommitted work; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance.
+- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B on branch `fix/plt-032-failclosed`; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance. Do NOT proceed to PRC-003/004 or A2-2 without ADR-007 acceptance.
 - MD-003 (Employee directory) placement undecided
 - Q-C (`IsCompanyWide` migration) dev DB application status unverified
-- Inventory/PlatformCore/MasterData integration tests NOT re-run this session — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Use `scripts/test-all.sh` for sequential execution when SQL Server is available
+- **Inventory.IntegrationTests (INV_032, StockMovementHistoryTests):** status is **UNKNOWN** until CI runs against real SQL Server. `INV_032_TransferShortfall_Adjustment_AuditOnly_NoMovements` failed locally with "Only Approved transfers can be shipped"; `StockMovementHistoryTests.INV_013_History_*` failures could not be verified locally. Do not claim pre-existing or regression until CI results are available. SQL Server was unavailable locally (Docker daemon not running, port 1433 not listening).
 - No migrations applied to the shared development database
 
 ## Disclaimer

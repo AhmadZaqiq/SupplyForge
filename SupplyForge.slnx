@@ -4,10 +4,20 @@
     <Project Path="src/Host/SupplyForge.Host/SupplyForge.Host.csproj" />
   </Folder>
   <Folder Name="/src/Modules/" />
+  <Folder Name="/src/Modules/Inbound/">
+    <Project Path="src/Modules/Inbound/SupplyForge.Inbound.Contracts/SupplyForge.Inbound.Contracts.csproj" />
+    <Project Path="src/Modules/Inbound/SupplyForge.Inbound.Infrastructure/SupplyForge.Inbound.Infrastructure.csproj" />
+    <Project Path="src/Modules/Inbound/SupplyForge.Inbound/SupplyForge.Inbound.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Integrations/">
     <Project Path="src/Modules/Integrations/SupplyForge.Integrations.Contracts/SupplyForge.Integrations.Contracts.csproj" />
     <Project Path="src/Modules/Integrations/SupplyForge.Integrations.Infrastructure/SupplyForge.Integrations.Infrastructure.csproj" />
     <Project Path="src/Modules/Integrations/SupplyForge.Integrations/SupplyForge.Integrations.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Finance/">
+    <Project Path="src/Modules/Finance/SupplyForge.Finance.Contracts/SupplyForge.Finance.Contracts.csproj" />
+    <Project Path="src/Modules/Finance/SupplyForge.Finance.Infrastructure/SupplyForge.Finance.Infrastructure.csproj" />
+    <Project Path="src/Modules/Finance/SupplyForge.Finance/SupplyForge.Finance.csproj" />
   </Folder>
   <Folder Name="/src/Modules/Inventory/">
     <Project Path="src/Modules/Inventory/SupplyForge.Inventory.Contracts/SupplyForge.Inventory.Contracts.csproj" />
@@ -30,12 +40,39 @@
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore.Infrastructure/SupplyForge.PlatformCore.Infrastructure.csproj" />
     <Project Path="src/Modules/PlatformCore/SupplyForge.PlatformCore/SupplyForge.PlatformCore.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Sales/">
+    <Project Path="src/Modules/Sales/SupplyForge.Sales.Contracts/SupplyForge.Sales.Contracts.csproj" />
+    <Project Path="src/Modules/Sales/SupplyForge.Sales/SupplyForge.Sales.csproj" />
+    <Project Path="src/Modules/Sales/SupplyForge.Sales.Infrastructure/SupplyForge.Sales.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Shipping/">
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping.Contracts/SupplyForge.Shipping.Contracts.csproj" />
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping/SupplyForge.Shipping.csproj" />
+    <Project Path="src/Modules/Shipping/SupplyForge.Shipping.Infrastructure/SupplyForge.Shipping.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Fulfillment/">
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment.Contracts/SupplyForge.Fulfillment.Contracts.csproj" />
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment/SupplyForge.Fulfillment.csproj" />
+    <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment.Infrastructure/SupplyForge.Fulfillment.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
   </Folder>
   <Folder Name="/tests/" />
   <Folder Name="/tests/ArchitectureTests/">
     <Project Path="tests/ArchitectureTests/SupplyForge.ArchitectureTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Finance.IntegrationTests/">
+    <Project Path="tests/Finance.IntegrationTests/SupplyForge.Finance.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Finance.UnitTests/">
+    <Project Path="tests/Finance.UnitTests/SupplyForge.Finance.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Inbound.IntegrationTests/">
+    <Project Path="tests/Inbound.IntegrationTests/SupplyForge.Inbound.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Inbound.UnitTests/">
+    <Project Path="tests/Inbound.UnitTests/SupplyForge.Inbound.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tests/Inventory.IntegrationTests/">
     <Project Path="tests/Inventory.IntegrationTests/SupplyForge.Inventory.IntegrationTests.csproj" />
@@ -60,5 +97,17 @@
   </Folder>
   <Folder Name="/tests/PlatformCore.UnitTests/">
     <Project Path="tests/PlatformCore.UnitTests/SupplyForge.PlatformCore.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Sales.IntegrationTests/">
+    <Project Path="tests/Sales.IntegrationTests/SupplyForge.Sales.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Sales.UnitTests/">
+    <Project Path="tests/Sales.UnitTests/SupplyForge.Sales.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Shipping.IntegrationTests/">
+    <Project Path="tests/Shipping.IntegrationTests/SupplyForge.Shipping.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Shipping.UnitTests/">
+    <Project Path="tests/Shipping.UnitTests/SupplyForge.Shipping.UnitTests.csproj" />
   </Folder>
 </Solution>

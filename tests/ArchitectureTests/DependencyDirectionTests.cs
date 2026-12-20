@@ -12,6 +12,7 @@ public class DependencyDirectionTests
         "SupplyForge.Integrations.Contracts",
         "SupplyForge.MasterData.Contracts",
         "SupplyForge.Procurement.Contracts",
+        "SupplyForge.Fulfillment.Contracts",
     ];
 
     // ADR-001 §PRD-confirmed 2: a contract assembly is a leaf — no outward
@@ -30,6 +31,9 @@ public class DependencyDirectionTests
         "SupplyForge.Integrations.Contracts",
         "SupplyForge.MasterData.Contracts",
         "SupplyForge.Procurement.Contracts",
+        "SupplyForge.Fulfillment",
+        "SupplyForge.Fulfillment.Infrastructure",
+        "SupplyForge.Fulfillment.Contracts",
         "SupplyForge.Shared",
         "SupplyForge.Host",
         "Microsoft.EntityFrameworkCore",
@@ -43,6 +47,7 @@ public class DependencyDirectionTests
         ["SupplyForge.Integrations", "SupplyForge.Integrations.Infrastructure"],
         ["SupplyForge.MasterData", "SupplyForge.MasterData.Infrastructure"],
         ["SupplyForge.Procurement", "SupplyForge.Procurement.Infrastructure"],
+        ["SupplyForge.Fulfillment", "SupplyForge.Fulfillment.Infrastructure"],
     ];
 
     [Fact]
@@ -109,11 +114,14 @@ public class DependencyDirectionTests
                      "SupplyForge.Integrations",
                      "SupplyForge.Integrations.Contracts",
                      "SupplyForge.Integrations.Infrastructure",
-                     "SupplyForge.MasterData",
-                     "SupplyForge.MasterData.Contracts",
-                     "SupplyForge.MasterData.Infrastructure",
-                     "SupplyForge.Host",
-                 })
+            "SupplyForge.MasterData",
+            "SupplyForge.MasterData.Contracts",
+            "SupplyForge.MasterData.Infrastructure",
+            "SupplyForge.Fulfillment",
+            "SupplyForge.Fulfillment.Contracts",
+            "SupplyForge.Fulfillment.Infrastructure",
+            "SupplyForge.Host",
+                })
         {
             Assert.False(
                 refs.Contains(module, StringComparer.OrdinalIgnoreCase),
@@ -149,6 +157,9 @@ public class DependencyDirectionTests
             "SupplyForge.MasterData.Contracts",
             "SupplyForge.MasterData",
             "SupplyForge.MasterData.Infrastructure",
+            "SupplyForge.Fulfillment.Contracts",
+            "SupplyForge.Fulfillment",
+            "SupplyForge.Fulfillment.Infrastructure",
             "SupplyForge.Host",
         };
 
@@ -182,6 +193,8 @@ public class DependencyDirectionTests
                      "SupplyForge.MasterData",
                      "SupplyForge.MasterData.Contracts",
                      "SupplyForge.MasterData.Infrastructure",
+                     "SupplyForge.Fulfillment",
+                     "SupplyForge.Fulfillment.Infrastructure",
                  })
         {
             var refs = Load(module).GetReferencedAssemblies().Select(a => a.Name ?? string.Empty);

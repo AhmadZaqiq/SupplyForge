@@ -165,6 +165,8 @@ public class PlatformCoreDbContext : DbContext
             e.Property(x => x.PayloadHash).HasMaxLength(128).IsRequired();
             e.Property(x => x.Status).HasMaxLength(40).IsRequired();
             e.HasIndex(x => x.CreatedAt);
+            // IDEM-06: reclamation sweep predicate (Status == Completed && ExpiresAt <= now).
+            e.HasIndex(x => new { x.Status, x.ExpiresAt });
         });
 
         modelBuilder.Entity<JobRun>(e =>

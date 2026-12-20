@@ -6,10 +6,16 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using SupplyForge.Finance.Contracts.InvoiceGeneration;
+using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Auth;
 using SupplyForge.Host.Authorization;
+using SupplyForge.Host.Fulfillment;
 using SupplyForge.Host.Integrations;
+using SupplyForge.Host.Shipping;
 using SupplyForge.Host.Notifications;
 using SupplyForge.Host.RateLimiting;
 using SupplyForge.PlatformCore.Application.Email;
@@ -80,9 +86,58 @@ public static class ServiceCollectionExtensions
                     "__EFMigrationsHistory",
                     SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext.Schema)));
 
+        // B1: Finance module DbContext (invoice generation). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Finance.Infrastructure.Data.FinanceDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Finance.Infrastructure.Data.FinanceDbContext.Schema)));
+
+        // A2: Inbound module DbContext (expected deliveries, goods receipts,
+        // inspections, discrepancies). Same single connection, per-module
+        // schema history table (ADR-003). Required so the Inbound query/command
+        // services (e.g. AcceptedQtyQueryService for FIN-003) resolve, and so
+        // the ambient session can enlist it (MOD-TXN-01/04).
+        services.AddDbContext<SupplyForge.Inbound.Infrastructure.Data.InboundDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Inbound.Infrastructure.Data.InboundDbContext.Schema)));
+
+        // A3: Sales module DbContext (sales orders). Same single connection,
+        // per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Sales.Infrastructure.Data.SalesDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Sales.Infrastructure.Data.SalesDbContext.Schema)));
+
+        // A4: Shipping module DbContext (carriers, SHP-001). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext.Schema)));
+
+        // A4: Fulfillment module DbContext (pick/pack/dispatch, FUL-001…035).
+        // Same single connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext.Schema)));
+
         services.AddScoped<PlatformSharedServices>();
+        // PLT-041/PLT-045: branch-scoped audit search (service layer only;
+        // HTTP exposure is a separate, later step).
+        services.AddScoped<IAuditQuery, AuditQueryService>();
         services.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
         services.AddScoped<SupplyForge.Shared.Idempotency.IIdempotencyStore>(sp =>
+            sp.GetRequiredService<PlatformSharedServices>());
+        // IDEM-06: expired-key reclamation sweeper (background worker below).
+        services.AddScoped<SupplyForge.Shared.Idempotency.IIdempotencyCleanup>(sp =>
             sp.GetRequiredService<PlatformSharedServices>());
         services.AddScoped<SupplyForge.Shared.Sequencing.IDocumentSequenceService>(sp =>
             sp.GetRequiredService<PlatformSharedServices>());
@@ -111,6 +166,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(outboxOptions);
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.OutboxDispatcher>();
         services.AddHostedService<SupplyForge.Host.Integrations.OutboxDispatcherWorker>();
+        // IDEM-06: periodically reclaim expired, completed idempotency keys.
+        services.AddSingleton(new SupplyForge.Host.Integrations.IdempotencyCleanupOptions());
+        services.AddHostedService<SupplyForge.Host.Integrations.IdempotencyCleanupWorker>();
 
         services.AddSingleton(TimeProvider.System);
 
@@ -198,14 +256,63 @@ public static class ServiceCollectionExtensions
         // root (no Integrations.Infrastructure → PlatformCore.Infrastructure reference).
         services.AddScoped<IntegrationsSeed>();
 
+        // A4 INC5: Fulfillment module permission codes + CompanyAdministrator
+        // mappings, same Host-composition-root pattern as IntegrationsSeed.
+        services.AddScoped<FulfillmentSeed>();
+
+        // SHIP-1 INC3: Shipping module permission codes + CompanyAdministrator
+        // mappings, same Host-composition-root pattern as FulfillmentSeed.
+        services.AddScoped<ShippingSeed>();
+
+        // FIN-HTTP INC1 (B-12 Option B): Finance AR permission codes +
+        // CompanyAdministrator mappings, same Host-composition-root pattern.
+        services.AddScoped<SupplyForge.Host.Finance.FinanceArSeed>();
+
         // A1-1: company singleton + three-branch first-run seed (MD-001,
         // MD-002), next to the platform catalogue seed in Program.cs.
         services.AddScoped<SupplyForge.MasterData.Infrastructure.Data.MasterDataSeed>();
 
         // A1-5 Increment 2: atomic movement poster.
         services.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
+        // D-14: reservation options bound from "Inventory:Reservation" (default OFF).
+        var reservationOptions = new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions();
+        configuration.GetSection(SupplyForge.Inventory.Infrastructure.InventoryReservationOptions.SectionName)
+            .Bind(reservationOptions);
+        reservationOptions.Validate();
+        // Register IOptions<> so StockMovementPoster can inject it.
+        services.AddOptions<SupplyForge.Inventory.Infrastructure.InventoryReservationOptions>()
+            .Bind(configuration.GetSection(SupplyForge.Inventory.Infrastructure.InventoryReservationOptions.SectionName));
+        // D-14: reservation command service + contract (INV-020…026).
+        // Registered only when Inventory:Reservation:Enabled is true (default OFF).
+        // When OFF, IReservationCommand resolves to DisabledReservationCommand which
+        // throws ReservationDisabledException on every call.
+        if (reservationOptions.Enabled)
+        {
+            services.AddScoped<SupplyForge.Inventory.Infrastructure.ReservationService>();
+            services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
+                SupplyForge.Inventory.Infrastructure.ReservationService>();
+        }
+        else
+        {
+            services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationCommand,
+                SupplyForge.Inventory.Infrastructure.DisabledReservationCommand>();
+        }
+        // A2: Inbound → Inventory command contracts (INB-025, INB-060).
+        services.AddScoped<SupplyForge.Inventory.Contracts.Receipt.IInventoryReceiptCommand,
+            SupplyForge.Inventory.Infrastructure.InventoryReceiptCommand>();
+        services.AddScoped<SupplyForge.Inventory.Contracts.Receipt.IPutAwayCommand,
+            SupplyForge.Inventory.Infrastructure.PutAwayCommand>();
+        // A2: Inbound → Inventory supplier-return command contract (INB-041).
+        services.AddScoped<SupplyForge.Inventory.Contracts.Receipt.ISupplierReturnCommand,
+            SupplyForge.Inventory.Infrastructure.SupplierReturnCommand>();
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationQuery,
             SupplyForge.MasterData.Infrastructure.Location.LocationQuery>();
+        // A2: Inbound → MasterData product query contract (INB-030).
+        services.AddScoped<SupplyForge.MasterData.Contracts.Product.IProductQuery,
+            SupplyForge.MasterData.Infrastructure.ProductQuery>();
+        // MOD-11/FIN-041: Finance → MasterData customer credit query contract.
+        services.AddScoped<SupplyForge.MasterData.Contracts.Customer.ICustomerQuery,
+            SupplyForge.MasterData.Infrastructure.CustomerQuery>();
 
         // A1-7: transfer / adjustment / opening import orchestrators.
         services.AddScoped<SupplyForge.Inventory.Infrastructure.TransferOrchestrator>();
@@ -214,12 +321,111 @@ public static class ServiceCollectionExtensions
 
         // A2-1b: purchase requisition command service (PRC-001, PRC-002).
         services.AddScoped<SupplyForge.Procurement.Infrastructure.RequisitionCommandService>();
+        // A2: Inbound → Procurement PO receipt update contract (PRC-055, PRC-051).
+        services.AddScoped<SupplyForge.Procurement.Contracts.Receipt.IPurchaseOrderReceiptUpdate,
+            SupplyForge.Procurement.Infrastructure.PurchaseOrderReceiptUpdate>();
+        // A2: Inbound module services (expected deliveries, goods receipt,
+        // inspection, putaway, discrepancies) + incoming projection query (INB-001).
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.ExpectedDeliveryService>();
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.GoodsReceiptService>();
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.InspectionService>();
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.PutawayService>();
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.DiscrepancyService>();
+        services.AddScoped<SupplyForge.Inbound.Infrastructure.Services.SupplierReturnService>();
+        services.AddScoped<SupplyForge.Inbound.Contracts.Incoming.IIncomingProjectionQuery,
+            SupplyForge.Inbound.Infrastructure.Services.IncomingProjectionQuery>();
+
+        // A3: Sales order command + query services (SAL-030 draft creation).
+        services.AddScoped<SupplyForge.Sales.Infrastructure.SalesOrderService>();
+        services.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderStatusCommand>(sp =>
+            sp.GetRequiredService<SupplyForge.Sales.Infrastructure.SalesOrderService>());
+        services.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderQuery,
+            SupplyForge.Sales.Infrastructure.SalesOrderQueryService>();
+        // A3: Sales availability query (SAL-033/040) — delegates to Inventory contract.
+        services.AddScoped<SupplyForge.Sales.Contracts.ISalesAvailabilityQuery,
+            SupplyForge.Sales.Infrastructure.SalesAvailabilityQuery>();
+        // A3: tax rate query contract (SAL-023) — Master Data provider.
+        services.AddScoped<SupplyForge.MasterData.Contracts.Tax.ITaxRateQuery,
+            SupplyForge.MasterData.Infrastructure.TaxRateQuery>();
+
+        // A4: Fulfillment command/query services (FUL-001…). Reads reservations
+        // and locations through contracts only (MOD-2).
+        services.AddScoped<SupplyForge.Fulfillment.Infrastructure.FulfillmentService>();
+        services.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery,
+            SupplyForge.Fulfillment.Infrastructure.FulfillmentQueryService>();
+        services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationQuery,
+            SupplyForge.Inventory.Infrastructure.ReservationQueryService>();
+
+        // A4: carrier master command + query services (SHP-001).
+        services.AddScoped<SupplyForge.Shipping.Infrastructure.CarrierService>();
+        services.AddScoped<SupplyForge.Shipping.Contracts.ICarrierQuery,
+            SupplyForge.Shipping.Infrastructure.CarrierQueryService>();
+        // SHIP-1 INC1: shipment creation from dispatch (SHP-010) + reads.
+        services.AddScoped<SupplyForge.Shipping.Infrastructure.ShipmentService>();
+        services.AddScoped<SupplyForge.Shipping.Contracts.IShipmentQuery,
+            SupplyForge.Shipping.Infrastructure.ShipmentQueryService>();
+
+        // B1: invoice generation service + ShipmentDispatched outbox consumer.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.InvoiceGenerationService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.InvoiceGeneration.IInvoiceGenerationQuery,
+            SupplyForge.Finance.Infrastructure.Services.InvoiceGenerationQueryService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.InvoiceGeneration.IInvoiceReconciliationQuery,
+            SupplyForge.Finance.Infrastructure.Services.InvoiceReconciliationQueryService>();
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.ReconciliationJobService>();
+        // B2 FIN-003: three-way matching service + cross-module query contracts.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.ThreeWayMatchService>();
+        services.AddScoped<SupplyForge.Procurement.Contracts.Receipt.IPurchaseOrderLineQuery,
+            SupplyForge.Procurement.Infrastructure.PurchaseOrderLineQueryService>();
+        services.AddScoped<SupplyForge.Inbound.Contracts.Receipt.IAcceptedQtyQuery,
+            SupplyForge.Inbound.Infrastructure.Services.AcceptedQtyQueryService>();
+        // B2 FIN-004: supplier invoice status lifecycle service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierInvoiceStatusService>();
+        // B2 FIN-040: supplier balance and aging query service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierBalanceQueryService>();
+        // B2 FIN-007: supplier credit/debit note service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CreditNoteService>();
+        // B2 FIN-010…014: supplier payment service.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierPaymentService>();
+        // FIN-030: customer payment service (AR record/reverse; allocation pending FIN-020).
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerPaymentService>();
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CustomerCreditNoteService>();
+        // FIN-HTTP INC1 (B-12 Option B): AR invoice read query (FIN-020/022).
+        services.AddScoped<SupplyForge.Finance.Contracts.CustomerInvoice.ICustomerInvoiceQuery,
+            SupplyForge.Finance.Infrastructure.Services.CustomerInvoiceQueryService>();
+        // FIN-HTTP INC3 (B-12 Option B): AR credit note read query (FIN-025).
+        services.AddScoped<SupplyForge.Finance.Contracts.CustomerCreditNote.ICustomerCreditNoteQuery,
+            SupplyForge.Finance.Infrastructure.Services.CustomerCreditNoteQueryService>();
+        // INB-042: supplier-return expectation service + outbox consumer.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.SupplierReturnExpectationService>();
+        // MOD-11…15/FIN-041: authoritative credit exposure + atomic reserve/release.
+        services.AddScoped<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.Credit.ICreditExposureQuery,
+            SupplyForge.Finance.Infrastructure.Services.CreditExposureService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.Credit.IReserveCredit,
+            SupplyForge.Finance.Infrastructure.Services.CreditExposureService>();
+        services.AddScoped<SupplyForge.Finance.Contracts.Credit.IReleaseCredit,
+            SupplyForge.Finance.Infrastructure.Services.CreditExposureService>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.SupplierReturnPostedConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShipmentDispatchedConsumer>();
+        // SHIP-1 INC1: second ShipmentDispatched consumer (SHP-010 shipment
+        // creation) — the dispatcher invokes every matching consumer.
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShippingDispatchedConsumer>();
+        // SHIP-1 INC4: SHP-023 notify leg — broadcast notification on
+        // ShipmentException outbox events.
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Host.Integrations.ShipmentExceptionNotificationConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();
         // A1-5 Increment 2: warehouse branch resolver for cross-branch validation.
         services.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        // SAL-044: warehouses of the selling branch for confirm-time selection.
+        services.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseQuery,
+            SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseQuery>();
 
         // A1-8: availability query (INV-100)
         services.AddScoped<SupplyForge.Inventory.Infrastructure.AvailabilityCalculator>();
@@ -239,6 +445,14 @@ public static class ServiceCollectionExtensions
         replenishmentOptions.Validate();
         services.AddSingleton(replenishmentOptions);
         services.AddHostedService<SupplyForge.Host.Integrations.ReplenishmentWorker>();
+        services.AddHostedService<SupplyForge.Host.Integrations.ReconciliationWorker>();
+        // INV-011: periodic stock reconciliation worker (default hourly;
+        // delay-first loop, so test hosts are unaffected unless configured).
+        var stockReconciliationOptions = configuration.GetSection(StockReconciliationOptions.SectionName)
+            .Get<StockReconciliationOptions>() ?? new StockReconciliationOptions();
+        stockReconciliationOptions.Validate();
+        services.AddSingleton(stockReconciliationOptions);
+        services.AddHostedService<SupplyForge.Host.Integrations.StockReconciliationWorker>();
 
         // A1-4 Part 2 (BRN-010, Q-C/Q-D/Q-E): branch scope. The scoped holder
         // carries the per-request scope; ICurrentBranchScope resolves to
@@ -271,7 +485,12 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<SupplyForge.Integrations.Infrastructure.Data.IntegrationsDbContext>(),
             sp.GetRequiredService<SupplyForge.MasterData.Infrastructure.Data.MasterDataDbContext>(),
             sp.GetRequiredService<SupplyForge.Inventory.Infrastructure.Data.InventoryDbContext>(),
-            sp.GetRequiredService<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>()));
+            sp.GetRequiredService<SupplyForge.Procurement.Infrastructure.Data.ProcurementDbContext>(),
+            sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Data.FinanceDbContext>(),
+            sp.GetRequiredService<SupplyForge.Inbound.Infrastructure.Data.InboundDbContext>(),
+            sp.GetRequiredService<SupplyForge.Sales.Infrastructure.Data.SalesDbContext>(),
+            sp.GetRequiredService<SupplyForge.Shipping.Infrastructure.Data.ShippingDbContext>(),
+            sp.GetRequiredService<SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext>()));
 
         // SEC-10 / ADR-004 / ADR-006: standard JWT Bearer handler, HS256 only,
         // explicit 2-minute clock skew.

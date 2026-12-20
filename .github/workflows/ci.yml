@@ -34,6 +34,15 @@ jobs:
       - name: Build solution
         run: dotnet build
 
+      # NFR-042: formatting is part of the gate, not a local habit.
+      - name: Verify formatting
+        run: dotnet format SupplyForge.slnx --verify-no-changes
+
+      # NFR-061: the Host container image must build on every run
+      # (build only — no push, no registry login).
+      - name: Build Host container image
+        run: docker build -f Dockerfile .
+
       - name: Start SQL Server container
         run: >
           docker run
@@ -69,6 +78,21 @@ jobs:
       - name: Run unit tests (MasterData)
         run: dotnet test tests/MasterData.UnitTests/
 
+      - name: Run unit tests (Procurement)
+        run: dotnet test tests/Procurement.UnitTests/
+
+      - name: Run unit tests (Inbound)
+        run: dotnet test tests/Inbound.UnitTests/
+
+      - name: Run unit tests (Finance)
+        run: dotnet test tests/Finance.UnitTests/
+
+      - name: Run unit tests (Sales)
+        run: dotnet test tests/Sales.UnitTests/
+
+      - name: Run unit tests (Shipping)
+        run: dotnet test tests/Shipping.UnitTests/
+
       - name: Run architecture tests
         run: dotnet test tests/ArchitectureTests/
 
@@ -80,6 +104,24 @@ jobs:
 
       - name: Run integration tests (MasterData)
         run: dotnet test tests/MasterData.IntegrationTests/
+
+      - name: Run integration tests (Procurement)
+        run: dotnet test tests/Procurement.IntegrationTests/
+
+      - name: Run integration tests (Inbound)
+        run: dotnet test tests/Inbound.IntegrationTests/
+
+      - name: Run integration tests (Finance)
+        run: dotnet test tests/Finance.IntegrationTests/
+
+      - name: Run integration tests (Sales)
+        run: dotnet test tests/Sales.IntegrationTests/
+
+      - name: Run integration tests (Shipping)
+        run: dotnet test tests/Shipping.IntegrationTests/
+
+      - name: Run integration tests (Fulfillment)
+        run: dotnet test tests/Fulfillment.IntegrationTests/
 
       - name: Stop and remove SQL Server container
         if: always()

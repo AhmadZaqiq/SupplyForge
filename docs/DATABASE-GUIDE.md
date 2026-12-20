@@ -9,10 +9,38 @@ cross-checked against the entity classes. This guide is **descriptive of the
 current schema, not a requirements source** — it goes stale the moment a
 migration changes the model, so re-read the snapshot when that happens.
 
-**Scope:** 4 modules, 4 schemas, **42 tables** in one SQL Server database
-(`SupplyForge`) — of which **32 are applied** to the development database
-(`platform` 14, `master_data` 15, `integrations` 3) and **10 `inventory` tables
-exist only in migration files** (`20261125171326_A1InventoryLedger`,
+**Scope:** originally documented 4 modules / 4 schemas / 42 tables. **Since then
+the schema has grown to 8 modules / 8 schemas** — the guide below still describes
+the original 4 in full; the three newer modules are summarised here and their
+migrations are the authority:
+
+- **`procurement`** (Procurement, A2): `PurchaseRequisition`, `RequisitionLine`,
+  `Rfq`, `RfqLine`, `Quote`, `QuoteLine`, `PurchaseOrder`, `PurchaseOrderLine`,
+  `PurchaseOrderExpectedDateHistory`.
+- **`inbound`** (Inbound, A2): `ExpectedDelivery`, `ExpectedDeliveryLine`,
+  `GoodsReceipt`, `GoodsReceiptLine`, `InspectionSession`, `InspectionLine`,
+  `Discrepancy`, `SupplierReturn`, `SupplierReturnLine`.
+- **`finance`** (Finance, B1+B2): `InvoiceGeneration`, `InvoiceGenerationAttempt`,
+  `ReconciliationReport`, `ReconciliationMismatch`, `SupplierInvoice`,
+  `SupplierInvoiceLine`, `CreditNote`, `CreditNoteLine`, `SupplierPayment`,
+  `SupplierPaymentAllocation`, `SupplierPaymentReversal`,
+  `SupplierReturnExpectation` (INB-042), `CustomerCreditExposure` + `CreditReservation`
+  (MOD-11…15 / FIN-041), `CustomerPayment` + `CustomerPaymentReversal` (FIN-030 / FIN-046/048/014).
+- **`sales`** (Sales, A3): `SalesOrder`, `SalesOrderLine` (SAL-030/031; draft only —
+  reservation/confirm pending D-14).
+
+All 8 modules' migrations are **file-only** — none are applied to the shared
+development database (`SupplyForge`). Owner approval is required to apply them.
+All 7 were verified to apply from scratch on an empty SQL Server DB with no
+pending model changes (`AllMigrationsApplyFromScratchTests`, NFR-050, 2026-12-03).
+
+The original 4-module detail (platform 14, master_data 15, integrations 3,
+inventory 12 = 44 tables) follows.
+
+**Scope (original 4 modules):** 4 modules, 4 schemas, **42 tables** in one SQL
+Server database (`SupplyForge`) — of which **32 are applied** to the development
+database (`platform` 14, `master_data` 15, `integrations` 3) and **10 `inventory`
+tables exist only in migration files** (`20261125171326_A1InventoryLedger`,
 `20261126004151_A1TransferOrchestration`,
 `20261126213917_A1_UnitCostPrecision`,
 `20261126235623_A1_ReplenishmentAvailability`,
@@ -540,7 +568,7 @@ erDiagram
 
 ---
 
-## 6. Inventory — schema `inventory` (10 tables)
+## 6. Inventory — schema `inventory` (12 tables)
 
 **Note:** All 10 tables exist only in migration files — they are **not applied** to the development database (`SupplyForge`). Owner approval is required to apply them (`dotnet ef database update`).
 
@@ -565,7 +593,32 @@ PK `Id`. Key columns:
 
 One row per product+warehouse+location combination. PK `Id`. Key columns:
 - `ProductId`, `WarehouseId`, `LocationId` — where the stock is
-- `QtyOnHand` (decimal 18,4) — current on-hand quantity
+- `OnHand` (decimal 18,4) — current on-hand quantity
+- `Reserved` (decimal 18,4) — quantity reserved for confirmed Sales Orders (D-14 draft); `OnHand − Reserved` is the quantity available for new reservations. CHECKs: `Reserved >= 0`, `Reserved <= OnHand`.
+
+### 6.2a `Reservation` — stock reserved for a confirmed Sales Order (D-14 draft, INV-020…026)
+
+One row per Sales Order line reservation. PK `Id`. Key columns:
+- `SalesOrderId`, `SalesOrderLineId`, `SellingBranchId` — demand origin (Sales owns the order; Inventory stores the ids)
+- `ProductId`, `WarehouseId`, `LocationId` — the stock key that was reserved
+- `Qty` (decimal 18,4, CHECK `> 0`) — reserved quantity (kept for audit after release/consume; `Status` marks inactive)
+- `Status` (`Unpicked`, `PartiallyPicked`, `Picked`, `PartiallyConsumed`, `Consumed`, `Released`)
+- `Priority` (DateTimeOffset) — FIFO order = `SalesOrder.ConfirmedAt` (immutable)
+- `CreatedAt`
+
+Indexes: `(ProductId, WarehouseId, Status, Priority)`, `(SalesOrderId, Status)`, `(SalesOrderLineId, Status)`. **DRAFT — not owner-approved; D-14 §14 sign-off pending.**
+
+### 6.2b `Backorder` — persistent pending demand (D-14 draft, INV-023, §3a)
+
+One row per unfulfilled reservation remainder. PK `Id`. Key columns:
+- `SalesOrderId`, `SalesOrderLineId`, `SellingBranchId` — demand origin
+- `ProductId`, `WarehouseId`, `LocationId` (nullable = any eligible Storage location) — the stock key to allocate against
+- `Qty` (decimal 18,4, CHECK `> 0`, immutable) — original backordered quantity
+- `AllocatedQty` (decimal 18,4, CHECK `0 ≤ AllocatedQty ≤ Qty`) — quantity since allocated to a `Reservation`; remainder = `Qty − AllocatedQty`
+- `Status` (`Pending`, `Fulfilled`, `Cancelled`) — only `Pending` rows are eligible for allocation
+- `Priority` (DateTimeOffset) — FIFO order = `SalesOrder.ConfirmedAt` (immutable)
+
+Indexes: `(ProductId, WarehouseId, Status, Priority)` (FIFO drain), `(SalesOrderId, Status)`, `(SalesOrderLineId, Status)`. The `BackorderAllocator` drains `Pending` rows oldest-first on any stock increase (via `StockMovementPoster`) or reservation release, in the same ambient transaction. **DRAFT — not owner-approved.**
 
 ### 6.3 `ProductCost` — WAC cost bucket per product+warehouse
 
@@ -865,7 +918,7 @@ atomic** against concurrent use — tracked in the HANDOFF known-gaps backlog.
 
 | Question | Answer |
 |---|---|
-| How many tables? | 42 — 14 `platform`, 15 `master_data`, 3 `integrations`, 10 `inventory` |
+| How many tables? | 44 — 14 `platform`, 15 `master_data`, 3 `integrations`, 12 `inventory` |
 | Do any FKs cross modules? | No (MOD-1). Cross-module ids are plain `Guid`s with no constraint. |
 | Which module posts stock movements? | Neither of these three — Inventory (A1) does; 10 tables exist in migration files only (not applied to dev DB). |
 | Where is the audit trail? | `platform.AuditLog` (user actions) and `integrations.IntegrationLog` (system/adapter activity) |

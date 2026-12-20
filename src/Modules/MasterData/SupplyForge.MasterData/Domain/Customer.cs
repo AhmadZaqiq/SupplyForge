@@ -24,6 +24,15 @@ public class Customer
     /// </summary>
     public decimal CreditLimit { get; set; }
 
+    /// <summary>
+    /// FIN-021 (FIN-020 D5): optional payment terms for this customer.
+    /// Finance derives the invoice due date from <see cref="PaymentTerm.DueDays"/>;
+    /// null falls back to 30 days (owner condition D5).
+    /// </summary>
+    public Guid? PaymentTermId { get; set; }
+
+    public PaymentTerm? PaymentTerm { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? UpdatedAt { get; set; }

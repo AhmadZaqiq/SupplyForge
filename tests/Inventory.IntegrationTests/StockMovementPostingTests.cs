@@ -6,6 +6,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -15,7 +16,6 @@ using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -46,6 +46,21 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     private Guid _branch3Id;
 
     public async Task InitializeAsync()
+    {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
     {
         _dbName = ThrowawayDatabase.NewName("InvTest");
         await ThrowawayDatabase.CreateAsync(_dbName);
@@ -82,6 +97,8 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
         sc.AddScoped<SupplyForge.Shared.Jobs.IJobRunStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
         sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver,
             SupplyForge.MasterData.Infrastructure.Warehouse.WarehouseBranchResolver>();
+        // D-14 flag default OFF in tests; reservation tests set Enabled=true via fixture.
+        sc.AddSingleton(Microsoft.Extensions.Options.Options.Create(new SupplyForge.Inventory.Infrastructure.InventoryReservationOptions { Enabled = false }));
         sc.AddScoped<SupplyForge.Inventory.Infrastructure.StockMovementPoster>();
         sc.AddScoped<ICurrentUser>(_ => new TestCurrentUser());
         sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());

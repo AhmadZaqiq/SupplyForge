@@ -8,7 +8,6 @@ using SupplyForge.MasterData.Domain;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Security;
 using SupplyForge.Shared.Data;
 using SupplyForge.Host.Data;
 using Xunit;
@@ -24,6 +23,21 @@ public sealed class StockReconciliationTests : IAsyncLifetime
     private Guid _locationId;
 
     public async Task InitializeAsync()
+    {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
     {
         _dbName = ThrowawayDatabase.NewName("InvRecon");
         await ThrowawayDatabase.CreateAsync(_dbName);

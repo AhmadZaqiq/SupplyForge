@@ -46,6 +46,7 @@ public sealed class AvailabilityCalculator
         decimal onHand = 0m;
         decimal eligibleOnHand = 0m;
         decimal blocked = 0m;
+        decimal reserved = 0m;
 
         foreach (var balance in balances)
         {
@@ -56,6 +57,8 @@ public sealed class AvailabilityCalculator
                 if (isEligible)
                 {
                     eligibleOnHand += balance.OnHand;
+                    // D-14: reserved cache on eligible balances reduces availability.
+                    reserved += balance.Reserved;
                 }
                 else if (info.Type == LocationTypes.Quarantine || info.Type == LocationTypes.Returns || info.IsBlocked)
                 {
@@ -64,8 +67,7 @@ public sealed class AvailabilityCalculator
             }
         }
 
-        // No reservation entity yet (A3): unpicked_reserved = 0.
-        decimal reserved = 0m;
+        // D-14: available = eligible on-hand minus the reserved cache (INV-020).
         decimal available = eligibleOnHand - reserved;
 
         // In-transit: approved transfers not yet received at this warehouse.
@@ -97,7 +99,8 @@ public sealed class AvailabilityCalculator
             incomingQty,
             onHand,
             inTransit,
-            incomingDate);
+            incomingDate,
+            reserved);
     }
 
     public record AvailabilitySnapshot(
@@ -106,5 +109,6 @@ public sealed class AvailabilityCalculator
         decimal IncomingQty,
         decimal OnHand,
         decimal InTransit,
-        DateTimeOffset? IncomingDate);
+        DateTimeOffset? IncomingDate,
+        decimal Reserved);
 }

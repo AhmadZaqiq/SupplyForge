@@ -15,7 +15,6 @@ using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
-using SupplyForge.PlatformCore.Infrastructure.Services;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -43,6 +42,21 @@ public sealed class OpeningImportOrchestrationTests : IAsyncLifetime
     private Guid _branch2Id;
 
     public async Task InitializeAsync()
+    {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
     {
         _dbName = ThrowawayDatabase.NewName("InvOpening");
         await ThrowawayDatabase.CreateAsync(_dbName);

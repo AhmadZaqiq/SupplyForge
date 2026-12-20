@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure;
 using SupplyForge.Inventory.Infrastructure.Data;
@@ -22,19 +23,25 @@ public sealed class OpeningImportOrchestrator
     private readonly IWarehouseBranchResolver _warehouseBranchResolver;
     private readonly IBranchGuard _branchGuard;
     private readonly IDbSessionFactory _sessionFactory;
+    private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly ICurrentBranchScope? _currentBranchScope;
 
     public OpeningImportOrchestrator(
         InventoryDbContext inventory,
         StockMovementPoster poster,
         IWarehouseBranchResolver warehouseBranchResolver,
         IBranchGuard branchGuard,
-        IDbSessionFactory sessionFactory)
+        IDbSessionFactory sessionFactory,
+        IServiceScopeFactory? scopeFactory = null,
+        ICurrentBranchScope? currentBranchScope = null)
     {
         _inventory = inventory;
         _poster = poster;
         _warehouseBranchResolver = warehouseBranchResolver;
         _branchGuard = branchGuard;
         _sessionFactory = sessionFactory;
+        _scopeFactory = scopeFactory;
+        _currentBranchScope = currentBranchScope;
     }
 
     /// <summary>
@@ -137,7 +144,35 @@ public sealed class OpeningImportOrchestrator
     /// Creates OpeningBalance movements via the poster for each line.
     /// Idempotency key per line: opening:{OpeningImportId}:line:{LineIndex}.
     /// </summary>
-    public async Task PostOpeningImportAsync(Guid openingImportId, CancellationToken ct = default)
+    public Task PostOpeningImportAsync(Guid openingImportId, CancellationToken ct = default)
+    {
+        // D-14 §6 / brief §15 defect #2 remediation: whole-operation 1205 retry
+        // in a fresh scope; per-line idempotency claims roll back with the TXN
+        // and are re-claimed on replay.
+        if (_scopeFactory is null)
+        {
+            return PostOpeningImportOnceAsync(openingImportId, ct);
+        }
+
+        // Attempt 0 runs in the ambient scope (happy-path semantics unchanged);
+        // only a genuine 1205 replay runs fresh-scope, where the victim
+        // context's tracked entities must not be reused (D-14 §6).
+        return DeadlockRetry.RunAsync(async (attempt, token) =>
+        {
+            if (attempt == 0)
+            {
+                await PostOpeningImportOnceAsync(openingImportId, token);
+                return;
+            }
+
+            using var scope = _scopeFactory.CreateScope();
+            BranchScopePropagation.Apply(scope.ServiceProvider, _currentBranchScope);
+            var self = scope.ServiceProvider.GetRequiredService<OpeningImportOrchestrator>();
+            await self.PostOpeningImportOnceAsync(openingImportId, token);
+        }, ReservationService.IsDeadlock, DeadlockRetry.DefaultMaxRetries, ct);
+    }
+
+    private async Task PostOpeningImportOnceAsync(Guid openingImportId, CancellationToken ct = default)
     {
         OpeningImport? import = await _inventory.OpeningImports.FindAsync([openingImportId], ct);
         if (import is null)

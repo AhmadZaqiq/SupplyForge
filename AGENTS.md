@@ -6,15 +6,15 @@ Modular-monolith backend for the full goods lifecycle: supplier → purchase →
 ## Shared workflow (OpenCode + Kilo)
 - **One writer at a time.** The owner sets `Active agent:` in `docs/HANDOFF.md` §2. If it names another agent, stop.
 - **No concurrent writes.** If the previous agent's inactivity cannot be verified (no handoff, stale handoff, or another agent may still be active), do not write. Wait for the owner to confirm the handoff.
-- **Start of every session:** read `docs/HANDOFF.md` §2 "Current handoff", `docs/A1-PROGRESS.md`, `docs/Decision Register.md`; run `git status` and `git log --oneline -3`; verify the handoff against the repo.
+- **Start of every session:** read `docs/HANDOFF.md` §2 "Current handoff", `docs/A1-PROGRESS.md`, `docs/Decision Register.md`; run `git status` and `git log --oneline -3`; verify the handoff against the repo. Read `HANDOFF-ARCHIVE.md` only when §2 links to an entry.
 - **Conflict rule:** if HANDOFF, Git, actual source, or the Decision Register disagree, stop and report the discrepancy. Never resolve it with assumptions.
-- **Before stopping or switching:** refresh the full handoff record (files, decisions, build/test/format, migration status, git status, last commit), `docs/A1-PROGRESS.md`, and `docs/Decision Register.md`; set `Active agent: none`.
+- **Before stopping or switching:** refresh the full handoff record (files, decisions, build/test/format, migration status, git status, last commit), `docs/A1-PROGRESS.md`, and `docs/Decision Register.md`; set `Active agent: none`. Rotation: if §2 exceeds 150 lines or ~25 KB (bullets ≤120 chars), move superseded dated history verbatim into `docs/HANDOFF-ARCHIVE.md` (append-only) and leave a short pointer with a link to the archived entry.
 - **Owner decisions win.** `docs/Decision Register.md` overrides agent assumptions and old plans. Mark a superseded plan `SUPERSEDED` and link its replacement.
 - **No commit, push, or migration apply** without separate explicit owner approval. Never redo verified work without checking the handoff and the repo first.
 
 ## Source authority (highest to lowest)
 1. Latest explicit owner decisions — `docs/Decision Register.md` §8/§9 and owner instructions.
-2. Accepted ADRs — `ADR/ADR-001…006, 008, 009`; govern architecture unless superseded.
+2. Accepted ADRs — `ADR/ADR-001…006, 008, 009, 013, 014`; govern architecture unless superseded.
 3. PRD — `docs/prd/` (start `INDEX.md`, `00-how-to-use.md`); governs product requirements.
 4. `docs/HANDOFF.md` — current operational state and exact next action.
 5. `docs/A1-PROGRESS.md` — increment progress and verification evidence.
@@ -32,7 +32,7 @@ Not by default: microservices, Redis, RabbitMQ, MediatR, CQRS frameworks (PRD MO
 | Engineering rules + loading index | `my-ai-knowledge/AGENTS.md` (already loaded through `opencode.json`) |
 | Workflows, general rules, expertise, templates | `my-ai-knowledge/`, opened on demand through that index |
 | Requirements (authority) | `docs/prd/`, start at `docs/prd/INDEX.md` |
-| Accepted decisions | `ADR/ADR-001` … `ADR-016`. ADR-017 … 019 are proposals, not decisions |
+| Accepted decisions | `ADR/ADR-001` … `ADR-016` directory: accepted ADR-001…006, 008, 009, 013, 014. ADR-007, 011, 015, 016 are Proposed. ADR-010 and ADR-012 do not exist. ADR-017, 018, 019, 020 are not drafted (proposals, not decisions) |
 | Decision tracking | `docs/Decision Register.md` |
 | Conceptual diagram | `SF.png` (conceptual, read-only) |
 | Archived single-file PRD | `docs/prd/_archive/`. Never read it |

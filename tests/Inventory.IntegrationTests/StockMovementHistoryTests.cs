@@ -26,6 +26,21 @@ public sealed class StockMovementHistoryTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         _dbName = ThrowawayDatabase.NewName("InvHist");
         await ThrowawayDatabase.CreateAsync(_dbName);
         await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create())) await md.Database.MigrateAsync();
@@ -76,8 +91,8 @@ public sealed class StockMovementHistoryTests : IAsyncLifetime
         await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
         var b = branchId ?? _branchId;
         var c = created ?? DateTimeOffset.UtcNow;
-        await inv.Database.ExecuteSqlAsync(
-            $"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,SourceDocumentId,CreatedAt,BranchId) VALUES (NEWID(),'Receipt','{_productId}','{_warehouseId}','{_locationId}',{qty},0,'{sourceType}',{(sourceId.HasValue ? $"'{sourceId.Value}'" : "NULL")},'{c:O}','{b}')");
+        await inv.Database.ExecuteSqlInterpolatedAsync(
+            $"INSERT INTO inventory.StockMovement (MovementId,MovementType,ProductId,WarehouseId,LocationId,Qty,UnitCost,SourceDocumentType,SourceDocumentId,CreatedAt,BranchId) VALUES (NEWID(),'Receipt',{_productId},{_warehouseId},{_locationId},{qty},0,{sourceType},{sourceId},{c},{b})");
     }
 
     [Fact]

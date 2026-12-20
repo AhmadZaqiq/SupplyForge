@@ -53,7 +53,7 @@ public sealed class AvailabilityQueryService : IAvailabilityQueryService
             WarehouseId: warehouseId,
             OnHand: snapshot.OnHand,
             Available: snapshot.Available,
-            Reserved: 0m, // No reservation entity yet (A3): unpicked_reserved = 0.
+            Reserved: snapshot.Reserved,
             Blocked: snapshot.Blocked,
             InTransit: snapshot.InTransit,
             IncomingQty: snapshot.IncomingQty,

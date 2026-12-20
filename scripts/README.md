@@ -212,3 +212,39 @@ scripts/test-all.sh --integration-only  # run only the three SQL Server integrat
 | 0 | All projects passed |
 | 1 | Invalid argument or script error |
 | (non-zero) | Propagated from `dotnet test` on first failure |
+
+---
+
+## 5. `cleanup-throwaway-dbs.sh`
+
+**Purpose:** Reclaim leaked integration-test databases. Test classes create
+`SupplyForge_<prefix>_<guid>` databases via `ThrowawayDatabase.NewName` and
+drop them on cleanup; a killed test host or a failed initialization can
+still leak one, and hundreds of leaked databases slow every later
+`CREATE DATABASE` (observed 2026-12, TEST-HYGIENE-1).
+
+### Usage
+```bash
+scripts/cleanup-throwaway-dbs.sh            # dry-run (default): list matches + COUNT
+scripts/cleanup-throwaway-dbs.sh --apply    # drop every matching database (owner-run)
+SF_SA_PASSWORD='...' scripts/cleanup-throwaway-dbs.sh --apply
+```
+
+### Behavior
+- Dry-run by default: lists matching databases and prints `COUNT=<n>`; drops
+  only with `--apply`.
+- Matches **only** `SupplyForge_<prefix>_<32 lowercase hex guid>` (the
+  `ThrowawayDatabase.NewName` pattern). The shared development database
+  (`SupplyForge`, no suffix) can never match.
+- Refuses to run (exit 1) when more than 500 databases match.
+- `--apply` drops each match with
+  `ALTER DATABASE ... SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ...`.
+- Connects via `docker exec supplyforge-sqlserver` sqlcmd, falling back to a
+  host `sqlcmd`. Password from `SF_SA_PASSWORD` (local-dev default mirrors
+  `ThrowawayDatabase.cs` when unset).
+
+### Exit Codes
+| Code | Meaning |
+|---|---|
+| 0 | Listed (dry-run) or dropped (`--apply`) successfully |
+| 1 | Usage error, >500 matches (refused), or no sqlcmd available |

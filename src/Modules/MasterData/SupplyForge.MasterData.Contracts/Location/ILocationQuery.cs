@@ -15,6 +15,14 @@ public interface ILocationQuery
     Task<IReadOnlyDictionary<Guid, LocationInfo>> GetLocationInfosAsync(
         IEnumerable<Guid> locationIds,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Every location of a warehouse, ordered by (Code, Id) so pick lists and
+    /// staging selection are deterministic (FUL-010).
+    /// </summary>
+    Task<IReadOnlyList<WarehouseLocationDto>> GetLocationsByWarehouseAsync(
+        Guid warehouseId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -23,6 +31,19 @@ public interface ILocationQuery
 public record LocationInfo(
     Guid LocationId,
     Guid WarehouseId,
+    string Type,
+    bool IsBlocked,
+    bool IsActive);
+
+/// <summary>
+/// Location row for pick-list construction and staging selection (FUL-010):
+/// every location of a warehouse with its human-readable code and type.
+/// </summary>
+public sealed record WarehouseLocationDto(
+    Guid Id,
+    Guid WarehouseId,
+    string Code,
+    string Name,
     string Type,
     bool IsBlocked,
     bool IsActive);

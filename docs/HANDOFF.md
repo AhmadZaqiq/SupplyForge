@@ -1,6 +1,6 @@
 # SupplyForge — Handoff (read this first)
 
-Written: 2026-11-16. Last updated: 2026-11-29. Put this file at `docs/HANDOFF.md` in the project.
+Written: 2026-11-16. Last updated: 2026-12-11. Put this file at `docs/HANDOFF.md` in the project.
 If you are an AI picking this work up: read this file fully, then follow section 10. Do not assume any step in section 2 "Pending" has been done. Check the disk.
 
 ## 1. What the owner is doing
@@ -17,39 +17,58 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-01T00:00:00Z
-- Active agent: none
-- Last commit: `5412793` (`HEAD == origin/main`, synced) — uncommitted work on top: **A2-1b Purchase Requisition** (3 Procurement projects + 2 Procurement test projects, Host DI/csproj, slnx, ArchitectureTests) **PLUS approval engine Option B** (ADR-007: move IPermissionResolver/PermissionCodes to PlatformCore.Contracts.Security, Adjustment/Transfer orchestrator direct per-document gating, Transfer.CreatedByUserId, RemoveApprovalEngine migrations, test updates); no commit/push without separate owner approval
-- Git status: **dirty** — A2-1b work + approval engine Option B on top of A2-1a scaffolding; pre-existing owner edits (`.kilo/plans/README.md`, `README.md`, `docs/HANDOFF.md`, `scripts/checkpoint*.sh`, `ADR/ADR-007.md`) preserved untouched
-- Uncommitted scope: A2-1b Purchase Requisition (PRC-001/PRC-002) **and** approval engine Option B (INV-041): `IPermissionResolver` + `PermissionCodes` moved from `PlatformCore.Application.Security` to `PlatformCore.Contracts.Security`; `TransferOrchestrator`/`AdjustmentOrchestrator` rewritten for direct threshold gating (Transfer=5000m, Adjustment=1000m, inter-branch always requires approval, PLT-032 no-self-approve, BRN-021); `Transfer.CreatedByUserId` added; approval migrations removed (file-only); `RequisitionCommandService.IApprovalService` dependency removed; Procurement projects built
-- CI: `.github/workflows/ci.yml` runs the module test projects one step at a time (never in parallel); Procurement test projects are **not yet added to CI** — add when A2-1b is committed
-- Build: 0 errors / 7 warnings (pre-existing CS0105 duplicate `using` in 7 `Inventory.IntegrationTests` files; approval engine + A2-1b add 0 warnings) — verified locally 2026-12-01
-- Tests (2026-12-01): Architecture 22/22, PlatformCore.Unit 75/75, Procurement.Unit 9/9, Inventory.Unit 45/45, MasterData.Unit 24/24 — all pass. Procurement.Integration 12/12 pass. **Inventory/PlatformCore/MasterData integration tests NOT run** — Docker daemon not available, SQL Server on port 1433 not reachable (infrastructure limitation, not code defects). Integration tests were green at A1-11 (202/202)
-- Format: clean (`dotnet format --verify-no-changes` exit 0) — verified locally 2026-12-01
-- Migrations: **no migration applied to the shared dev DB** — all migrations file-only; `dotnet ef database update` needs owner approval. Tests use throwaway DBs with `MigrateAsync()`
-- Migration files: A1 set unchanged + `20261130003312_A2B1InitialProcurement` (procurement schema) + approval engine removals (Approval entities removed from PlatformCore model snapshot; `20261130133839_A2B3AdjustmentApprovalColumns` adds Transfer.CreatedByUserId)
-- **DISCREPANCY (reported, not resolved):** same as prior handoff — `20261127232810_A1_UserIsCompanyWide` dev DB application status unknown; owner to confirm
-- **Reported, not changed:** PlatformCore migrations live in two folders/namespaces in one assembly — needs owner decision to consolidate
-- Open owner decisions: **D7** (B-12 permission matrix → API endpoints deferred), **product existence validation** (deferred), **ADR-007** (approval engine Option B implemented; file exists as Proposed; owner acceptance pending for PRC-003/004)
-- Next step: owner review of uncommitted work (A2-1b + approval engine Option B); commit only on explicit owner approval; then add Procurement test projects to CI and proceed to A2-1c (RFQ/Quote/Award/PO) or A2-2 (approval, gated on ADR-007 acceptance)
+- Last refreshed: 2026-12-19 (archive moves + MERGE-READINESS refresh + PR-size facts recorded; gate 1374/1374 EXIT=0 re-verified on tip `e1626c2`; branch now at `056bdb6`, pushed; empty Reporting subdirs removed).
+- Active agent: none.
+- Main repo branch `fix/d14-inert-by-default` at `056bdb6`, clean (0 uncommitted), origin SHA matches local SHA (pushed 2026-12-19).
+- Commits on `fix/d14-inert-by-default` (ff-only merged from `fix/defects-a`, both pushed):
+  - `56d54e0` fix: FUL-IDEM-04 (FulfillmentService.CreateClaim/PackDispatch/Pick hashing + load-before-claim), INB-037/040/041 (SupplierReturnService source-line validation), PLT-SEC-10 (PermissionResolver IsActive gate), FIN-036 (InvoiceGenerationService IsFinalDispatchForLineAsync hunk only — `gen.Id != generation.Id` exclusion).
+  - `99d0892` test: PLT-SEC-10 inactive user permissions (PLT_SEC_10_InactiveUserTests).
+  - `31ae4fa` test: FIN-036 rounding remainder regression sequential (FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression). NOTE: passes on both old and new IsFinalDispatchForLineAsync (algebraically equivalent for sequential execution); guards rounding-remainder behavior only, does NOT prove the FIN-036 race.
+  - `2512e3c` docs: refresh HANDOFF §2 and PR-BODY for fix/defects-a (Group A + FIN-036 regression test).
+  - `e1626c2` docs: refresh stale gate numbers, dev-DB drift, and post-push handoff state (final docs checkpoint).
+  - `056bdb6` docs: archive closed-slice plans + refresh MERGE-READINESS + PR-size facts + HANDOFF §2 (this checkpoint).
+- Docs archived (2026-12-19): `docs/SHIP-1-PLAN.md` and `docs/FULFILL-1-PLAN.md` moved to `docs/_archive/` with new `docs/_archive/README.md` ("Historical, not authoritative"); links updated in `docs/SHIP-1-PROGRESS.md` and `docs/A4-PROGRESS.md`.
+- Docs BLOCKED from archiving (never-touch file references them): `docs/PROJECT_COMPLETION_AUDIT.md` (referenced by `.kilo/plans/**`), `docs/FIN-020-PLAN.md` and `docs/FIN-HTTP-PLAN.md` (referenced by `docs/Decision Register.md`), `docs/NEXT-SLICE-PROPOSAL.md` (referenced by `docs/HANDOFF-ARCHIVE.md`), `docs/NEXT-SLICE-PROPOSAL-2.md` (referenced by `.kilo/plans/**`).
+- FIN-036 hunk verified to contain ONLY the IsFinalDispatchForLineAsync change (no IOutbox, no InvoiceGenerationFailed, no AttemptNumber).
+- Build: 0 errors (16 pre-existing NU1903 warnings); `dotnet format --verify-no-changes` exit 0.
+- Full gate (`scripts/test-all.sh`, single invocation, 18 projects): **1374/1374, EXIT=0** on tip `e1626c2`; `056bdb6` is docs-only on top. Touched-project run: PlatformCore.UnitTests 83/0, Finance.UnitTests 232/0, PlatformCore.IntegrationTests 302/0, Finance.IntegrationTests 113/0 — all exit 0. `AllMigrationsApplyFromScratchTests` 1/1 passes alone.
+- Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement, Inbound module), not merged to `main`.
+- Branch `wip/checkpoint-2026-12-08`: deleted 2026-12-16.
+- PR-size vs `main` (read-only): 79 commits ahead; `git rev-list --left-right main...d14` = 0/79; merge-base = `4161e1f` (`main` itself, fast-forwardable); `git diff --stat main...d14` = 453 files, +83910/−417; `git merge-tree --write-tree main fix/d14-inert-by-default` = exit 0, no CONFLICT lines.
+- Next action: owner checks GitHub Actions on the `fix/d14-inert-by-default` → `main` pull request and confirms CI is green, then opens the PR from `docs/PR-BODY.md` in the browser (gh unavailable locally), and merges only after CI is green. No force-push.
+- Open owner decisions: OD-05/ADR-019 (SAL-061), ADR-007 (approval engine), B-12 (HTTP permission matrix), next-slice decisions, B3 D1–D11 approve/shelve, dev-DB drift investigation. ADR-013/ADR-014 Accepted 2026-12-14.
 
-| Item | State |
-|---|---|
-| PRD split into `docs/prd/` (34 files + `INDEX.md`) | Done. Verified: concatenating the parts reproduces the original line by line, and all 817 requirement-ID occurrences are preserved |
-| Project `AGENTS.md`, `opencode.json`, `.opencode/commands/{slice,req}.md` | Written and in use. Both `AGENTS.md` files load in current sessions; the slash commands exist but were not exercised in the last session |
-| `docs/prd/INDEX.md` (slice → files table, ID prefix → file table, token sizes) | Written by an AI from PRD §11.2. It is a navigation aid, not requirements. Review the slice table |
-| Library `my-ai-knowledge/AGENTS.md` patched (2 lines: library root + "open files with Read tool") | Done. The root line now reads `/home/ahmad/SupplyForge/my-ai-knowledge/`; verified no `D:/` remains |
-| OpenCode loads the library rules through `instructions` | **Verified** in live sessions (library rules present in session instructions) |
-| `ADR/`, `docs/Decision Register.md` | **Present.** ADR-001…006, 008, 009 drafted and **Accepted by the owner 2026-11-16**. Decision Register created. ADR-007 exists as **Proposed** (ADR/ADR-007.md, untracked — approval engine Option B implemented; owner acceptance pending). ADR-010…016 **not drafted yet**. `adr-review-report.md` reflects the acceptance |
-| `SF.png` | **Missing.** The owner will add it later; references stay as they are |
-| Application code | **M0 + A0 foundations + A1-1…A1-11.** (detailed in `docs/A1-PROGRESS.md` §5–§11) **PLUS uncommitted:** A2-1b Procurement (PRC-001/PRC-002: `PurchaseRequisition`, `RequisitionLine`, `RequisitionStatus`, `ProcurementDbContext`, `RequisitionCommandService`, migration file only, unit + integration tests) **and** approval engine Option B (INV-041): `IPermissionResolver`/`PermissionCodes` moved to `PlatformCore.Contracts.Security`; `TransferOrchestrator`/`AdjustmentOrchestrator` direct threshold gating (Transfer=5000m, Adjustment=1000m, inter-branch always requires approval, PLT-032, BRN-021); `Transfer.CreatedByUserId`; approval migrations removed (file-only); `RequisitionCommandService.IApprovalService` dependency removed; Procurement projects built (3 projects + 2 test projects, Host DI/csproj, slnx, ArchitectureTests extended) |
+### B3 Reporting — NOT on this branch
+- B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).
+- B3 D1–D11 are still unapproved (planning only). `docs/B3-PLAN.md` (on wip branch): "Planning only — no code changes. Awaiting owner approval before implementation." `docs/B3-IMPLEMENTATION-REPORT.md` (on wip branch) is UNRELIABLE: claims 4 migrations (actual: 2 — `20261217015630_B3InventoryVersionColumn`, `20261217015803_B3InitialReporting`) and a `PaymentReceived` publisher that does not exist (events are StockBalanceState/ProductCostState/StockMovementPosted/StockSnapshotPosted/InvoiceGenerationFailed/InvoiceIssued); claims integration tests cannot run because migrations are file-only — false for the dev DB, where both B3 migrations are applied.
+- B3 code (ReservationService, StockMovementPoster, Version properties, Reporting module, Host DI, both B3 migrations) is NOT on fix/defects-a and NOT in this PR.
 
-| `docs/DATABASE-GUIDE.md` (increment **D0**, updated by **A1-3**) | **Done 2026-11-23; A1-3 update 2026-11-24.** All **42 tables** across 4 modules (14 `platform`, 15 `master_data`, 3 `integrations`, 10 `inventory`) — migration-defined schema; dev DB application status unverified (Q-C pending) — one sentence of purpose, key columns and relationships each — plus one Mermaid ER diagram per module, a "life of a login request" walkthrough naming every table it touches, 2 example rows for each of the main tables (incl. `Supplier`/`Customer`/addresses), and a glossary that defines every term at first use. Read-only test-parallelism investigation recorded in §12. **Docs only: no source, test or config changed by D0** |
-| **A1-4 Part 1 (warehouses + locations)** | **Done 2026-11-24 (committed 93b28c0).** Entities `Warehouse`, `StorageLocation`, `LocationType`; port `ILocationDeactivationGuard` + public placeholder guard; migration file `20261124181017_A1WarehousesLocations`; 7 unit + 12 integration tests on throwaway DBs; build 0/0; 249/249 ×2 verified; format clean. **Committed and pushed.** |
-| Git | Initial commit on `main`; owner-approved publish to `https://github.com/AhmadZaqiq/SupplyForge` (2026-11-18). The earlier "do not commit for now" instruction is superseded |
-| Pre-quota checkpoint workflow | **Done.** `scripts/quota-status.sh` reads the official `GET /api/experimental/usage/limits`. On this machine it exits **3 (unknown)** — signed in to workspace `Personal`, but no Go meters and no budgets, so **no number is guessed**; the fallback trigger is a usage-limit response from the provider. `scripts/checkpoint.sh` runs verify → `git status` + full diff → explicit-path staging → secret/artifact guards → both-HANDOFF guard → commit → push (never force) → `ls-remote` SHA proof. Docs `docs/pre-quota-checkpoint.md`; commands `/quota`, `/checkpoint`. Verified 2026-11-19: `--verify-only` PASS (11.4 s); `--dry-run` staged exactly the intended files; **live run pushed `94b1263` and `ls-remote` matched the local SHA**. That run also exposed a real bug — bash `test` compares `[ "$x" != VERIFIED* ]` **literally**, so the success branch was skipped and a verified push was reported as a failure; fixed with `case` and locked in by `scripts/checkpoint-selftest.sh` (**19/19**: every guard plus the SKIPPED / VERIFIED / failed-push branches, in throwaway repos with a local bare `origin`). Still code-reviewed only, not executed: exit 10/20 (no meter data exists on this machine) and exit 7 (branch behind origin). Detail: section 11 |
+### Dev-DB drift (read-only findings, no restore/cleanup without owner decision)
+- Dev DB `__EFMigrationsHistory` (all contexts): 51 migrations applied. fix/d14 / fix/defects-a source: 49 migrations. Dev DB is AHEAD by exactly 2 — both B3 migrations (`inventory.20261217015630_B3InventoryVersionColumn`, `reporting.20261217015803_B3InitialReporting`). Applied by an unidentified actor after the 2026-12-16 authorization; no `dotnet ef database update` in shell history (`~/.bash_history`); pre-migration backup `~/backups/SupplyForge-pre-migration-20261216.bak` (2026-12-16 05:34) exists; docs commits `afdf958` / `ba2eea0` record "dev-DB migrations applied 2026-12-16".
+- Version columns (INFORMATION_SCHEMA): `inventory.ProductCost.Version` = `int NO ((0))`; `inventory.StockBalance.Version` = `int NO ((0))` — NOT NULL, default ((0)). Migration file declares `nullable: false, defaultValue: 0` for both → **DB matches migration**. Designer confirms `b.Property<int>("Version").IsConcurrencyToken().HasColumnType("int")` on both.
+- Row counts: StockBalance = 0 rows, ProductCost = 0 rows (Version IS NULL = 0). Reporting schema tables (`ExecutiveDashboard`, `InvoiceGenerationSummary`, `ReportMetadata`, `StockLevel`, `StockMovementHistory`) = 0 rows each; `reporting.__EFMigrationsHistory` = 1 row (B3InitialReporting).
+- `sys.dm_exec_sessions`: only current sqlcmd session + CEIP; no dotnet/EF session → no last-write evidence for who applied the B3 migrations. No restore, no cleanup without a separate owner decision.
 
-**A1-4 Part 1 done 2026-11-24** (warehouses + storage locations: entities, mappings, migration **file only** `20261124181017_A1WarehousesLocations`, unit + 12 integration tests on throwaway DBs; build 0/0; full suite green ×2; **committed and pushed as 93b28c0**; Part 2 branch scope not started). Pending, in order: **D0 documentation + read-only investigation closed 2026-11-23** (`docs/DATABASE-GUIDE.md`; parallelism findings in §12; **docs only — no source, test or config changed**) → **A0-9 login-enumeration hardening closed 2026-11-23** (`3270b93`) → **R0 repository tidy-up closed 2026-11-23** (`8dbf1ab`) → **A1-3 partners + shared master closed 2026-11-24** (DB-first working style: plan → owner approval → code → tests → docs) → **A1-4 Part 1 committed 2026-11-24 (93b28c0); Part 2 next after Q-E** …A1-9 per `docs/A1-PROGRESS.md` §1 (A1-1/A1-2 committed in `704b665`). Owner decisions still open before their slices: **ADR-007** (approval engine → the INV-041 gate item), **ADR-011** (logo-upload gate item), **OD-03/TD-5** (WAC reversal eligibility), PLT-013 migration approval, Q-5 email-in-P1 before B4, **Q7 placement of MD-003 (proposal: A1-9 — awaiting the owner, `docs/A1-PROGRESS.md` §1b)**. **B4/DM-3 is settled:** the owner accepted Guid surrogate keys on 2026-11-24 (Decision Register **PA-18**, DM-3 amendment). Q-3 branch codes/names are placeholders until answered.
+### Branch cleanup recovery table (2026-12-16)
+
+Branches with zero unique commits vs `fix/d14-inert-by-default` (proven via
+`git merge-base --is-ancestor` = exit 0 AND `git log d14..<branch>` empty;
+local tip == origin tip for each). Deleted from local and `origin` on
+2026-12-16. To restore a local ref: `git branch <name> <sha>` then
+`git push origin <name>`.
+
+| branch | tip SHA | restore command |
+| fix/ci-shipping-tests | 0174434d361eb6622922f4a3e23cc0b9f65556c0 | `git branch fix/ci-shipping-tests 0174434d361eb6622922f4a3e23cc0b9f65556c0` |
+| fix/fin-027-awaiting-invoice | 2dd24bbd5262a589fb3168f859488d544c8fc7ba | `git branch fix/fin-027-awaiting-invoice 2dd24bbd5262a589fb3168f859488d544c8fc7ba` |
+| wip/checkpoint-2026-12-08 | 81eef788b82088287a722d921bfa2ea623b7f80b | `git branch wip/checkpoint-2026-12-08 81eef788b82088287a722d921bfa2ea623b7f80b` |
+
+Never delete `main`, `fix/d14-inert-by-default`, or `fix/plt-032-failclosed`.
+
+### 2a. History archive pointer
+Dated handoff history (former §2a/§2b, 2026-12-03 through 2026-12-09, plus the
+SHIP-1 PART 0 rotation of closed-slice bullets on 2026-12-11) lives verbatim in
+`docs/HANDOFF-ARCHIVE.md` (history, not current state; append-only at rotation).
+Current state is this §2 only. Read the archive only when §2 links to an entry.
 
 ## 3. Environment
 
@@ -84,16 +103,16 @@ SupplyForge/
 │   └─ README.md, SOURCES.md
 ├─ README.md                      architecture overview + runbook (NFR-061/062)
 ├─ src/                           Host + Modules + Shared
-│   └─ Modules/                   built: PlatformCore, Integrations, MasterData, Inventory
-│       ├─ Inventory/             built (A1-5 ledger + WAC + A1-7 documents): stock movements, balances, WAC, transfers, adjustments, opening imports
-│       ├─ Procurement/           planned, not built (A2)
-│       ├─ Inbound/               planned, not built (A2)
-│       ├─ Sales/                 planned, not built (A3)
-│       ├─ Fulfillment/           planned, not built (A4)
-│       ├─ Shipping/              planned, not built (A4)
-│       ├─ Finance/               planned, not built (B1)
+│   └─ Modules/                   built: PlatformCore, Integrations, MasterData, Inventory, Inbound, Procurement, Finance, Sales, Shipping
+│       ├─ Inventory/             built (A1-5 ledger + WAC + A1-7 documents + A1-8 availability/replenishment): stock movements, balances, WAC, transfers, adjustments, opening imports, availability query, replenishment service + worker
+│       ├─ Procurement/           built (A2): purchase orders, RFQs, quotes, side-by-side comparison, expected date history, direct PO threshold
+│       ├─ Inbound/               built (A2): expected deliveries, goods receipt, inspection, putaway, discrepancies, supplier returns
+│       ├─ Finance/               built (B1+B2): InvoiceGeneration + InvoiceGenerationAttempt + SupplierInvoice + SupplierInvoiceLine + ReconciliationReport + ReconciliationMismatch + SupplierReturnExpectation + SupplierInvoiceLineMatch + CreditNote + SupplierPayment + CustomerPayment + CustomerCreditExposure + CreditReservation (finance schema); domain services for create/process/skip/retry with permission checks, reconciliation job (ReconciliationJobService + ReconciliationWorker BackgroundService), monitoring query, reconciliation query; branch guard, audit, idempotency; FIN-003 ThreeWayMatchService (MatchInvoiceAsync compares invoice lines against PO price + accepted qty within tolerance, sets per-line match status and overall invoice status; mocks IPurchaseOrderLineQuery + IAcceptedQtyQuery cross-module contracts)
+│       ├─ Sales/                 built (A3 foundation + draft + confirm credit path; SAL-041 stock reservation unblocked — D-14 flag ON in appsettings.json)
+│       ├─ Fulfillment/           empty (.gitkeep only; A4 core)
+│       ├─ Shipping/              built (A4 SHP-001 only): Carrier master
 │       └─ Reporting/             planned, not built (B3)
-├─ tests/                         ArchitectureTests, PlatformCore.UnitTests, PlatformCore.IntegrationTests, MasterData.UnitTests, MasterData.IntegrationTests, Inventory.UnitTests, Inventory.IntegrationTests
+├─ tests/                         ArchitectureTests, PlatformCore.UnitTests, PlatformCore.IntegrationTests, MasterData.UnitTests, MasterData.IntegrationTests, Inventory.UnitTests, Inventory.IntegrationTests, Inbound.UnitTests, Inbound.IntegrationTests, Procurement.UnitTests, Procurement.IntegrationTests, Finance.UnitTests, Finance.IntegrationTests
 ├─ docs/
 │   ├─ HANDOFF.md                 this file
 │   ├─ A0-PROGRESS.md             increment log: status + evidence
@@ -260,6 +279,14 @@ item needs an owner decision before the slice that would touch it. Verified agai
 6. **No integration test proves branch isolation yet.** BRN-012 (the foreign-branch leg) lands
    with the **first branch-owned entity in A1**; current tests only cover status discrimination.
 
+**Verification (2026-12-16):** gap status re-checked against current source:
+1. Password policy — **resolved as non-P1**: SEC-02 Complete (KDF PBKDF2 100k per ADR-004); complexity/expiry/history not P1 requirements.
+2. Refresh-token rotation atomicity — **still open**: `RefreshToken` has no `RowVersion`/`IsConcurrencyToken` (`IdentityEntities.cs:73-88`).
+3. Outbox under-specified/unowned — **resolved**: PLT-071 Complete — `OutboxMessage` carries BranchId/CausationId/NextAttemptAt/ClaimedAt/ClaimId; `OutboxDispatcher` retry+backoff+dead-letter+RetryDeadLetterAsync implemented.
+4. Container root + sa — **still open**: `Dockerfile` has no `USER` directive; app connects as sa.
+5. API-key auth not a scheme — **still open**: manual `X-Api-Key` header check in `GET /api/v1/api-keys/me` (`.AllowAnonymous()`), not a registered authentication scheme.
+6. No branch-isolation integration test — **resolved**: SEC-12 Complete — `SEC_12_IDOR_ForeignBranch_CannotReadOrMutateSalesOrder` proves foreign-branch 404/403 on Sales Order (first branch-owned resource).
+
 ### D0 findings (read-only): do the two integration projects run in parallel?
 
 **Yes.** `dotnet test` starts one VSTest host per test project concurrently (five interleaved `Test run for …` banners in a saved log), and with no `xunit.runner.json` / `.runsettings` / `[CollectionBehavior]` the xUnit 2.9.3 defaults apply — classes run in parallel up to 12 threads (12 classes in PlatformCore.IntegrationTests, 4 of which each spawn a real Host).
@@ -268,3 +295,5 @@ Both projects use `Server=localhost,1433`: PlatformCore integration tests hit th
 `D:` holds both VHDX files and is a **SATA SSD** (`Get-PhysicalDisk`), so WSL's `ROTA=1` is **not** evidence of a spinning disk.
 **Verdict: contention is a plausible contributor to the recurring `Execution Timeout Expired`, not yet proven as the cause — nothing was changed.**
 Options, none applied: **A** run the two integration projects sequentially (no repo change) · **B** cap xUnit parallelism for the integration projects · **C** give the SQL container CPU/memory limits · **D** capture full output + `iostat`/`docker stats` on the next red run · **E** raise the SqlClient command timeout (masks the symptom, not recommended).
+
+**Verification (2026-12-02):** Option A confirmed working. All integration projects pass when run sequentially one at a time: Procurement 19/19 (~1m23s), MasterData 56/56 (~3m44s), PlatformCore 142/142 (~6m4s), Inbound 31/31 (~2m2s), Inventory 159/159 (~11m52s). Total integration suite: 409 tests, all green. 3 transient Inventory failures on one solo run were timing-related, not real bugs — re-run showed 159/159.

@@ -1,4 +1,6 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Domain;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Idempotency;
@@ -16,17 +18,35 @@ namespace SupplyForge.PlatformCore.Infrastructure.Services;
 public sealed class PlatformSharedServices :
     IAuditWriter,
     IIdempotencyStore,
+    IIdempotencyCleanup,
     IDocumentSequenceService,
     INotificationStore,
     IJobRunStore
 {
     private readonly PlatformCoreDbContext _db;
     private readonly TimeProvider _clock;
+    private readonly ICorrelationIdProvider? _correlationIdProvider;
 
-    public PlatformSharedServices(PlatformCoreDbContext db, TimeProvider clock)
+    /// <summary>IDEM-06: default idempotency-key retention (72 hours).</summary>
+    public static readonly TimeSpan DefaultIdempotencyRetention = TimeSpan.FromHours(72);
+
+    /// <summary>
+    /// IDEM-06: bounded whole-sweep retries when a concurrent reclaimer wins the
+    /// row lock and SQL Server picks this sweep as the 1205 deadlock victim. Each
+    /// sweep is its own implicit transaction (the background worker uses a fresh
+    /// scope per sweep, no ambient transaction), so a retry is safe: the winner
+    /// already deleted the row, so the retry observes zero eligible rows.
+    /// </summary>
+    private const int MaxCleanupDeadlockRetries = 5;
+
+    public PlatformSharedServices(
+        PlatformCoreDbContext db,
+        TimeProvider clock,
+        ICorrelationIdProvider? correlationIdProvider = null)
     {
         _db = db;
         _clock = clock;
+        _correlationIdProvider = correlationIdProvider;
     }
 
     public async Task WriteAsync(
@@ -52,6 +72,12 @@ public sealed class PlatformSharedServices :
             // PLT-044: shared choke point for every module's audit details —
             // configured sensitive fields are redacted before persistence.
             DetailsJson = SensitiveDataRedactor.RedactDetails(detailsJson),
+            // PLT-040: stamp the ambient correlation id (HTTP middleware →
+            // ICorrelationIdProvider) so audit rows trace back to the
+            // originating request/job. Null outside an HTTP context
+            // (background jobs, direct test construction) — unchanged
+            // behavior for existing callers.
+            CorrelationId = _correlationIdProvider?.GetCorrelationId(),
         });
 
         await _db.SaveChangesAsync(cancellationToken);
@@ -62,17 +88,84 @@ public sealed class PlatformSharedServices :
         string payloadHash,
         CancellationToken cancellationToken = default)
     {
+        return await ClaimAsync(key, payloadHash, DefaultIdempotencyRetention, cancellationToken);
+    }
+
+    /// <summary>
+    /// IDEM-06: claim with an explicit retention window (dispatch→invoice derived
+    /// keys pass ≥ 7 days). The default <see cref="TryClaimAsync"/> path uses 72h.
+    /// </summary>
+    public async Task<IdempotencyClaimResult> TryClaimWithRetentionAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        CancellationToken cancellationToken = default)
+    {
+        return await ClaimAsync(key, payloadHash, retention, cancellationToken);
+    }
+
+    /// <summary>
+    /// IDEM-05 + IDEM-06: retention-aware wait-and-replay. Polls the
+    /// retention-aware claim so a newly claimed row always gets
+    /// <c>ExpiresAt = now + retention</c> (dispatch→invoice keys keep ≥ 7 days,
+    /// IDEM-07) while a concurrent loser still waits and replays the winner's
+    /// result instead of being rejected. Mirrors the
+    /// <see cref="IIdempotencyStore.TryClaimOrReplayAsync"/> default, but that
+    /// default delegates to <see cref="TryClaimAsync"/> (72-hour default), which
+    /// would silently drop the retention window for replayed keys.
+    /// </summary>
+    public async Task<IdempotencyClaimResult> TryClaimOrReplayWithRetentionAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        TimeSpan? maxWait = null,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + (maxWait ?? TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var result = await ClaimAsync(key, payloadHash, retention, cancellationToken);
+            if (result.Status != IdempotencyClaimStatus.InProgress)
+            {
+                return result;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return result;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
+        }
+    }
+
+    private async Task<IdempotencyClaimResult> ClaimAsync(
+        string key,
+        string payloadHash,
+        TimeSpan retention,
+        CancellationToken cancellationToken)
+    {
+        // AsNoTracking: claim evaluation must reflect current DB state, not a
+        // stale tracked instance. The wait-and-replay polls
+        // (TryClaimOrReplayAsync / TryClaimOrReplayWithRetentionAsync) re-enter
+        // here on the same context while a concurrent winner completes its
+        // claim on another context; a tracking read would keep returning the
+        // loser's cached InProgress instance forever.
         var existing = await _db.IdempotencyKeys
+            .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Key == key, cancellationToken);
 
         if (existing is null)
         {
+            var now = _clock.GetUtcNow();
             var claim = new IdempotencyKey
             {
                 Key = key,
                 PayloadHash = payloadHash,
                 Status = "InProgress",
-                CreatedAt = _clock.GetUtcNow(),
+                CreatedAt = now,
+                // IDEM-06: expiry is fixed at claim time from the retention window.
+                ExpiresAt = now + retention,
             };
             _db.IdempotencyKeys.Add(claim);
             try
@@ -121,7 +214,11 @@ public sealed class PlatformSharedServices :
 
         if (existing.Status == "Completed")
         {
-            return new IdempotencyClaimResult(IdempotencyClaimStatus.AlreadyCompleted);
+            // IDEM-03: surface the stored response snapshot so a replay returns
+            // the exact original result instead of re-executing.
+            return new IdempotencyClaimResult(
+                IdempotencyClaimStatus.AlreadyCompleted,
+                existing.ResponseSnapshotJson);
         }
 
         return new IdempotencyClaimResult(IdempotencyClaimStatus.InProgress);
@@ -142,7 +239,9 @@ public sealed class PlatformSharedServices :
 
         row.Status = "Completed";
         row.ResponseSnapshotJson = responseSnapshotJson;
-        row.UpdatedAt = _clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
+        row.CompletedAt = now;
+        row.UpdatedAt = now;
         await _db.SaveChangesAsync(cancellationToken);
     }
 
@@ -155,6 +254,53 @@ public sealed class PlatformSharedServices :
             await _db.SaveChangesAsync(cancellationToken);
         }
     }
+
+    /// <summary>
+    /// IDEM-06: reclaim expired, completed keys in a bounded batch. The predicate
+    /// (<c>Status == Completed && ExpiresAt != null && ExpiresAt &lt;= now</c>) is a
+    /// single set-based conditional delete, so:
+    /// <list type="bullet">
+    /// <item>in-progress operations are never matched (never prematurely expired);</item>
+    /// <item>two concurrent sweeps are safe — each eligible row is deleted once and
+    /// the loser observes zero rows, never a double execution;</item>
+    /// <item>the batch bound avoids long-held locks / large transaction log growth.</item>
+    /// </list>
+    /// </summary>
+    public async Task<int> CleanupExpiredAsync(int batchSize, CancellationToken cancellationToken = default)
+    {
+        if (batchSize <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(batchSize), "Batch size must be positive.");
+        }
+
+        var now = _clock.GetUtcNow();
+        // IDEM-06: two concurrent sweeps can deadlock on the same eligible rows
+        // (each takes shared locks on the (Status, ExpiresAt) range then upgrades
+        // to exclusive). A 1205 victim retries the whole sweep in a fresh
+        // implicit transaction; the winner already deleted the row, so the retry
+        // returns 0 for it — each row is still deleted exactly once.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await _db.IdempotencyKeys
+                    .Where(x => x.Status == "Completed"
+                        && x.ExpiresAt != null
+                        && x.ExpiresAt <= now)
+                    .OrderBy(x => x.ExpiresAt)
+                    .Take(batchSize)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            catch (Exception ex) when (attempt < MaxCleanupDeadlockRetries - 1 && IsDeadlock(ex))
+            {
+                await Task.Delay(Random.Shared.Next(10, 50), cancellationToken);
+            }
+        }
+    }
+
+    private static bool IsDeadlock(Exception ex) =>
+        ex is SqlException { Number: 1205 }
+        || (ex.InnerException is SqlException { Number: 1205 });
 
     /// <summary>PLT-073b: bounded compare-and-swap rounds per allocation.</summary>
     private const int MaxAllocationAttempts = 100;

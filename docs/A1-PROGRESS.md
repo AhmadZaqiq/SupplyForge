@@ -191,7 +191,7 @@ always-on rules.
 
 - **Q-A** non-filtered `Warehouse.Code` unique.
 - **Q-B** entity/table name **`StorageLocation`** (DM-9.2).
-- **Q-C** `IsCompanyWide` on `platform.User` in **Part 2**, migration **file only**. BRN-010 text (`02b:67`): "Users assigned one+ branches or company-wide scope flag." **Proposal, owner approval required: add `platform.User.IsCompanyWide bit NOT NULL DEFAULT 0` as a migration file only (`dotnet ef migrations add`); do NOT create or apply it until the owner approves. Until then `isCompanyWide` stays `false` (fail closed).**
+- **Q-C** `IsCompanyWide` on `platform.User` in **Part 2**, migration **file only**. BRN-010 text (`02b:67`): "Users assigned one+ branches or company-wide scope flag." **Accepted by the owner 2026-11-24 (Decision Register §8).** The `platform.User.IsCompanyWide` column is a Part-2 migration file only; until that column exists `isCompanyWide` stays `false` (fail closed). (Superseded the earlier "proposal, approval required" note.)
 - **Q-D** `ICurrentBranchScope` = `BranchIds` + `IsCompanyWide` + `CanAccess(Guid)`.
 - **Q-E** **decided 2026-11-25 (option a)**: explicit system scope for seed, migration and later background jobs; fail closed by default; never reachable from HTTP. Part 2 implemented 2026-11-25 — no static mutable scope state; scoped `IBranchScopeHolder` + `ICurrentBranchScope` per request; `MasterDataDbContext` takes `ICurrentBranchScope` in its ctor.
 
@@ -649,3 +649,72 @@ Verification (raw):
 - dotnet build: 0 errors, 0 warnings.
 - dotnet format --verify-no-changes: exit 0 (run in Step 4).
 - NFR_050_AllMigrations_ApplyFromScratch: Passed 1/1, Duration 4 s.
+
+---
+
+## CLEANUP-BATCH-1 Part 1 — INV-011 periodic reconciliation worker (2026-12-10)
+
+Owner-approved (NEXT-SLICE-PROPOSAL Q3). The INV-011 periodic job leg,
+which the reconciliation service alone did not cover:
+
+- **New** `src/Host/SupplyForge.Host/Integrations/StockReconciliationWorker.cs`
+  — mirrors `ReconciliationWorker`: delay-first loop, per-sweep DI scope,
+  `BranchScopeHolder.Scope = SystemBranchScope.Create()`, exceptions
+  logged and the loop continues, cancellation honoured. Read-only: calls
+  `IStockReconciliationService.ReconcileAsync` (existing
+  `StockReconciliationService`) and logs checked/discrepancy counts only.
+- **New** `StockReconciliationOptions` (section `StockReconciliation`,
+  `PollInterval` default 1 hour, validated > 0) — same config pattern as
+  `ReplenishmentOptions`. Delay-first + hourly default keeps
+  integration-test Hosts unaffected (same as the existing workers).
+- **DI:** bound/validated + `AddHostedService<StockReconciliationWorker>()`
+  in Host `ServiceCollectionExtensions`, next to the other workers.
+- **Tests (+3)** `StockReconciliationWorkerTests` (PlatformCore
+  IntegrationTests, fake counting/throwing `IStockReconciliationService`):
+  `INV_011_Worker_RunsReconciliationOnInterval` (incl. system-scope assert
+  per sweep), `INV_011_Worker_ServiceFailure_IsLoggedAndWorkerContinues`
+  (capturing logger provider asserts the failure log line),
+  `INV_011_Worker_StopsOnCancellation`.
+- **Verification (2026-12-10):** build 0/0; format verify exit 0;
+  ArchitectureTests 22/22; Inventory Unit 49/49, Integration 180/180
+  (unchanged); `scripts/test-all.sh` exit 0 (1082→1085 with all
+  CLEANUP-BATCH-1 tests); leaked DBs 0 → 0. Logs `/tmp/test-run-71…84`.
+
+---
+
+## D14-ACCEPT-1 — reservation hardening (2026-12-10)
+
+Owner-approved D-14 design (brief §13 items 1–5) implementation acceptance. Flag
+`Inventory:Reservation:Enabled` remains **OFF by default** (flip not approved); legacy poster
+path unchanged when OFF. No migration created/applied; existing D14 migrations untouched.
+
+- **WORK 1:** `StockMovementPoster` takes the wide sorted balance lock
+  (`ORDER BY ProductId, WarehouseId, LocationId`, before `ProductCost`) before its single-row
+  lock when Qty > 0, flag ON, and a pending backorder exists; `BackorderAllocator` and
+  `ReservationService.LockBalancesAsync` use the same sorted order (brief §15 defects #1/#2).
+- **WORK 2:** new `SupplyForge.Shared.Data.DeadlockRetry` (predicate-based; attempt-aware
+  overloads) + `BranchScopePropagation`. Whole-operation 1205 replay at every poster-caller
+  TXN owner: Reservation Reserve/Release/Consume, Adjustment, OpeningImport, Transfer
+  Ship/Receive, Inbound GoodsReceipt/SupplierReturn/Putaway. **Ambient-first:** attempt 0 runs
+  in the caller's scope/context (same-context semantics preserved); only genuine-1205 replays
+  run fresh-scope (victim tracker discarded), branch scope propagated. Optional ctor params
+  keep manual test constructions compiling.
+- **WORK 4:** `ConsumeOnceAsync` fail-closed guard (throws on `Reserved < qty` drift or
+  `OnHand < qty`; clamp removed) — brief §15 defect #4.
+- **WORK 3/5 tests (+7, `ReservationIntegrationTests` 16→23):**
+  `INV_020_Integration_TransferOutRefusesReservedStock`,
+  `INV_020_Integration_IssueRefusesReservedStock` (defect #3),
+  `D14_Integration_Reconcile_DetectsForcedDrift` (§12.8; corruption bounded by
+  `CK_StockBalance_Reserved_Lte_OnHand`),
+  `D14_Integration_ReceiptToOtherWarehouse_NotBlockedByLock` (§12.2),
+  `D14_Integration_ReceiptVsReserveRace_NoOverReserve` (§12.5),
+  `D14_Integration_ConcurrentReceiptsWithBackorder_NoDeadlockFifo` (§12.9),
+  `D14_Integration_ForcedDeadlock1205_RetrySucceedsOnce` (§12.12, real 1205 cycle).
+  Synchronization by SQL lock-manager polling (`sys.dm_tran_locks` WAIT), no sleeps.
+  **§12.15 pick deferred:** Fulfillment empty, SAL-041 wiring unapproved (recorded in brief
+  §12/§16 and the test file).
+- **Verification (2026-12-10):** build 0/0; `dotnet format --verify-no-changes` exit 0;
+  ArchitectureTests 22/22; `AllMigrationsApplyFromScratchTests` 1/1;
+  `scripts/test-all.sh` exit 0 — **1092/1092** across 17 projects (1085 + 7 new);
+  Inventory Integration **187/187 ×3 consecutive**; leaked throwaway DBs **0 before → 0 after**.
+  Logs `/tmp/test-run-100…115-*.txt`.

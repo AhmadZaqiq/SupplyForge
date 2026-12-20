@@ -56,6 +56,10 @@ app.MapGet(ApiRoutes.Health.Liveness, () => Results.Ok(new { status = "healthy" 
 app.MapAuthEndpoints();
 app.MapNotificationEndpoints();
 app.MapOutboxEndpoints();
+app.MapAuditEndpoints();
+app.MapFulfillmentEndpoints();
+app.MapShippingEndpoints();
+app.MapFinanceEndpoints();
 app.MapApiKeyEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the
@@ -87,6 +91,21 @@ using (var seedScope = app.Services.CreateScope())
     // get-or-insert; safe on every restart.
     var integrationsSeed = seedScope.ServiceProvider.GetRequiredService<IntegrationsSeed>();
     await integrationsSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
+
+    // A4 INC5: Fulfillment module permission codes + CompanyAdministrator
+    // mappings (agent default — owner review). Idempotent get-or-insert.
+    var fulfillmentSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Fulfillment.FulfillmentSeed>();
+    await fulfillmentSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
+
+    // SHIP-1 INC3: Shipping module permission codes + CompanyAdministrator
+    // mappings (agent default — owner review). Idempotent get-or-insert.
+    var shippingSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Shipping.ShippingSeed>();
+    await shippingSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
+
+    // FIN-HTTP INC1 (B-12 Option B): Finance AR permission codes +
+    // CompanyAdministrator mappings. Idempotent get-or-insert.
+    var financeArSeed = seedScope.ServiceProvider.GetRequiredService<SupplyForge.Host.Finance.FinanceArSeed>();
+    await financeArSeed.EnsureSeededAsync(app.Lifetime.ApplicationStopping);
 }
 
 app.Run();

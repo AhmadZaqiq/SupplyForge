@@ -29,6 +29,21 @@ public sealed class FailClosedAuthHttpTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         // Bootstrap-window precondition (CI's ephemeral database starts with
         // zero users, where POST /users would answer 201 instead of 401/403):
         // close the window so anonymous create returns 401.

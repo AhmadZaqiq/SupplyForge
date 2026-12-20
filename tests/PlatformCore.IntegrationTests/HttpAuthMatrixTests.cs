@@ -37,6 +37,21 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        try
+        {
+            await InitializeCoreAsync();
+        }
+        catch
+        {
+            // xUnit does not call DisposeAsync when InitializeAsync throws:
+            // drop the half-created throwaway database here instead.
+            await ThrowawayDatabase.CleanupAfterFailedInitializeAsync(_dbName);
+            throw;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         // Bootstrap-window precondition (CI's ephemeral database starts with
         // zero users, where POST /users would answer 201 instead of 401/403):
         // no-op on the shared dev database. See TestUsers for why the guard
@@ -146,6 +161,50 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         return new TheoryData<string, string>
         {
             { "GET", "/api/v1/notifications" },
+            { "GET", "/api/v1/audit" },
+            // A4 INC5 (FULFILL-1): fulfillment P1 surface — reads, pick
+            // execution and dispatch execution are perm:* protected (SEC-13).
+            { "POST", "/api/v1/fulfillment/from-sales-order" },
+            { "GET", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/fulfillment/by-sales-order/7b3f0000-0000-4000-8000-000000000004" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/claim" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/pick-confirmations" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/lines/7b3f0000-0000-4000-8000-000000000005/return-picked" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/packages" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/ready-for-dispatch" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/dispatch" },
+            { "POST", "/api/v1/fulfillment/7b3f0000-0000-4000-8000-000000000003/cancel" },
+            // SHIP-1 INC3 (SHP-001, SHP-010…032): shipping surface — carrier
+            // writes, shipment reads/lifecycle commands and mapping reads are
+            // perm:* protected (SEC-13).
+            { "POST", "/api/v1/shipping/carriers" },
+            { "PUT", "/api/v1/shipping/carriers/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/carriers/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003" },
+            { "GET", "/api/v1/shipping/shipments/by-sales-order/7b3f0000-0000-4000-8000-000000000004" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/tracking-number" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/tracking-events" },
+            { "GET", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/timeline" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/confirm-delivery" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/delivery-failure" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/cancel" },
+            { "POST", "/api/v1/shipping/shipments/7b3f0000-0000-4000-8000-000000000003/costs" },
+            { "POST", "/api/v1/shipping/shipments/detect-overdue" },
+            { "GET", "/api/v1/shipping/carrier-status-mappings" },
+            { "POST", "/api/v1/shipping/carrier-status-mappings" },
+            // FIN-HTTP INC1 (B-12 Option B): Finance AR invoice reads (FIN-020/022).
+            { "GET", "/api/v1/finance/customer-invoices" },
+            { "GET", "/api/v1/finance/customer-invoices/7b3f0000-0000-4000-8000-000000000003" },
+            // FIN-HTTP INC2: Finance AR payment commands (FIN-030, FIN-014, FIN-047).
+            { "POST", "/api/v1/finance/customer-payments" },
+            { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/allocations" },
+            { "POST", "/api/v1/finance/customer-payments/7b3f0000-0000-4000-8000-000000000003/reverse" },
+            // FIN-HTTP INC3: Finance AR credit-note commands + reads (FIN-025).
+            { "POST", "/api/v1/finance/customer-credit-notes" },
+            { "POST", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003/apply" },
+            { "POST", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003/void" },
+            { "GET", "/api/v1/finance/customer-credit-notes" },
+            { "GET", "/api/v1/finance/customer-credit-notes/7b3f0000-0000-4000-8000-000000000003" },
             { "POST", "/api/v1/notifications" },
             { "POST", "/api/v1/notifications/7b3f0000-0000-4000-8000-000000000002/mark-sent" },
             { "POST", "/api/v1/api-keys" },
@@ -308,13 +367,49 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         // Bearer requirement, matching its observed 401/403 behavior.
         using var doc = await GetOpenApiDocumentAsync();
 
-        // The matrix addresses a concrete id; the document keys the route
-        // template — map any GUID segment onto {id} for the lookup.
-        var templatePath = Regex.Replace(
-            path,
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-            "{id}");
-        var operation = doc.RootElement.GetProperty("paths").GetProperty(templatePath)
+        // The matrix addresses concrete ids; the document keys route
+        // templates — match segment-wise (literal segments equal, a
+        // {parameter} segment matches any GUID) instead of assuming the
+        // parameter is named {id} (A4 routes use {salesOrderId}/{lineId}).
+        var paths = doc.RootElement.GetProperty("paths");
+        var concreteSegments = path.Split('/');
+        string? templatePath = null;
+        foreach (var candidate in paths.EnumerateObject())
+        {
+            var templateSegments = candidate.Name.Split('/');
+            if (templateSegments.Length != concreteSegments.Length)
+            {
+                continue;
+            }
+
+            var matches = true;
+            for (var i = 0; i < templateSegments.Length; i++)
+            {
+                var templateSegment = templateSegments[i];
+                if (templateSegment.StartsWith('{'))
+                {
+                    if (!Guid.TryParse(concreteSegments[i], out _))
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                else if (!string.Equals(templateSegment, concreteSegments[i], StringComparison.Ordinal))
+                {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (matches)
+            {
+                templatePath = candidate.Name;
+                break;
+            }
+        }
+
+        Assert.NotNull(templatePath);
+        var operation = paths.GetProperty(templatePath!)
             .GetProperty(method.ToLowerInvariant());
         var security = operation.GetProperty("security");
         Assert.Single(security.EnumerateArray());
@@ -661,6 +756,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         {
             "GET" => HttpMethod.Get,
             "POST" => HttpMethod.Post,
+            "PUT" => HttpMethod.Put,
             "DELETE" => HttpMethod.Delete,
             _ => throw new ArgumentOutOfRangeException(nameof(method), method, "unsupported matrix method"),
         };
