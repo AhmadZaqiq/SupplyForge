@@ -1,85 +1,59 @@
-# Merge Readiness — main ← fix/plt-032-failclosed, ← fix/d14-inert-by-default (2026-12-16)
+# Merge Readiness — main ← fix/d14-inert-by-default (2026-12-19)
 
 **No merge was performed.** Dry runs used `git merge-tree --write-tree`
-(read-only). Verified 2026-12-16 after `git fetch`.
+(read-only, writes only temporary objects). Verified 2026-12-19.
 
-## Topology (linear — both fast-forwardable)
+## Topology (linear — fast-forwardable)
 
 ```
-main 4161e1f ──(+4)── plt 1c4656d ──(+68)── d14 daebb58
+main 4161e1f ──(+79)── fix/d14-inert-by-default 056bdb6
 ```
 
-- `main` is ancestor of both (`merge-base` = `4161e1f` for both).
-- `fix/plt-032-failclosed` is ancestor of `fix/d14-inert-by-default`.
-- Zero commits on `main` outside either branch (`plt..main = 0`,
-  `d14..main = 0`). Stale local/remote branches `fix/ci-shipping-tests`,
-  `fix/fin-027-awaiting-invoice` and `wip/checkpoint-2026-12-08` had zero
-  unique commits vs `fix/d14-inert-by-default` (proven via
-  `git merge-base --is-ancestor` = exit 0 and `git log d14..<branch>` empty)
-  and were deleted 2026-12-16; recovery SHAs recorded in `docs/HANDOFF.md`.
-- Counts: main..plt = 4 · plt..d14 = 68 · main..d14 = 72.
+- `main` is the merge-base of `fix/d14-inert-by-default` (`merge-base` = `4161e1f`, i.e. `main` itself), so `main` is a direct ancestor: a pure fast-forward is possible.
+- `fix/plt-032-failclosed` (1c4656d) is fully contained in `fix/d14-inert-by-default`; merging d14 brings plt with it. No separate plt merge needed.
+- `fix/d14-inert-by-default` is up to date with `origin/fix/d14-inert-by-default` (local SHA == remote SHA == `056bdb6`).
+- Zero commits on `main` outside `fix/d14-inert-by-default` (`main..d14 = 0`, `d14..main = 79`).
 
-The 4 plt commits: PLT-032 fail-closed fix + HANDOFF update, Inventory
-CI-fix, B1/B2 Finance + Procurement A2 + Inbound module (`1c4656d`).
+## PR-size facts (read-only, against `main`)
 
-## Dry-run results
+| Fact | Value |
+|---|---|
+| Commits `main..fix/d14-inert-by-default` | 79 |
+| `git rev-list --left-right --count main...fix/d14-inert-by-default` | 0 / 79 (main contributes 0; d14 contributes 79) |
+| `git diff --stat main...fix/d14-inert-by-default` | 453 files changed, 83910 insertions(+), 417 deletions(-) |
+| `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `63bad192…`, **no CONFLICT lines** — clean fast-forward |
 
-| Merge | Command | Result |
-|---|---|---|
-| main ← plt | `git merge-tree --write-tree main fix/plt-032-failclosed` | exit 0, tree `283dd0a…` — **clean, no conflicts** (pure fast-forward) |
-| main ← d14 | `git merge-tree --write-tree main fix/d14-inert-by-default` | exit 0, tree `7c4ef8a5996031da78bd30ee17c5ce7f80d91284` — **clean, no conflicts** (pure fast-forward) |
+## Verification (this branch, final tip)
 
-No conflicted files expected in either direction because there is no
-divergence: every commit is reachable in order.
+| Check | Result |
+|---|---|
+| `dotnet build` | 0 errors (16 pre-existing NU1903 warnings) |
+| `dotnet format --verify-no-changes` | exit 0 |
+| Full gate `scripts/test-all.sh` (18 projects) | **1374/1374, EXIT=0** on tip `e1626c2` (056bdb6 is docs-only on top) |
+| Migrations on this branch (excluding Designer/Snapshot) | 49 across 10 contexts |
+| Dev DB `__EFMigrationsHistory` | 51 applied — 2 more than this branch's 49; the extra 2 are the B3 migrations, applied by an unidentified actor (read-only finding, unexplained) |
+| B3 Reporting code | ONLY on local branch `wip/b3-snapshot-2026-12-19` (`aed3c94`); NOT on this branch, NOT in this PR |
+| CI on GitHub (`.github/workflows/ci.yml`) | **unverified from this machine** (`gh` unavailable locally). CI triggers on push to `main` and PRs to `main`. Runs the same 18 test projects as `scripts/test-all.sh`, sequentially, plus `dotnet build`, `dotnet format --verify-no-changes`, and Host container image build. |
+| Bundle (B3 snapshot) | `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` OK) |
 
 ## CI check (`.github/workflows/ci.yml`)
 
-Single workflow `CI` on ubuntu-latest: .NET SDK setup → restore → build →
-format verify (`dotnet format --verify-no-changes` equivalent step) →
-Host container image build → SQL Server container → sequential test steps
-(unit: Inventory, PlatformCore, MasterData, Procurement, Inbound,
-Finance, Sales, Shipping; architecture; integration: same 8 modules) →
-container teardown (`if: always()`).
+Single workflow `CI` on ubuntu-latest: .NET SDK setup → restore → build → format verify (`dotnet format SupplyForge.slnx --verify-no-changes`) → Host container image build → SQL Server container → sequential test steps (unit: Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping; architecture; integration: Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping, Fulfillment) → container teardown (`if: always()`).
 
-Gaps found (updated 2026-12-16):
+- CI runs **all 18 test projects** from `scripts/test-all.sh` exactly once, in the same order (unit → architecture → integration). Set-equality with `scripts/test-all.sh` confirmed.
+- The only local-gate step CI does not replicate is none: CI covers build, format, container build, and all 18 test projects.
+- `AllMigrationsApplyFromScratchTests` (migration scratch-apply) is covered by the test run.
 
-1. ~~**Fulfillment tests are not run in CI**~~ — **RESOLVED 2026-12-16**:
-   `Run integration tests (Fulfillment)` step added to ci.yml; CI now runs
-   all 18 test projects from `scripts/test-all.sh` exactly once (verified
-   by set-equality check + YAML parse; actionlint unavailable offline).
-   There is no Fulfillment.UnitTests project.
-2. CI runs 8 of the local gate's 18 projects by module steps (unit +
-   integration pairs) — coverage is equivalent locally, but the
-   PlatformCore **HTTP** tests (host-process, incl. `FinanceArHttpTests`)
-   run inside PlatformCore.IntegrationTests, which CI does execute.
-   No FinanceArHttp-specific CI step is needed.
-3. CI has no migration-apply step (by design — migrations are file-only;
-   scratch-apply is covered by `AllMigrationsApplyFromScratchTests`).
+## Recommended merge
 
-## Recommended merge order
+Merge `fix/d14-inert-by-default` → `main` directly (fast-forward, or `--no-ff` if a merge commit is wanted for the record). `fix/plt-032-failclosed` is fully contained, so a separate plt merge adds nothing.
 
-Option A (preferred, one step): merge `fix/d14-inert-by-default` →
-`main` directly (fast-forward, or `--no-ff` if a merge commit is wanted
-for the record). plt is fully contained, so a separate plt merge adds
-nothing. `fix/plt-032-failclosed` remains (not deleted — it is the
-protected plt branch per the owner scope); the zero-unique-commit
-branches were already deleted (see recovery table in `docs/HANDOFF.md`).
-
-Option B (staged): plt → main (FF, 4 commits), verify CI green, then
-d14 → main (FF, 68 commits). Useful only if the owner wants a green-CI
-checkpoint after the PLT-032 fix before the larger d14 landing.
-
-Pre-merge checklist either way:
-
-1. ~~Add Fulfillment CI steps (gap 1)~~ — done 2026-12-16 (see gap 1).
-2. Full local gate green at merge tip (last verified: FIN-HTTP INC3
-   1367/1367 at `a72b466`; re-run if CI steps change).
-3. Owner resolves the migration-apply window separately
-   (`docs/MIGRATION-APPLY-READINESS.md`) — merging code does not apply
-   any migration.
-4. No force-push/history rewrite involved in either option.
+Pre-merge checklist:
+1. Full local gate green at merge tip — verified (1374/1374, EXIT=0).
+2. Owner resolves the migration-apply window separately (`docs/MIGRATION-APPLY-READINESS.md`) — merging code does not apply any migration.
+3. **Owner must check GitHub Actions on the `fix/d14-inert-by-default` → `main` pull request and confirm CI is green before merging.** CI is unverified from this machine (`gh` unavailable locally); PR body is in `docs/PR-BODY.md`.
+4. No force-push / history rewrite involved.
 
 ## Verdict
 
-**READY**: both merges are conflict-free fast-forwards; the Fulfillment
-CI gap is closed (2026-12-16).
+**READY**: the merge is a conflict-free fast-forward; gate is green (1374/1374, EXIT=0); all that remains is the owner opening the PR (from `docs/PR-BODY.md`) and confirming GitHub Actions CI is green before merging.
