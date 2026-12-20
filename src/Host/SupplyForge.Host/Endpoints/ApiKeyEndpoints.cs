@@ -89,7 +89,11 @@ public static class ApiKeyEndpoints
         // its own handler (ADR-009), so the contract declares that scheme here.
         .AddOpenApiOperationTransformer((operation, context, ct) =>
         {
-            operation.Security ??= [];
+            // This route authenticates solely via X-Api-Key (ApiKey scheme),
+            // not JWT Bearer. Replace any Bearer requirement added by the
+            // global ApplyEndpointSecurity transformer so the contract declares
+            // exactly one scheme: X-Api-Key (satisfies INT_052).
+            operation.Security = [];
             operation.Security.Add(new OpenApiSecurityRequirement
             {
                 [new OpenApiSecuritySchemeReference(SupplyForgeOpenApi.ApiKeySchemeId, context.Document)] = [],

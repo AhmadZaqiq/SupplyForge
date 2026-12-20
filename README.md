@@ -325,17 +325,18 @@ dotnet format --verify-no-changes     # formatting check
 
 Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database (requires the `IsCompanyWide` migration to be applied).
 
-## Verification Results (full gate, 2026-12-16 post-migration)
+## Verification Results (full gate, pre-B4 baseline 2026-12-16; B4 gate in progress)
 
-All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Total **1374/1374 passed**, EXIT=0, zero Failed.
+All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Pre-B4 baseline **1374/1374 passed**, EXIT=0, zero Failed. B4 adds `B4_HardeningHttpTests` (7), `B4_ApiKeyAuthTests` (8) and `B4_RefreshTokenConcurrencyTests` (1) — 16 B4 acceptance tests, all green locally; full gate re-run target **1374+/1374+, EXIT=0**.
 
 | Check | Result |
 |-------|--------|
-| `dotnet build` | 0 errors; 16 pre-existing NU1903 warnings |
+| `dotnet build` | 0 errors; NU1903 cleared by `Microsoft.Bcl.Cryptography` 11.0.1 pin (NU1510 pre-existing) |
 | Unit tests (8 projects) | 542/542 passed (Inventory 49, PlatformCore 83, MasterData 24, Procurement 57, Inbound 75, Finance 231, Sales 12, Shipping 11) |
 | ArchitectureTests | 22/22 passed |
 | Integration tests (10 projects) | 825/825 passed (Architecture 22, Inventory 194, PlatformCore 300, MasterData 58, Procurement 20, Inbound 37, Finance 113, Sales 34, Shipping 25, Fulfillment 22) |
-| Full gate (`scripts/test-all.sh`, single invocation) | 1374/1374, 18 projects, EXIT=0 |
+| B4 acceptance tests | 16/16 passed (hardening/readiness 7, ApiKey 8, refresh-token concurrency 1) |
+| Full gate (`scripts/test-all.sh`, single invocation) | 1374/1374, 18 projects, EXIT=0 (pre-B4 baseline); B4 re-run in progress |
 | `dotnet format --verify-no-changes` | Clean |
 | Migrations from scratch (NFR-050) | All 10 contexts apply on an empty DB |
 | Migrations applied to dev DB | 49 applied 2026-12-16; dev DB now at 51 (2 unexplained B3 migrations) |
@@ -346,7 +347,7 @@ All 49 migrations across 10 contexts are applied to the dev database (2026-12-16
 
 ## CI/CD Status
 
-- `.github/workflows/ci.yml` runs all 13 test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance)
+- `.github/workflows/ci.yml` runs all test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping, Fulfillment) — 18 test projects total via `scripts/test-all.sh`.
 
 ## Testing Strategy
 
@@ -362,15 +363,18 @@ Requirement IDs are included in test names (NFR-051). Unit tests cover pure doma
 
 ## Security Considerations
 
-- JWT Bearer authentication (access tokens, 15-min TTL, HS256)
-- API keys via `X-Api-Key` header for integration clients
-- Authorization is deny by default: every request re-authorizes
-- Endpoints declare named `perm:*` policies
-- Unauthenticated/under-permitted callers get 401/403
-- SEC-20: Production startup fails fast on placeholder secrets
-- Rate limiting on auth endpoints (per IP and per account)
-- No secrets, tokens, or passwords are hardcoded or logged
-- `.env` is gitignored; real secrets arrive via environment variables
+- JWT Bearer authentication (access tokens, 15-min TTL, HS256).
+- API keys via `X-Api-Key` header as a registered `ApiKey` authentication scheme (ADR-006/ADR-009, `X-Api-Key` frozen) on `GET /api/v1/api-keys/me` (`RequireAuthorization("ApiKey")`); JWT does not satisfy the ApiKey scheme and an API key does not authenticate JWT-only endpoints. `missing_api_key` / `invalid_api_key` ProblemDetails bodies preserved via `ApiKeyAuthFailureMiddleware`.
+- Authorization is deny by default: every request re-authorizes.
+- Endpoints declare named `perm:*` policies.
+- Unauthenticated/under-permitted callers get 401/403.
+- SEC-20: Production startup fails fast on placeholder secrets.
+- Rate limiting on auth endpoints (per IP and per account).
+- Host container runs as the non-root `app` user (`USER app` before `ENTRYPOINT`; B4-1); verified `uid=1654(app)`, `/health` 200. The app connects to SQL Server as a least-privilege `supplyforge_app` login (`db_datareader`+`db_datawriter`+`EXECUTE` only, no DDL) provisioned via `scripts/db/create-app-login.sql`.
+- Conditional HSTS/HTTPS enforced only when `Security:EnforceHttps=true` (B4-2); security headers on all responses (X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer, CSP default-src 'none'); Cache-Control: no-store on `/api/v1/auth/*`; 10 MB request-body limit (413); CORS default empty.
+- `GET /health/ready` (anonymous, `AddDbContextCheck<PlatformCoreDbContext>`) returns 200 healthy with DB / 503 when the DB is unreachable, without leaking the connection string (B4-3).
+- No secrets, tokens, or passwords are hardcoded or logged.
+- `.env` is gitignored; real secrets arrive via environment variables.
 
 ## Contribution Guidelines
 
