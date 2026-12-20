@@ -1,3 +1,5 @@
+SUPERSEDED — historical (archived 2026-12-19); current state: docs/HANDOFF.md §2
+
 # FULFILL-1 Plan — Fulfillment module, pick/pack/dispatch (A4)
 
 Owner approvals 2026-12-10 (Decision Register): (a) new Fulfillment module mirroring Sales

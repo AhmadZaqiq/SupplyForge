@@ -1,3 +1,5 @@
+SUPERSEDED — historical (archived 2026-12-19); current state: docs/HANDOFF.md §2
+
 # SHIP-1 Plan — P1 Shipping (SHP-010…032)
 
 Owner approvals 2026-12-11 (Decision Register): (a) P1 Shipping consuming

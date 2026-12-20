@@ -3,7 +3,7 @@
 Slice: **A4 Fulfillment P1** (PRD §11). Created: 2026-12-11 (FULFILL-1).
 Authority: PRD (`docs/prd/05-07-fulfillment-FUL.md`, `05-08-shipping-SHP.md`,
 `05-06-sales-SAL.md`) + `docs/D-14-RESERVATION-DECISION-BRIEF.md` §12.15 +
-`docs/FULFILL-1-PLAN.md` + accepted ADRs. This file tracks increment status only;
+`docs/_archive/FULFILL-1-PLAN.md` + accepted ADRs. This file tracks increment status only;
 it is not a requirements source.
 **Active agent:** none · **Last handoff:** 2026-12-11T05:04:39Z (FULFILL-1 complete;
 PART 0 `4aeebe4`, INC1 `c02e2f6`, INC2 `08b64d0`, INC3 `744b932`, INC4 `4b51ab1`,
@@ -13,7 +13,7 @@ INC5 `9bdf344`, docs commit carries this file)
 `docs/Decision Register.md`, `docs/prd/05-07-fulfillment-FUL.md`,
 `docs/prd/05-08-shipping-SHP.md`, `docs/prd/05-06-sales-SAL.md` (SAL-031/051),
 `docs/prd/11-delivery-plan.md` (A4), `docs/D-14-RESERVATION-DECISION-BRIEF.md`
-§12.15, `docs/A3-PROGRESS.md`, `docs/FULFILL-1-PLAN.md`, Inventory reservation
+§12.15, `docs/A3-PROGRESS.md`, `docs/_archive/FULFILL-1-PLAN.md`, Inventory reservation
 contracts/services, Sales order service. Library files: none opened this slice —
 the always-on rules in `my-ai-knowledge/AGENTS.md` (already loaded) cover this work.
 

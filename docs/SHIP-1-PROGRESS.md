@@ -2,7 +2,7 @@
 
 Slice: **A4 Shipping P1** (PRD §11). Created: 2026-12-11 (SHIP-1).
 Authority: PRD (`docs/prd/05-08-shipping-SHP.md`, `docs/prd/11-delivery-plan.md`
-A4 row) + `docs/SHIP-1-PLAN.md` + `docs/Decision Register.md` SHIP-1 owner
+A4 row) + `docs/_archive/SHIP-1-PLAN.md` + `docs/Decision Register.md` SHIP-1 owner
 approvals (2026-12-11) + accepted ADRs. This file tracks increment status only;
 it is not a requirements source.
 **Active agent:** none · **Last handoff:** 2026-12-11 (SHIP-1 complete; PART 0
@@ -48,7 +48,7 @@ attempts. Proof: `test-all.sh` exit 0 twice in a row (1165/1165), leaks 0→0.
 ## Register + plan (`96d82ef`)
 
 SHIP-1 owner approvals + PART 0 rows recorded in `docs/Decision Register.md`;
-`docs/SHIP-1-PLAN.md` written (80 lines: in/out scope, entities, state machine,
+`docs/_archive/SHIP-1-PLAN.md` written (80 lines: in/out scope, entities, state machine,
 event contract, increments).
 
 ## INC1 — shipment record from `ShipmentDispatched` (`67d85db`)
