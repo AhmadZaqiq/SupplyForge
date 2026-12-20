@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi;
 using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.OpenApi;
+using SupplyForge.PlatformCore.Domain;
 using SupplyForge.PlatformCore.Infrastructure.Application.Integrations;
 
 namespace SupplyForge.Host.Endpoints;
@@ -62,42 +64,29 @@ public static class ApiKeyEndpoints
         .RequireAuthorization(SupplyForgeAuthorization.ApiKeyManagePolicy);
 
         // INT-050 scope check surface: authenticate via X-Api-Key header (frozen ADR-009).
-        // JWT is not used here — AllowAnonymous so the fail-closed fallback does not
-        // block API-key-only clients; the handler still rejects missing/invalid keys.
-        app.MapGet(ApiRoutes.V1 + "/api-keys/me", async (
-            ApiKeyService service,
-            HttpContext http,
-            CancellationToken ct) =>
+        // RequireAuthorization("ApiKey") runs the ApiKeyAuthenticationHandler and
+        // fails closed (401) when no valid key is presented; JWT does not satisfy
+        // this scheme, and an API key does not authenticate JWT-only endpoints.
+        // ApiKeyAuthFailureMiddleware restores the exact ProblemDetails bodies
+        // (missing_api_key / invalid_api_key) that RequireAuthorization would
+        // otherwise flatten to an empty 401, so every status code, body and
+        // response shape stays identical to the previous manual-check version.
+        app.MapGet(ApiRoutes.V1 + "/api-keys/me", async (HttpContext http, CancellationToken ct) =>
         {
-            if (!http.Request.Headers.TryGetValue("X-Api-Key", out var header))
-            {
-                return Results.Problem(
-                    statusCode: StatusCodes.Status401Unauthorized,
-                    title: "missing_api_key",
-                    extensions: new Dictionary<string, object?> { ["code"] = "missing_api_key" });
-            }
-
-            var key = await service.AuthenticateAsync(header.ToString(), ct);
-            if (key is null)
-            {
-                return Results.Problem(
-                    statusCode: StatusCodes.Status401Unauthorized,
-                    title: "invalid_api_key",
-                    extensions: new Dictionary<string, object?> { ["code"] = "invalid_api_key" });
-            }
-
+            var key = (ApiKey?)http.Items["ApiKey:AuthenticatedKey"];
+            // Authorization guarantees the key is present when the ApiKey
+            // scheme succeeded.
             return Results.Ok(new
             {
-                id = key.Id,
+                id = key!.Id,
                 publicId = key.PublicId,
                 name = key.Name,
                 scopes = key.Scopes.Select(s => s.PermissionCode).ToArray(),
             });
         })
-        .AllowAnonymous()
+        .RequireAuthorization("ApiKey")
         // INT-052: this route authenticates on the frozen X-Api-Key header in
-        // its own handler (ADR-009), so the contract declares that scheme here
-        // — the endpoint is AllowAnonymous only w.r.t. the fail-closed JWT policy.
+        // its own handler (ADR-009), so the contract declares that scheme here.
         .AddOpenApiOperationTransformer((operation, context, ct) =>
         {
             operation.Security ??= [];

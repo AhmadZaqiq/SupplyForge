@@ -98,6 +98,14 @@ public static class SupplyForgeAuthorization
         options.AddPolicy(CreateUserPolicy, policy =>
             policy.AddRequirements(new CreateUserAuthorizationRequirement()));
 
+        // B4-4: ApiKey scheme policy — authenticates /api/v1/api-keys/me via
+        // the X-Api-Key header (ApiKeyAuthenticationHandler) instead of JWT.
+        options.AddPolicy("ApiKey", policy =>
+        {
+            policy.RequireAuthenticatedUser();
+            policy.AuthenticationSchemes.Add("ApiKey");
+        });
+
         // perm:* policies are deliberately NOT registered here. They are built
         // on demand by PermissionPolicyProvider from the perm: prefix, so every
         // current or future catalogue code carries PermissionRequirement and is

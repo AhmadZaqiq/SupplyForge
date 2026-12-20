@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
@@ -12,6 +13,7 @@ using SupplyForge.Finance.Contracts.InvoiceGeneration;
 using SupplyForge.Finance.Infrastructure.Data;
 using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Auth;
+using SupplyForge.Host.Authentication;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.Fulfillment;
 using SupplyForge.Host.Integrations;
@@ -499,7 +501,11 @@ public static class ServiceCollectionExtensions
             {
                 options.TokenValidationParameters = JwtAuthDefaults.CreateValidationParameters(
                     jwtSecret, jwtIssuer, jwtAudience);
-            });
+            })
+            // B4-4: ApiKey scheme (header X-Api-Key) registered next to JWT
+            // Bearer. Authenticates Integration Client callers via the existing
+            // ApiKeyService.AuthenticateAsync; never the default scheme.
+            .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>("ApiKey", _ => { });
 
         // PLT-022 / SEC-10: fail-closed FallbackPolicy (no metadata) and
         // DefaultPolicy (bare RequireAuthorization); named perm:* / create-user

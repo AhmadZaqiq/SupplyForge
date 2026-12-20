@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using SupplyForge.Host;
 using SupplyForge.Host.Api;
+using SupplyForge.Host.Authentication;
 using SupplyForge.Host.Authorization;
 using SupplyForge.Host.Endpoints;
 using SupplyForge.Host.Integrations;
@@ -9,6 +10,7 @@ using SupplyForge.Host.OpenApi;
 using SupplyForge.Host.RateLimiting;
 using SupplyForge.Host.Security;
 using Microsoft.AspNetCore.HttpsPolicy;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using SupplyForge.MasterData.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 using SupplyForge.PlatformCore.Infrastructure.Security;
@@ -45,6 +47,11 @@ if (securityOptions.AllowedOrigins.Length > 0)
 builder.Services.AddOpenApi(options => options.UseSupplyForgeConventions());
 builder.Services.AddSupplyForge(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
+
+// B4-3: readiness check over the PlatformCore database. No connection string or
+// exception details surface in the response — only healthy/unhealthy status.
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<PlatformCoreDbContext>("db");
 
 var app = builder.Build();
 
@@ -87,6 +94,11 @@ app.UseMiddleware<CorrelationAndProblemDetailsMiddleware>();
 app.UseMiddleware<LoginBodyBufferingMiddleware>();
 app.UseRateLimiter();
 
+// B4-4: preserve the exact ApiKey auth-failure ProblemDetails bodies
+// (missing_api_key / invalid_api_key) that RequireAuthorization would
+// otherwise flatten to an empty 401.
+app.UseMiddleware<ApiKeyAuthFailureMiddleware>();
+
 if (app.Environment.IsDevelopment())
 {
     // INT-052: the generated document must be reachable in dev. Explicit
@@ -105,6 +117,19 @@ app.UseMiddleware<BranchScopeMiddleware>();
 app.MapGet(ApiRoutes.Health.Liveness, () => Results.Ok(new { status = "healthy" }))
     // Intentionally public liveness probe (PLT-022 coverage: explicit AllowAnonymous).
     .AllowAnonymous();
+
+// B4-3: readiness probe verifies DB connectivity. Anonymous, returns 200 when the
+// PlatformCore database can be reached, 503 otherwise. No connection string or
+// exception details are included in the response.
+app.MapGet(ApiRoutes.Health.Readiness, async (HealthCheckService health) =>
+{
+    var report = await health.CheckHealthAsync();
+    return report.Status == HealthStatus.Healthy
+        ? Results.Ok(new { status = "healthy" })
+        : Results.StatusCode(503);
+})
+    .AllowAnonymous();
+
 app.MapAuthEndpoints();
 app.MapNotificationEndpoints();
 app.MapOutboxEndpoints();

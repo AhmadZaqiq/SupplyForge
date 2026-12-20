@@ -3,6 +3,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using SupplyForge.PlatformCore.Infrastructure.Data;
 
 namespace SupplyForge.PlatformCore.IntegrationTests;
@@ -297,6 +303,56 @@ public sealed class B4_HardeningHttpTests : IAsyncLifetime
         Assert.True(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.TemporaryRedirect
             or HttpStatusCode.PermanentRedirect);
         Assert.Equal("https", response.Headers.Location?.Scheme);
+    }
+
+    [Fact]
+    public async Task ReadinessReturns200WithDb()
+    {
+        using var host = await StartHostAsync(new Dictionary<string, string>());
+        using var resp = await _client.GetAsync($"{host.BaseUrl}/health/ready");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"healthy\"", body);
+    }
+
+    [Fact]
+    public async Task ReadinessReturns503WhenDbUnreachable()
+    {
+        // Minimal app (no startup seeds) with a bad connection string: the host
+        // must still start and /health/ready must return 503 without leaking the
+        // connection string or exception details.
+        var port = GetFreePort();
+        var badCs = "Server=127.0.0.1:1;Database=SupplyForge;User Id=sa;Password=unused;TrustServerCertificate=True;ConnectTimeout=2;";
+        var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+        builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
+        builder.Configuration["ConnectionStrings:SupplyForge"] = badCs;
+        builder.Services.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(badCs));
+        builder.Services.AddHealthChecks().AddDbContextCheck<PlatformCoreDbContext>("db");
+        var app = builder.Build();
+        app.MapGet("/health/ready", async (HealthCheckService health) =>
+        {
+            var report = await health.CheckHealthAsync();
+            return report.Status == HealthStatus.Healthy
+                ? Results.Ok(new { status = "healthy" })
+                : Results.StatusCode(503);
+        });
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var resp = await client.GetAsync($"http://127.0.0.1:{port}/health/ready");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            var body = await resp.Content.ReadAsStringAsync();
+            // StatusCode(503) writes no body; assert nothing leaks regardless.
+            Assert.Empty(body);
+            Assert.False(body.Contains("Server=", StringComparison.OrdinalIgnoreCase));
+            Assert.False(body.Contains("Password=", StringComparison.OrdinalIgnoreCase));
+            Assert.False(body.Contains("TrustServerCertificate", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
     }
 
     private static int GetFreePort()

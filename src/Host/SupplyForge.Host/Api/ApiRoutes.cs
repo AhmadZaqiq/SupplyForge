@@ -30,6 +30,7 @@ public static class ApiRoutes
     public static class Health
     {
         public const string Liveness = "/health";
+        public const string Readiness = "/health/ready";
     }
 
     /// <summary>A4 Fulfillment P1 surface (FUL-001…040): pick/pack/dispatch.</summary>
