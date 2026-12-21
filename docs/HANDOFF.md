@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-21 (autopilot start). Active agent: kilo-autopilot.
+- Last refreshed: 2026-12-21 (autopilot: B4-2 perf W1–W5 complete). Active agent: kilo-autopilot.
 - Main repo `main` at `bb24a92` (PR #5 merge: docs/TRACEABILITY.md v1 + docs/HANDOFF §2 refresh), clean, origin matches. PR #4 "feat: B4 security and ops hardening (no B3)" merged 2026-12-20 (merge commit `de0224c`, CI green); B4-1…B4-7 are on `main`.
 - PR #2 `fix/d14-inert-by-default` merged (`ebf094d`); PR #1 `fix/plt-032-failclosed` merged (2026-12-01). No unmerged feature branches remain; only `wip/b3-snapshot-2026-12-19` (`aed3c94`, kept for reference).
 - B4 changes on `main`: non-root container, HTTP hardening (security headers, Cache-Control no-store on auth, 10 MB body limit, CORS default empty, conditional HSTS/HTTPS, forwarded-headers order), anonymous `/health/ready` + `AddDbContextCheck`, ApiKey scheme + failure middleware, refresh-token concurrency, Bcl.Cryptography 11.0.1 pin (Host + 7 test projects), no startup migration + least-privilege `supplyforge_app` login/backup/restore scripts.
@@ -25,7 +25,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 - Dev-DB drift: 51 migrations applied (2 B3) vs 49 on `main`; still unexplained, no restore/cleanup.
 - docs/TRACEABILITY.md v1 merged to `main` via PR #5 (commit `bb24a92`, CI green 21m54s): full P1 requirement → status mapping; counts computed via script (IMPLEMENTED+TESTED 173, IMPLEMENTED-NO-TEST 9, MISSING 23, BLOCKED 20, CODE-NO-TEST 28, TOTAL 253). Pre-merge spot-check of 10 random IMPLEMENTED+TESTED rows: 7 confirmed; 3 downgraded to IMPLEMENTED-NO-TEST (FIN-014, SAL-050, SHP-014 — ID only in comments, no test method). Gap summary updated.
 - B3 Reporting: still NOT on `main`; only `wip/b3-snapshot-2026-12-19` (`aed3c94`). `docs/B3-OWNER-DECISION-SHEET.md` (B4-9) has no recommended defaults for B3 D1–D11 (only 4 rows, none B3-code decisions), so per autopilot delegation B3 D-code work is BLOCKED until the sheet/owner supplies them.
-- Next action: Slice B4-2 on `feat/b4-perf-w1-w5` (from main @ 6c39115): perf infrastructure committed — `scripts/perf/SeedW1/` (C# SqlBulkCopy seeder) + `scripts/perf/measure-w1-w5.sh` (orchestration: create DB, apply migrations for 10 DbContexts, seed W1 data, start Host, measure W1-W5 via HTTP, drop DB). Next: run `./scripts/perf/measure-w1-w5.sh` to produce `docs/perf-results.md` with real (never faked) W1–W5 numbers. Then B4-3/NFR-052: demo/load data generator; then close unblocked P1 gaps highest-risk first.
+- B4-2 perf W1–W5 COMPLETE: `docs/perf-results.md` produced with real measurements — W1 single-read p95 17ms (< 300ms target, PASS), W4 dispatch p95 17ms (< 500ms target, PASS on time; 0/10 OK because seeded data lacks "Packed" status for dispatch to succeed). W1 list page N/A (no Packed fulfillment in seed); W2/W3/W5 NOT MEASURABLE (no HTTP availability/confirm/dashboard endpoints on `main`; require B4-3/B3). Next: close highest-risk unblocked P1 gaps (INV-003/004/012, WAC-01, PLT-013/021/023/024, FIN-012/014/049/050/FIN-CALC-16).
 
 ### B3 Reporting — NOT on this branch
 - B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).

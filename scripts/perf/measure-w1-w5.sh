@@ -111,7 +111,7 @@ export ASPNETCORE_ENVIRONMENT="Production"
 export ConnectionStrings__SupplyForge="$TARGET_CONN"
 export Auth__AccessTokenSecret="perf-measure-secret-key-32-chars!!"
 
-dotnet run --project "$ROOT/src/Host/SupplyForge.Host/SupplyForge.Host.csproj" -c Release > /tmp/perf-host.log 2>&1 &
+dotnet run --project "$ROOT/src/Host/SupplyForge.Host/SupplyForge.Host.csproj" -c Release --urls "$BASE_URL" > /tmp/perf-host.log 2>&1 &
 HOST_PID=$!
 
 # Wait for /health
@@ -259,7 +259,7 @@ The script:
 ## Notes
 
 - Numbers are **real measurements**, not simulated or faked.
-- W2, W3, W5 are not measurable on `main` because the corresponding HTTP endpoints do not exist yet (availability, confirm, dashboard). They require B4-3/B3 work.
+- W2, W3, W5 are not measurable on main because the corresponding HTTP endpoints do not exist yet (availability, confirm, dashboard). They require B4-3/B3 work.
 - W1 single-read and list-page use fulfillment endpoints; W4 dispatch uses the fulfillment dispatch endpoint.
 - Each measurement is 25 sequential iterations; p95 is computed from sorted timings.
 

@@ -54,6 +54,20 @@ if (args.Length >= 2 && args[0] == "--query-sales-order-id")
     return;
 }
 
+if (args.Length >= 3 && args[0] == "--query-cols")
+{
+    var tc = args[1];
+    var table = args[2];
+    using var qconn = new SqlConnection(tc);
+    await qconn.OpenAsync();
+    using var cmd = qconn.CreateCommand();
+    cmd.CommandText = $"SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '{table.Split('.')[1]}' AND TABLE_SCHEMA = '{table.Split('.')[0]}' ORDER BY ORDINAL_POSITION";
+    using var reader = await cmd.ExecuteReaderAsync();
+    while (await reader.ReadAsync())
+        Console.WriteLine($"{reader.GetString(0)} ({reader.GetString(1)})");
+    return;
+}
+
 var masterConnStr = args.Length > 0 ? args[0] : "Server=localhost,1433;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True;";
 var targetConnStr = args.Length > 1 ? args[1] : "Server=localhost,1433;Database=SupplyForge_PerfW1;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True;";
 var productCount = args.Length > 2 ? int.Parse(args[2]) : 100_000;
@@ -100,7 +114,6 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "master_data.Company" };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("LegalName", typeof(string));
     dt.Columns.Add("TaxId", typeof(string));
@@ -125,6 +138,7 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
     row["CreatedAt"] = now;
     row["UpdatedAt"] = DBNull.Value;
     dt.Rows.Add(row);
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 
     bulk.DestinationTableName = "master_data.Branch";
@@ -151,6 +165,8 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
         r["UpdatedAt"] = DBNull.Value;
         dt.Rows.Add(r);
     }
+    
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 
     bulk.DestinationTableName = "master_data.Warehouse";
@@ -180,6 +196,8 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
             dt.Rows.Add(r);
         }
     }
+    
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 
     bulk.DestinationTableName = "master_data.StorageLocation";
@@ -189,6 +207,7 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
     dt.Columns.Add("Code", typeof(string));
     dt.Columns.Add("Name", typeof(string));
     dt.Columns.Add("Type", typeof(string));
+    dt.Columns.Add("IsBlocked", typeof(bool));
     dt.Columns.Add("IsActive", typeof(bool));
     dt.Columns.Add("CreatedAt", typeof(DateTimeOffset));
     dt.Columns.Add("UpdatedAt", typeof(DateTimeOffset));
@@ -206,12 +225,15 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
             r["Code"] = $"LOC-{w + 1}-{l + 1}";
             r["Name"] = $"Location {w + 1}-{l + 1}";
             r["Type"] = locTypes[l % locTypes.Length];
+            r["IsBlocked"] = false;
             r["IsActive"] = true;
             r["CreatedAt"] = now;
             r["UpdatedAt"] = DBNull.Value;
             dt.Rows.Add(r);
         }
     }
+    
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 
     bulk.DestinationTableName = "master_data.UnitOfMeasure";
@@ -236,6 +258,8 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
         r["UpdatedAt"] = DBNull.Value;
         dt.Rows.Add(r);
     }
+    
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 
     bulk.DestinationTableName = "master_data.Category";
@@ -243,7 +267,7 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("Code", typeof(string));
     dt.Columns.Add("Name", typeof(string));
-    dt.Columns.Add("ParentCategoryId", typeof(Guid));
+    dt.Columns.Add("ParentId", typeof(Guid));
     dt.Columns.Add("IsActive", typeof(bool));
     dt.Columns.Add("CreatedAt", typeof(DateTimeOffset));
     dt.Columns.Add("UpdatedAt", typeof(DateTimeOffset));
@@ -256,12 +280,14 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
         r["Id"] = id;
         r["Code"] = $"CAT-{i + 1}";
         r["Name"] = $"Category {i + 1}";
-        r["ParentCategoryId"] = DBNull.Value;
+        r["ParentId"] = DBNull.Value;
         r["IsActive"] = true;
         r["CreatedAt"] = now;
         r["UpdatedAt"] = DBNull.Value;
         dt.Rows.Add(r);
     }
+    
+    MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
 }
 
@@ -269,7 +295,6 @@ static async Task SeedProductsAsync(SqlConnection conn, int count, Random rng, D
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "master_data.Product", BatchSize = 10_000 };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("Code", typeof(string));
     dt.Columns.Add("Name", typeof(string));
@@ -310,18 +335,21 @@ static async Task SeedProductsAsync(SqlConnection conn, int count, Random rng, D
 
         if (dt.Rows.Count >= bulk.BatchSize)
         {
-            bulk.WriteToServer(dt);
+            
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
             dt.Clear();
         }
     }
     if (dt.Rows.Count > 0)
-        bulk.WriteToServer(dt);
+        
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
 }
 static async Task SeedStockMovementsAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "inventory.StockMovement", BatchSize = 10_000 };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("MovementId", typeof(Guid));
     dt.Columns.Add("MovementType", typeof(string));
     dt.Columns.Add("ProductId", typeof(Guid));
@@ -359,18 +387,21 @@ static async Task SeedStockMovementsAsync(SqlConnection conn, int count, Random 
 
         if (dt.Rows.Count >= bulk.BatchSize)
         {
-            bulk.WriteToServer(dt);
+            
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
             dt.Clear();
         }
     }
     if (dt.Rows.Count > 0)
-        bulk.WriteToServer(dt);
+        
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
 }
 static async Task SeedBalancesAndCostsAsync(SqlConnection conn, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "inventory.StockBalance", BatchSize = 10_000 };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("ProductId", typeof(Guid));
     dt.Columns.Add("WarehouseId", typeof(Guid));
     dt.Columns.Add("LocationId", typeof(Guid));
@@ -417,16 +448,24 @@ static async Task SeedBalancesAndCostsAsync(SqlConnection conn, Random rng, Date
 
         if (dt.Rows.Count >= bulk.BatchSize)
         {
-            bulk.WriteToServer(dt);
+            
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
             dt.Clear();
-            bulk2.WriteToServer(dt2);
+            
+    MapColumns(bulk2, dt2);
+    bulk2.WriteToServer(dt2);
             dt2.Clear();
         }
     }
     if (dt.Rows.Count > 0)
     {
-        bulk.WriteToServer(dt);
-        bulk2.WriteToServer(dt2);
+        
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
+        
+    MapColumns(bulk2, dt2);
+    bulk2.WriteToServer(dt2);
     }
 }
 
@@ -434,7 +473,6 @@ static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, Date
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "sales.SalesOrder", BatchSize = 10_000 };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("OrderNumber", typeof(string));
     dt.Columns.Add("BranchId", typeof(Guid));
@@ -473,12 +511,16 @@ static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, Date
 
         if (dt.Rows.Count >= bulk.BatchSize)
         {
-            bulk.WriteToServer(dt);
+            
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
             dt.Clear();
         }
     }
     if (dt.Rows.Count > 0)
-        bulk.WriteToServer(dt);
+        
+    MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
 
     using var bulkLines = new SqlBulkCopy(conn) { DestinationTableName = "sales.SalesOrderLine", BatchSize = 10_000 };
     var dtLines = new DataTable();
@@ -525,20 +567,21 @@ static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, Date
 
             if (dtLines.Rows.Count >= bulkLines.BatchSize)
             {
+                MapColumns(bulkLines, dtLines);
                 bulkLines.WriteToServer(dtLines);
                 dtLines.Clear();
             }
         }
     }
     if (dtLines.Rows.Count > 0)
-        bulkLines.WriteToServer(dtLines);
+        MapColumns(bulkLines, dtLines);
+    bulkLines.WriteToServer(dtLines);
 }
 
 static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "fulfillment.FulfillmentOrder", BatchSize = 10_000 };
     var dt = new DataTable();
-    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("SalesOrderId", typeof(Guid));
     dt.Columns.Add("BranchId", typeof(Guid));
@@ -566,16 +609,19 @@ static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Rand
 
         if (dt.Rows.Count >= bulk.BatchSize)
         {
-            bulk.WriteToServer(dt);
+            MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
             dt.Clear();
         }
     }
     if (dt.Rows.Count > 0)
-        bulk.WriteToServer(dt);
+        MapColumns(bulk, dt);
+    bulk.WriteToServer(dt);
 }
 
 static void MapColumns(SqlBulkCopy bulk, DataTable dt)
 {
+    bulk.ColumnMappings.Clear();
     foreach (DataColumn col in dt.Columns)
         bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
 }
