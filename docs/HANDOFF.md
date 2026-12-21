@@ -17,7 +17,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-21 (autopilot: B4-2 perf W1–W5 complete). Active agent: kilo-autopilot.
+- Last refreshed: 2026-12-21 (autopilot: B4-2 perf W1–W5 complete, committed d53afc6). Active agent: none.
 - Main repo `main` at `bb24a92` (PR #5 merge: docs/TRACEABILITY.md v1 + docs/HANDOFF §2 refresh), clean, origin matches. PR #4 "feat: B4 security and ops hardening (no B3)" merged 2026-12-20 (merge commit `de0224c`, CI green); B4-1…B4-7 are on `main`.
 - PR #2 `fix/d14-inert-by-default` merged (`ebf094d`); PR #1 `fix/plt-032-failclosed` merged (2026-12-01). No unmerged feature branches remain; only `wip/b3-snapshot-2026-12-19` (`aed3c94`, kept for reference).
 - B4 changes on `main`: non-root container, HTTP hardening (security headers, Cache-Control no-store on auth, 10 MB body limit, CORS default empty, conditional HSTS/HTTPS, forwarded-headers order), anonymous `/health/ready` + `AddDbContextCheck`, ApiKey scheme + failure middleware, refresh-token concurrency, Bcl.Cryptography 11.0.1 pin (Host + 7 test projects), no startup migration + least-privilege `supplyforge_app` login/backup/restore scripts.
