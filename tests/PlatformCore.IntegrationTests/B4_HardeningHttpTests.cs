@@ -116,6 +116,32 @@ public sealed class B4_HardeningHttpTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Ensures the self-signed dev cert PFX exists for HTTPS tests;
+    /// CI runners do not ship one, so generate it on demand.</summary>
+    private static void EnsureHttpsCert()
+    {
+        const string pfx = "/tmp/aspnettest.pfx";
+        if (File.Exists(pfx)) return;
+        using var certGen = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                Arguments = $"dev-certs https -ep {pfx} -p TestCertPass!2026",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            },
+        };
+        if (!certGen.Start()) throw new InvalidOperationException("Failed to run 'dotnet dev-certs https'.");
+        certGen.WaitForExit(30_000);
+        if (certGen.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"'dotnet dev-certs https' exited {certGen.ExitCode}; cannot create {pfx} for HTTPS tests.");
+        }
+    }
+
     private async Task<RunningHost> StartHostAsync(Dictionary<string, string> envOverrides, bool useHttps = false)
     {
         var dll = FindHostDll();
@@ -141,6 +167,7 @@ public sealed class B4_HardeningHttpTests : IAsyncLifetime
             psi.Environment["Kestrel__Endpoints__Https__Url"] = baseUrl;
             psi.Environment["Kestrel__Certificates__Default__Path"] = "/tmp/aspnettest.pfx";
             psi.Environment["Kestrel__Certificates__Default__Password"] = "TestCertPass!2026";
+            EnsureHttpsCert();
         }
         // Production so the AllowedHosts warning path applies and HSTS default
         // (absent) is exercised; the JWT secret is overridden to a real value
