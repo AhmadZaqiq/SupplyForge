@@ -100,6 +100,7 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "master_data.Company" };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("LegalName", typeof(string));
     dt.Columns.Add("TaxId", typeof(string));
@@ -268,6 +269,7 @@ static async Task SeedProductsAsync(SqlConnection conn, int count, Random rng, D
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "master_data.Product", BatchSize = 10_000 };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("Code", typeof(string));
     dt.Columns.Add("Name", typeof(string));
@@ -315,11 +317,11 @@ static async Task SeedProductsAsync(SqlConnection conn, int count, Random rng, D
     if (dt.Rows.Count > 0)
         bulk.WriteToServer(dt);
 }
-
 static async Task SeedStockMovementsAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "inventory.StockMovement", BatchSize = 10_000 };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("MovementId", typeof(Guid));
     dt.Columns.Add("MovementType", typeof(string));
     dt.Columns.Add("ProductId", typeof(Guid));
@@ -364,11 +366,11 @@ static async Task SeedStockMovementsAsync(SqlConnection conn, int count, Random 
     if (dt.Rows.Count > 0)
         bulk.WriteToServer(dt);
 }
-
 static async Task SeedBalancesAndCostsAsync(SqlConnection conn, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "inventory.StockBalance", BatchSize = 10_000 };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("ProductId", typeof(Guid));
     dt.Columns.Add("WarehouseId", typeof(Guid));
     dt.Columns.Add("LocationId", typeof(Guid));
@@ -432,6 +434,7 @@ static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, Date
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "sales.SalesOrder", BatchSize = 10_000 };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("OrderNumber", typeof(string));
     dt.Columns.Add("BranchId", typeof(Guid));
@@ -535,6 +538,7 @@ static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Rand
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "fulfillment.FulfillmentOrder", BatchSize = 10_000 };
     var dt = new DataTable();
+    MapColumns(bulk, dt);
     dt.Columns.Add("Id", typeof(Guid));
     dt.Columns.Add("SalesOrderId", typeof(Guid));
     dt.Columns.Add("BranchId", typeof(Guid));
@@ -568,4 +572,10 @@ static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Rand
     }
     if (dt.Rows.Count > 0)
         bulk.WriteToServer(dt);
+}
+
+static void MapColumns(SqlBulkCopy bulk, DataTable dt)
+{
+    foreach (DataColumn col in dt.Columns)
+        bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);
 }
