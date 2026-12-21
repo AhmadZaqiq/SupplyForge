@@ -35,6 +35,28 @@ public sealed class CorrelationAndProblemDetailsMiddleware
         {
             await _next(context);
         }
+        catch (BadHttpRequestException ex) when (ex.StatusCode is >= 400 and < 500)
+        {
+            // Client errors raised by the server (e.g. Kestrel 413 for an
+            // oversized body, 400 for a malformed request) must keep their
+            // status instead of being flattened to 500.
+            if (context.Response.HasStarted)
+            {
+                throw;
+            }
+
+            context.Response.StatusCode = ex.StatusCode;
+            context.Response.ContentType = "application/problem+json";
+
+            var clientProblem = new ProblemDetails
+            {
+                Status = ex.StatusCode,
+                Title = ex.Message,
+                Type = "https://httpstatuses.com/" + ex.StatusCode,
+            };
+
+            await context.Response.WriteAsync(JsonSerializer.Serialize(clientProblem));
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled exception correlation={CorrelationId}", correlationId);

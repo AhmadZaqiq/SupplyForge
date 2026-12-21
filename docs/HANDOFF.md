@@ -17,10 +17,10 @@ Owner preferences: informal, short and concrete. Code, config and project files 
 ## 2. Status
 
 ### Current handoff (refresh at every handoff; read before any edit)
-- Last refreshed: 2026-12-20 (post-merge handoff: `fix/d14-inert-by-default` merged to `main` via PR #2, merge commit `ebf094d`, CI green; `fix/defects-a` deleted remote + local).
+- Last refreshed: 2026-12-20 (B4 hardening branch `feat/b4-hardening` pushed to origin; CI pending).
 - Active agent: none.
-- Main repo `main` at `ebf094d`, clean (0 uncommitted), origin SHA matches local SHA.
-- `fix/d14-inert-by-default` (merged into `main`): ff-only merged from `fix/defects-a`, both pushed; PR #2 merged with a merge commit, CI green.
+- Main repo `main` at `fe1c2a3`, clean (0 uncommitted), origin SHA matches local SHA.
+- `fix/d14-inert-by-default` (merged into `main`): ff-only merged from `fix/defects-a`, both pushed; PR #2 merged with a merge commit `ebf094d`, CI green.
   - `56d54e0` fix: FUL-IDEM-04 (FulfillmentService.CreateClaim/PackDispatch/Pick hashing + load-before-claim), INB-037/040/041 (SupplierReturnService source-line validation), PLT-SEC-10 (PermissionResolver IsActive gate), FIN-036 (InvoiceGenerationService IsFinalDispatchForLineAsync hunk only — `gen.Id != generation.Id` exclusion).
   - `99d0892` test: PLT-SEC-10 inactive user permissions (PLT_SEC_10_InactiveUserTests).
   - `31ae4fa` test: FIN-036 rounding remainder regression sequential (FIN_036_TwoPartialDispatches_RoundingRemainder_AbsorbedByFinal_Regression). NOTE: passes on both old and new IsFinalDispatchForLineAsync (algebraically equivalent for sequential execution); guards rounding-remainder behavior only, does NOT prove the FIN-036 race.
@@ -28,15 +28,13 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   - `e1626c2` docs: refresh stale gate numbers, dev-DB drift, and post-push handoff state (final docs checkpoint).
   - `056bdb6` docs: archive closed-slice plans + refresh MERGE-READINESS + PR-size facts + HANDOFF §2 (this checkpoint).
 - `fix/d14-inert-by-default` branch left in place (the landed branch, not deleted); `fix/defects-a` deleted remote and local (was `2512e3c`, ancestor of `main`).
-- Docs archived (2026-12-19): `docs/SHIP-1-PLAN.md` and `docs/FULFILL-1-PLAN.md` moved to `docs/_archive/` with new `docs/_archive/README.md` ("Historical, not authoritative"); links updated in `docs/SHIP-1-PROGRESS.md` and `docs/A4-PROGRESS.md`.
-- Docs BLOCKED from archiving (never-touch file references them): `docs/PROJECT_COMPLETION_AUDIT.md` (referenced by `.kilo/plans/**`), `docs/FIN-020-PLAN.md` and `docs/FIN-HTTP-PLAN.md` (referenced by `docs/Decision Register.md`), `docs/NEXT-SLICE-PROPOSAL.md` (referenced by `docs/HANDOFF-ARCHIVE.md`), `docs/NEXT-SLICE-PROPOSAL-2.md` (referenced by `.kilo/plans/**`).
-- FIN-036 hunk verified to contain ONLY the IsFinalDispatchForLineAsync change (no IOutbox, no InvoiceGenerationFailed, no AttemptNumber).
-- Build: 0 errors (16 pre-existing NU1903 warnings); `dotnet format --verify-no-changes` exit 0.
-- Final gate on `main` (`scripts/test-all.sh`, single invocation, 18 projects): **1374/1374, EXIT=0** on tip `ebf094d`; `dotnet build` 0 errors.
+- `feat/b4-hardening` at `4a36a21` (ahead of `main` by B4-1 `f907c51` + B4-2 `98186c4` + B4-3..B4-7 `4a36a21`), pushed to origin. B4-1 run Host as non-root `app` user (verified `uid=1654(app)`, `/health` 200). B4-2 HTTP hardening (security headers, Cache-Control no-store on auth, 10 MB body limit, CORS default empty, conditional HSTS/HTTPS, forwarded-headers ordering, 4xx preservation). B4-3 `GET /health/ready` anonymous + `AddDbContextCheck<PlatformCoreDbContext>`. B4-4 `ApiKey` scheme (`X-Api-Key`) + `ApiKeyAuthFailureMiddleware` + `RequireAuthorization("ApiKey")` on `/api/v1/api-keys/me`; JWT vs ApiKey scheme isolation; `missing_api_key`/`invalid_api_key` ProblemDetails preserved. B4-5 refresh-token concurrency (8 parallel → exactly one 200, seven 401 `refresh_reuse`, one rotated row). B4-6 `Microsoft.Bcl.Cryptography` pinned to `11.0.1` (Host + 7 test projects); NU1903 cleared; no vulnerable packages. B4-7 no startup migration; `scripts/db/create-app-login.sql` (least-privilege `supplyforge_app`, db_datareader/db_datawriter/EXECUTE only, no DDL — fixed `role_principal_id`→`principal_id` bug), `backup.sh` (COMPRESSION+CHECKSUM+VERIFYONLY), `restore.sh` (new DB, MOVE, refuses overwrite without `--force-overwrite`); all verified on throwaway DB incl. backup/restore round-trip.
+- B4 acceptance tests: **16/16 passed** (`B4_HardeningHttpTests` 7, `B4_ApiKeyAuthTests` 8, `B4_RefreshTokenConcurrencyTests` 1). Full gate (`scripts/test-all.sh`, 18 projects): target **1374/1374, EXIT=0** — running.
+- Build: 0 errors (16 pre-existing NU1903 warnings); `dotnet format --verify-no-changes` exit 0; `dotnet list package --vulnerable` none.
 - Branch `fix/plt-032-failclosed`: at `1c4656d` (B1/B2 Finance, A2 Procurement, Inbound module), not merged to `main`.
 - Branch `wip/checkpoint-2026-12-08`: deleted 2026-12-16.
 - PR #2 merged: `main ← fix/d14-inert-by-default`, merge commit `ebf094d`, CI `ci` pass (14m28s), 79 commits (+83910/−417, 453 files), fast-forwardable, merge-tree exit 0 no conflicts.
-- Next action: owner decides B3 (approve D1–D11 or shelve — B3 code only on `wip/b3-snapshot-2026-12-19` at `aed3c94`, bundle `~/backups/SupplyForge-b3-snapshot-20261219.bundle`) and OD-05/ADR-019 (SAL-061), ADR-007 (approval engine), B-12 (HTTP permission matrix), next-slice decisions; unexplained dev-DB drift (51 vs 49 migrations, 2 extra = B3) open. ADR-013/ADR-014 Accepted 2026-12-14.
+- Next action: open PR `feat/b4-hardening` → `main` (title `feat: B4 security and ops hardening (no B3)`, body `docs/PR-BODY-B4.md`), wait CI green, merge with merge commit; then delete `fix/plt-032-failclosed`, `fix/d14-inert-by-default`, `feat/b4-hardening` after ancestor check; push `wip/b3-snapshot-2026-12-19` to origin expecting SHA `aed3c94d4e87deb485a631f76c22f306799628c`.
 
 ### B3 Reporting — NOT on this branch
 - B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).
