@@ -150,7 +150,13 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
 
         using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
-        var rows = listDoc.RootElement.EnumerateArray().ToList();
+        // NFR-023: list endpoint returns a PagedResult envelope (items/totalCount/page/pageSize),
+        // not a bare array (ADR-006 §3 / NFR-023 require pagination; old shape was wrong).
+        var page = listDoc.RootElement;
+        Assert.Equal(1, page.GetProperty("page").GetInt32());
+        Assert.Equal(20, page.GetProperty("pageSize").GetInt32()); // default page size
+        Assert.Equal(1, page.GetProperty("totalCount").GetInt32());
+        var rows = page.GetProperty("items").EnumerateArray().ToList();
         Assert.Contains(rows, r => r.GetProperty("id").GetGuid() == invoice.Id);
         Assert.All(rows, r => Assert.Equal(customerId, r.GetProperty("customerId").GetGuid()));
 
@@ -162,6 +168,30 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
         Assert.Equal(invoice.Id, root.GetProperty("invoice").GetProperty("id").GetGuid());
         Assert.Equal(100m, root.GetProperty("openBalance").GetDecimal());
         Assert.Equal(0m, root.GetProperty("allocatedTotal").GetDecimal());
+    }
+
+    [Fact]
+    public async Task NFR_023_Finance_Http_ListDefault20_AndMaxRejected400()
+    {
+        var (token, _) = await CreateReaderUserAsync(companyWide: true);
+        var branchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        await SeedInvoiceAsync(branchId, customerId, 100m, CustomerInvoiceStatus.Issued);
+
+        // default page size = 20 (NFR-023 / ADR-006 recommendation).
+        var def = await GetWithBearerAsync($"/api/v1/finance/customer-invoices?customerId={customerId}", token);
+        Assert.Equal(HttpStatusCode.OK, def.StatusCode);
+        using var defDoc = JsonDocument.Parse(await def.Content.ReadAsStringAsync());
+        Assert.Equal(20, defDoc.RootElement.GetProperty("pageSize").GetInt32());
+        Assert.Equal(1, defDoc.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(1, defDoc.RootElement.GetProperty("items").GetArrayLength());
+
+        // pageSize above the server-side max (100) → 400 validation_failed.
+        var tooBig = await GetWithBearerAsync(
+            $"/api/v1/finance/customer-invoices?customerId={customerId}&pageSize=101", token);
+        Assert.Equal(HttpStatusCode.BadRequest, tooBig.StatusCode);
+        using var bigDoc = JsonDocument.Parse(await tooBig.Content.ReadAsStringAsync());
+        Assert.Equal("validation_failed", bigDoc.RootElement.GetProperty("code").GetString());
     }
 
     [Fact]
@@ -524,8 +554,10 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
             $"/api/v1/finance/customer-credit-notes?customerInvoiceId={invoice.Id}", token);
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        // NFR-023: paged envelope (was a bare array).
+        Assert.Equal(1, listDoc.RootElement.GetProperty("totalCount").GetInt32());
         Assert.Contains(
-            listDoc.RootElement.EnumerateArray(),
+            listDoc.RootElement.GetProperty("items").EnumerateArray(),
             n => n.GetProperty("id").GetGuid() == noteId);
 
         var single = await GetWithBearerAsync(
