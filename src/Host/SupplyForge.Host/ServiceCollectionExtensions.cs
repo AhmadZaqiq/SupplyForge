@@ -428,6 +428,14 @@ public static class ServiceCollectionExtensions
         // ShipmentException outbox events.
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
             SupplyForge.Host.Integrations.ShipmentExceptionNotificationConsumer>();
+        // INV-063: incoming projection maintenance from Procurement PO events
+        // (open on Send, clear on Cancel, adjust expected date on revision).
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Inventory.Infrastructure.Consumers.PurchaseOrderSentConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Inventory.Infrastructure.Consumers.PurchaseOrderCancelledConsumer>();
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Inventory.Infrastructure.Consumers.PurchaseOrderExpectedDateRevisedConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();

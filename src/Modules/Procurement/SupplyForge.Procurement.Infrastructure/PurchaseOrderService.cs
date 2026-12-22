@@ -235,6 +235,15 @@ public sealed class PurchaseOrderService
             expectedDate = po.ExpectedDate,
             sentAt,
             sentBy = _currentUser.UserId?.ToString() ?? string.Empty,
+            lines = po.Lines
+                .Select(l => new
+                {
+                    productId = l.ProductId,
+                    destinationWarehouseId = l.DestinationWarehouseId,
+                    orderedQty = l.OrderedQty,
+                    receivedQty = l.ReceivedQty,
+                })
+                .ToList(),
         });
 
         await _outbox.EnqueueAsync(
@@ -322,6 +331,19 @@ public sealed class PurchaseOrderService
             entityId: po.Id.ToString(),
             branchId: po.BranchId.ToString(),
             detailsJson: null,
+            ct);
+
+        await _outbox.EnqueueAsync(
+            eventType: "PurchaseOrderCancelled",
+            payloadJson: JsonSerializer.Serialize(new
+            {
+                poId = po.Id,
+                branchId = po.BranchId,
+            }),
+            version: 1,
+            correlationId: _correlationIdProvider.GetCorrelationId(),
+            causationId: null,
+            branchId: po.BranchId.ToString(),
             ct);
 
         await _db.SaveChangesAsync(ct);
@@ -525,6 +547,20 @@ public sealed class PurchaseOrderService
                 reason = command.Reason,
                 revisionNumber = po.RevisionNumber,
             }),
+            ct);
+
+        await _outbox.EnqueueAsync(
+            eventType: "PurchaseOrderExpectedDateRevised",
+            payloadJson: JsonSerializer.Serialize(new
+            {
+                poId = po.Id,
+                branchId = po.BranchId,
+                newExpectedDate = command.NewExpectedDate,
+            }),
+            version: 1,
+            correlationId: _correlationIdProvider.GetCorrelationId(),
+            causationId: null,
+            branchId: po.BranchId.ToString(),
             ct);
 
         await _db.SaveChangesAsync(ct);
