@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Shipping.Contracts;
 using SupplyForge.Shipping.Domain;
 using SupplyForge.Shipping.Infrastructure.Data;
+using SupplyForge.Shared;
 
 namespace SupplyForge.Shipping.Infrastructure;
 
@@ -29,35 +30,63 @@ public sealed class ShipmentQueryService : IShipmentQuery
         return shipment is null ? null : Map(shipment);
     }
 
-    public async Task<IReadOnlyList<ShipmentDto>> GetShipmentsBySalesOrderAsync(
+    public async Task<PagedResult<ShipmentDto>> GetShipmentsBySalesOrderAsync(
         Guid salesOrderId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        var shipments = await _db.Shipments
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize),
+                $"page must be >= {Paging.DefaultPage} and 1 <= pageSize <= {Paging.MaxPageSize}.");
+        }
+
+        var query = _db.Shipments
             .AsNoTracking()
             .Include(s => s.Lines)
-            .Where(s => s.SalesOrderId == salesOrderId)
+            .Where(s => s.SalesOrderId == salesOrderId);
+
+        var total = await query.CountAsync(cancellationToken);
+        var shipments = await query
             .OrderBy(s => s.DispatchedAt)
             .ThenBy(s => s.CreatedAt)
+            .ThenBy(s => s.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
-        return shipments.Select(Map).ToList();
+        return new PagedResult<ShipmentDto>(shipments.Select(Map).ToList(), total, page, pageSize);
     }
 
-    public async Task<IReadOnlyList<TrackingEventDto>> GetTimelineAsync(
+    public async Task<PagedResult<TrackingEventDto>> GetTimelineAsync(
         Guid shipmentId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        var events = await _db.TrackingEvents
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize),
+                $"page must be >= {Paging.DefaultPage} and 1 <= pageSize <= {Paging.MaxPageSize}.");
+        }
+
+        var query = _db.TrackingEvents
             .AsNoTracking()
-            .Where(e => e.ShipmentId == shipmentId)
+            .Where(e => e.ShipmentId == shipmentId);
+
+        var total = await query.CountAsync(cancellationToken);
+        var events = await query
             .OrderBy(e => e.OccurredAt)
             .ThenBy(e => e.CreatedAt)
+            .ThenBy(e => e.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
-        return events
+        return new PagedResult<TrackingEventDto>(events
             .Select(e => new TrackingEventDto(
                 e.Id, e.ShipmentId, e.OccurredAt, e.Location,
                 e.CarrierCode, e.CarrierStatusCode, e.MappedStatus.ToString()))
-            .ToList();
+            .ToList(), total, page, pageSize);
     }
 
     public async Task<IReadOnlyList<CarrierStatusMappingDto>> GetCarrierStatusMappingsAsync(

@@ -7,6 +7,8 @@ using SupplyForge.Shipping.Contracts;
 using SupplyForge.Shipping.Domain;
 using SupplyForge.Shipping.Infrastructure;
 
+using SupplyForge.Shared;
+
 namespace SupplyForge.Host.Endpoints;
 
 /// <summary>
@@ -116,10 +118,20 @@ public static class ShippingEndpoints
         app.MapGet(ApiRoutes.Shipping.BySalesOrder, async (
             [FromRoute] Guid salesOrderId,
             IShipmentQuery query,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
-            var shipments = await query.GetShipmentsBySalesOrderAsync(salesOrderId, ct);
-            return Results.Ok(shipments);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.GetShipmentsBySalesOrderAsync(salesOrderId, page, pageSize, ct);
+            return Results.Ok(result);
         })
         .RequireAuthorization(SupplyForgeAuthorization.ShippingShipmentReadPolicy);
 
@@ -127,10 +139,20 @@ public static class ShippingEndpoints
         app.MapGet(ApiRoutes.Shipping.Timeline, async (
             [FromRoute] Guid id,
             IShipmentQuery query,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
-            var timeline = await query.GetTimelineAsync(id, ct);
-            return Results.Ok(timeline);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.GetTimelineAsync(id, page, pageSize, ct);
+            return Results.Ok(result);
         })
         .RequireAuthorization(SupplyForgeAuthorization.ShippingShipmentReadPolicy);
 

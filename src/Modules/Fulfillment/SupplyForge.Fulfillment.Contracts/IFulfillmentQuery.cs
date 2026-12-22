@@ -1,3 +1,5 @@
+using SupplyForge.Shared;
+
 namespace SupplyForge.Fulfillment.Contracts;
 
 /// <summary>
@@ -61,7 +63,11 @@ public interface IFulfillmentQuery
 {
     Task<FulfillmentOrderDto?> GetOrderAsync(Guid fulfillmentOrderId, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<FulfillmentOrderDto>> GetOrdersBySalesOrderAsync(Guid salesOrderId, CancellationToken cancellationToken = default);
+    Task<PagedResult<FulfillmentOrderDto>> GetOrdersBySalesOrderAsync(
+        Guid salesOrderId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// True once any picking has started for the Sales Order (order status
