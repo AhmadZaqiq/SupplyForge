@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Shared\SupplyForge.Shared\SupplyForge.Shared.csproj" />
+  </ItemGroup>
+
 </Project>

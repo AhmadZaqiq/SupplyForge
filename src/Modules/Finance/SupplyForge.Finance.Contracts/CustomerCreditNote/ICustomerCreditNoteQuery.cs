@@ -1,3 +1,5 @@
+using SupplyForge.Shared;
+
 namespace SupplyForge.Finance.Contracts.CustomerCreditNote;
 
 /// <summary>
@@ -7,11 +9,20 @@ namespace SupplyForge.Finance.Contracts.CustomerCreditNote;
 /// </summary>
 public interface ICustomerCreditNoteQuery
 {
-    /// <summary>Lists credit notes matching the optional filters, note date first.</summary>
-    Task<IReadOnlyList<CustomerCreditNoteDto>> ListAsync(
+    /// <summary>
+    /// Lists one page of credit notes matching the optional filters, ordered
+    /// by note date then creation then Id (unique tie-breaker, ADR-006 §3),
+    /// with the pre-paging total (NFR-023 / PLT-076). 1-based
+    /// <paramref name="page"/>, default page size 20, max 100; out-of-bounds
+    /// page/pageSize throw <see cref="ArgumentOutOfRangeException"/> (the
+    /// HTTP endpoint maps that to a 400 validation ProblemDetails).
+    /// </summary>
+    Task<PagedResult<CustomerCreditNoteDto>> ListAsync(
         Guid? customerInvoiceId = null,
         Guid? customerId = null,
         string? status = null,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default);
 
     /// <summary>Returns one credit note, or null when not visible.</summary>

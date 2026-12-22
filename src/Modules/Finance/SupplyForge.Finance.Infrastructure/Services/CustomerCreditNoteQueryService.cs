@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.CustomerCreditNote;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Shared;
 
 namespace SupplyForge.Finance.Infrastructure.Services;
 
@@ -18,12 +19,20 @@ public sealed class CustomerCreditNoteQueryService : ICustomerCreditNoteQuery
         _db = db;
     }
 
-    public async Task<IReadOnlyList<CustomerCreditNoteDto>> ListAsync(
+    public async Task<PagedResult<CustomerCreditNoteDto>> ListAsync(
         Guid? customerInvoiceId = null,
         Guid? customerId = null,
         string? status = null,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize),
+                $"page must be >= {Paging.DefaultPage} and 1 <= pageSize <= {Paging.MaxPageSize}.");
+        }
+
         var query = _db.CustomerCreditNotes.AsNoTracking();
 
         if (customerInvoiceId is { } iid)
@@ -42,12 +51,16 @@ public sealed class CustomerCreditNoteQueryService : ICustomerCreditNoteQuery
             query = query.Where(n => n.Status == parsed);
         }
 
+        var total = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(n => n.NoteDate)
             .ThenBy(n => n.CreatedAt)
+            .ThenBy(n => n.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return rows.Select(ToDto).ToList();
+        return new PagedResult<CustomerCreditNoteDto>(rows.Select(ToDto).ToList(), total, page, pageSize);
     }
 
     public async Task<CustomerCreditNoteDto?> GetAsync(

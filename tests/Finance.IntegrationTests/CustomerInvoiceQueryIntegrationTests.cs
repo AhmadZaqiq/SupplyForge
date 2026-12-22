@@ -87,12 +87,12 @@ public sealed class CustomerInvoiceQueryIntegrationTests : IAsyncLifetime
         var query = new CustomerInvoiceQueryService(readDb);
 
         var forA = await query.ListAsync(customerId: customerA);
-        Assert.Equal(2, forA.Count);
-        Assert.All(forA, dto => Assert.Equal(customerA, dto.CustomerId));
+        Assert.Equal(2, forA.Items.Count);
+        Assert.All(forA.Items, dto => Assert.Equal(customerA, dto.CustomerId));
 
         var issued = await query.ListAsync(status: "Issued");
-        Assert.Equal(2, issued.Count);
-        Assert.All(issued, dto => Assert.Equal(nameof(CustomerInvoiceStatus.Issued), dto.Status));
+        Assert.Equal(2, issued.Items.Count);
+        Assert.All(issued.Items, dto => Assert.Equal(nameof(CustomerInvoiceStatus.Issued), dto.Status));
     }
 
     [Fact]
@@ -156,9 +156,9 @@ public sealed class CustomerInvoiceQueryIntegrationTests : IAsyncLifetime
         await using var readDb = NewDb();
         var rows = await new CustomerInvoiceQueryService(readDb).ListAsync(customerId: customerId);
 
-        Assert.Equal(2, rows.Count);
-        Assert.True(rows.Single(r => r.Id == overdue.Id).IsOverdue);
-        Assert.False(rows.Single(r => r.Id == current.Id).IsOverdue);
+        Assert.Equal(2, rows.Items.Count);
+        Assert.True(rows.Items.Single(r => r.Id == overdue.Id).IsOverdue);
+        Assert.False(rows.Items.Single(r => r.Id == current.Id).IsOverdue);
     }
 
     [Fact]
@@ -180,7 +180,7 @@ public sealed class CustomerInvoiceQueryIntegrationTests : IAsyncLifetime
         var query = new CustomerInvoiceQueryService(scopedDb);
 
         Assert.Null(await query.GetAsync(invoice.Id));
-        Assert.Empty(await query.ListAsync(customerId: customerId));
+        Assert.Empty((await query.ListAsync(customerId: customerId)).Items);
 
         // The row exists company-wide; only the scope hides it.
         await using var systemDb = NewDb();

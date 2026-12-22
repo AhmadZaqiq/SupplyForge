@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.CustomerInvoice;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
+using SupplyForge.Shared;
 
 namespace SupplyForge.Finance.Infrastructure.Services;
 
@@ -22,12 +23,20 @@ public sealed class CustomerInvoiceQueryService : ICustomerInvoiceQuery
         _db = db;
     }
 
-    public async Task<IReadOnlyList<CustomerInvoiceSummaryDto>> ListAsync(
+    public async Task<PagedResult<CustomerInvoiceSummaryDto>> ListAsync(
         Guid? customerId = null,
         string? status = null,
         Guid? branchId = null,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize),
+                $"page must be >= {Paging.DefaultPage} and 1 <= pageSize <= {Paging.MaxPageSize}.");
+        }
+
         var query = _db.CustomerInvoices.AsNoTracking();
 
         if (customerId is { } cid)
@@ -47,12 +56,17 @@ public sealed class CustomerInvoiceQueryService : ICustomerInvoiceQuery
         }
 
         var now = DateTimeOffset.UtcNow;
+        var total = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(i => i.DueDate ?? i.InvoiceDate)
             .ThenBy(i => i.CreatedAt)
+            .ThenBy(i => i.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return rows.Select(i => ToSummary(i, now)).ToList();
+        return new PagedResult<CustomerInvoiceSummaryDto>(
+            rows.Select(i => ToSummary(i, now)).ToList(), total, page, pageSize);
     }
 
     public async Task<CustomerInvoiceDetailDto?> GetAsync(
