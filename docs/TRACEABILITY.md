@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 173 |
-| IMPLEMENTED-NO-TEST | 9 |
-| MISSING | 23 |
+| IMPLEMENTED+TESTED | 177 |
+| IMPLEMENTED-NO-TEST | 7 |
+| MISSING | 21 |
 | BLOCKED | 20 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
@@ -80,11 +80,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 |---|---|---|---|
 | INV-001 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Stock per product/warehouse/location |
 | INV-002 | IMPLEMENTED-NO-TEST | README.md §Quantity terms | Quantity definitions documented; no ID test |
-| INV-003 | MISSING | — | Receiving/Quarantine/Returns/Staging not available |
-| INV-004 | MISSING | — | Negative-stock invariant; no ID test (poster guard exists in code) |
+| INV-003 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs:324 | Staging/Receiving/Quarantine/Returns on-hand but not available |
+| INV-004 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs:462 | Negative-stock available>=0 reserved-stock guard rejection |
 | INV-010 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Immutable StockMovement entries |
 | INV-011 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/StockReconciliationWorkerTests.cs | Balance vs movement reconciliation |
-| INV-012 | IMPLEMENTED-NO-TEST | src/Modules/Inventory/…/Migrations/…_A1_StockMovementAuditing.cs | Immutability triggers/DENY exist; no ID test |
+| INV-012 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs:501 | Movement immutability rejection |
 | INV-013 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementHistoryTests.cs | Movement history |
 | INV-014 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/OpeningImportOrchestrationTests.cs | Opening balances import |
 | INV-020 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/ReservationIntegrationTests.cs | Per-line reservation from available |
@@ -257,7 +257,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FIN-011 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Allocations |
 | FIN-012 | CODE-NO-TEST | src/Modules/Finance/…/SupplierPaymentService.cs | Payment cannot exceed outstanding |
 | FIN-013 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Duplicate-looking payment warning |
-| FIN-014 | IMPLEMENTED-NO-TEST | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | No FIN_014 test method; ID only appears in comment (line 198). Reversal-entry behavior covered by FIN-014-adjacent tests but not asserted as FIN-014. |
+| FIN-014 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs:614 | Reversal entry + never-delete (FIN_014_ReversePayment_*); AP-side per Decision Register line 139. |
 | FIN-020 | IMPLEMENTED+TESTED | tests/MasterData.IntegrationTests/CustomerPaymentTermDueDaysTests.cs | Auto invoice per dispatch |
 | FIN-020a | IMPLEMENTED+TESTED | tests/Finance.UnitTests/InvoiceGenerationServiceTests.cs | Idempotent by dispatch |
 | FIN-020b | IMPLEMENTED+TESTED | tests/Finance.IntegrationTests/InvoiceGenerationSnapshotIntegrationTests.cs | Quantities never dispatched not invoiced |
@@ -331,11 +331,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 ## Gap summary (unblocked, highest-risk first)
 
-Stock correctness: INV-003, INV-004 (MISSING); INV-012 (IMPLEMENTED-NO-TEST); WAC-01 (MISSING).
+Stock correctness: WAC-01 (MISSING).
 Security: PLT-013, PLT-021, PLT-023, PLT-024 (MISSING).
-Money: FIN-012 (CODE-NO-TEST), FIN-014, FIN-049, FIN-050, FIN-CALC-16 (MISSING).
+Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-049, FIN-050, FIN-CALC-16 (MISSING). FIN-014 now IMPLEMENTED+TESTED (4 reversal tests).
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 
