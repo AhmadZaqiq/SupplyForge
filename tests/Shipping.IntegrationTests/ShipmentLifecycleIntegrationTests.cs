@@ -294,6 +294,45 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SHP_014_Integration_AllPrdStatusesPresent_ForwardLifecycleAdvances()
+    {
+        var expected = new[]
+        {
+            ShipmentStatus.Created, ShipmentStatus.LabelReady, ShipmentStatus.PickedUp,
+            ShipmentStatus.InTransit, ShipmentStatus.OutForDelivery, ShipmentStatus.Delivered,
+            ShipmentStatus.DeliveryFailed, ShipmentStatus.Returned, ShipmentStatus.Exception,
+            ShipmentStatus.Cancelled,
+        };
+        Assert.Equal(expected, Enum.GetValues<ShipmentStatus>());
+
+        await SeedMappingAsync("DHL", "LABEL_READY", ShipmentStatus.LabelReady);
+        await SeedMappingAsync("DHL", "PICKED_UP", ShipmentStatus.PickedUp);
+        await SeedMappingAsync("DHL", "IN_TRANSIT", ShipmentStatus.InTransit);
+        await SeedMappingAsync("DHL", "OUT_FOR_DELIVERY", ShipmentStatus.OutForDelivery);
+        await SeedMappingAsync("DHL", "DELIVERED", ShipmentStatus.Delivered);
+        var service = BuildService();
+
+        Guid id = await CreateShipmentAsync(service);
+        Assert.Equal(ShipmentStatus.Created, (await ReloadAsync(id)).Status);
+
+        await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(5), null, "DHL", "LABEL_READY");
+        Assert.Equal(ShipmentStatus.LabelReady, (await ReloadAsync(id)).Status);
+        await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(10), null, "DHL", "PICKED_UP");
+        Assert.Equal(ShipmentStatus.PickedUp, (await ReloadAsync(id)).Status);
+        await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(15), null, "DHL", "IN_TRANSIT");
+        Assert.Equal(ShipmentStatus.InTransit, (await ReloadAsync(id)).Status);
+        await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(20), null, "DHL", "OUT_FOR_DELIVERY");
+        Assert.Equal(ShipmentStatus.OutForDelivery, (await ReloadAsync(id)).Status);
+
+        // P1 manual mode (SHP-014/030): a tracking event cannot mark Delivered —
+        // Delivered requires SHP-030 confirmation with proof. The status stays OutForDelivery.
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(25), null, "DHL", "DELIVERED"));
+        Assert.Contains("SHP-030", ex.Message);
+        Assert.Equal(ShipmentStatus.OutForDelivery, (await ReloadAsync(id)).Status);
+    }
+
+    [Fact]
     public async Task SHP_022_Integration_MappingUpsert_CreateThenUpdate()
     {
         var service = BuildService();
