@@ -624,6 +624,44 @@ public sealed class InvoiceGenerationServiceTests
     }
 
     [Fact]
+    public async Task FIN_050_Tax_PerLine_FromConfiguredRate_GoldenValues()
+    {
+        // FIN-050 (P1A): Tax per line from configured rates; totals per §6.6.2.
+        // FIN-CALC-05: tax-exclusive line prices.
+        // FIN-CALC-06: per line gross = unitPrice*qty; net = gross - discount;
+        // tax on net; store net+tax separately; line total = net+tax.
+        // FIN-CALC-09: round each component half away from zero to scale 2.
+        // FIN-CALC-08: totals = sum of rounded line components (no second rounding).
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var service = BuildService(db, new FakeNotificationStore(), new FakeBranchGuard(branchId),
+            documentSequences: new FakeDocumentSequences(),
+            releaseCredit: new FakeReleaseCredit(),
+            customerQuery: new FakeCustomerQuery());
+
+        // Line: qty=10, unitPrice=100 → gross=1000; discount=100 → net=900;
+        // taxRate=10 → tax=Round(900*10/100)=90; total=990.
+        var generationId = await CreateWithSnapshotAsync(service, branchId,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            [new DispatchLineSnapshot(Guid.NewGuid(), Guid.NewGuid(), 10m, 100m, 100m, 10m,
+                SalesOrderQty: 10m, SalesOrderNetAmount: 900m, SalesOrderTaxAmount: 90m, SalesOrderTotalAmount: 990m)],
+            new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+
+        await service.ProcessGenerationAsync(generationId);
+
+        var line = await db.CustomerInvoiceLines.SingleAsync();
+        Assert.Equal(100m, line.Discount);
+        Assert.Equal(900m, line.NetAmount);
+        Assert.Equal(90m, line.TaxAmount);
+        Assert.Equal(990m, line.TotalAmount);
+
+        var invoice = await db.CustomerInvoices.SingleAsync();
+        Assert.Equal(900m, invoice.Subtotal);
+        Assert.Equal(90m, invoice.TaxAmount);
+        Assert.Equal(990m, invoice.TotalAmount);
+    }
+
+    [Fact]
     public async Task FIN_021_DueDate_FromPaymentTerm()
     {
         await using var db = NewContext();
