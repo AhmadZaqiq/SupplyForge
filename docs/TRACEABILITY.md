@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 177 |
+| IMPLEMENTED+TESTED | 178 |
 | IMPLEMENTED-NO-TEST | 7 |
-| MISSING | 21 |
+| MISSING | 20 |
 | BLOCKED | 20 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
@@ -108,7 +108,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INV-090 | IMPLEMENTED-NO-TEST | src/Modules/Inventory/…/StockMovementPoster.cs | Returns location exists; no return workflow |
 | INV-091 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns-location guard |
 | INV-100 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs | Availability query |
-| WAC-01 | MISSING | — | Costing scope product+warehouse |
+| WAC-01 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC bucket = ProductId+WarehouseId; separate buckets, no company-level blending (WAC_01_CostingScope_ProductWithinWarehouse_SeparateBuckets) |
 | WAC-02 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Opening balances |
 | WAC-03 | CODE-NO-TEST | src/Modules/Inbound/…/GoodsReceiptService.cs | Receipt blending |
 | WAC-04 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentTestFixture.cs | Issue at current WAC |
@@ -331,7 +331,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 ## Gap summary (unblocked, highest-risk first)
 
-Stock correctness: WAC-01 (MISSING).
+Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
 Security: PLT-013, PLT-021, PLT-023, PLT-024 (MISSING).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-049, FIN-050, FIN-CALC-16 (MISSING). FIN-014 now IMPLEMENTED+TESTED (4 reversal tests).
 Branch isolation: covered by SAL-074/BRN tests; no new gap.

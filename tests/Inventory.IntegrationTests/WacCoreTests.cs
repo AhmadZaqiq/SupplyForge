@@ -1342,6 +1342,72 @@ public sealed class WacCoreTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task WAC_01_CostingScope_ProductWithinWarehouse_SeparateBuckets()
+    {
+        // Arrange - warehouse1 stock at WAC 10.00, warehouse2 stock at WAC 20.00 (same product)
+        var (initScope1, initPoster1, initInventoryDb1, _) = CreateSystemScope();
+        try
+        {
+            var opening1 = CreateMovement(_productId, _warehouse1Id, _location1Id, 100, StockMovement.MovementTypes.OpeningBalance, 10.00m);
+            await initPoster1.PostAsync(opening1, "wac-01-wh1-init", "hash-wac-01-wh1-init");
+        }
+        finally
+        {
+            initScope1.Dispose();
+        }
+
+        var (initScope2, initPoster2, initInventoryDb2, _) = CreateSystemScope();
+        try
+        {
+            var opening2 = CreateMovement(_productId, _warehouse2Id, _location2Id, 100, StockMovement.MovementTypes.OpeningBalance, 20.00m);
+            await initPoster2.PostAsync(opening2, "wac-01-wh2-init", "hash-wac-01-wh2-init");
+        }
+        finally
+        {
+            initScope2.Dispose();
+        }
+
+        // Act - transfer 30 units from warehouse1 (WAC 10.00) into warehouse2
+        var (scope, poster, _, _) = CreateSystemScope();
+        try
+        {
+            var transferOut = CreateMovement(_productId, _warehouse1Id, _location1Id, -30, StockMovement.MovementTypes.TransferOut);
+            await poster.PostAsync(transferOut, "wac-01-out", "hash-wac-01-out");
+
+            var transferIn = CreateMovement(_productId, _warehouse2Id, _location2Id, 30, StockMovement.MovementTypes.TransferIn, 10.00m);
+            await poster.PostAsync(transferIn, "wac-01-in", "hash-wac-01-in");
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+
+        // Assert - WAC buckets remain separate by ProductId+WarehouseId (no company-level blending)
+        var (assertScope, _, assertInventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var wh1Cost = await assertInventoryDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse1Id);
+            Assert.NotNull(wh1Cost);
+            Assert.Equal(70m, wh1Cost.QtyOnHand);
+            Assert.Equal(10.00m, Math.Round(wh1Cost!.AvgCost, 8)); // source WAC unchanged
+
+            var wh2Cost = await assertInventoryDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse2Id);
+            Assert.NotNull(wh2Cost);
+            Assert.Equal(130m, wh2Cost.QtyOnHand);
+            Assert.Equal(17.69230769m, Math.Round(wh2Cost!.AvgCost, 8)); // destination blends independently
+
+            // Same product, different warehouses -> distinct WAC buckets
+            Assert.NotEqual(wh1Cost.AvgCost, wh2Cost.AvgCost);
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
         public Guid? UserId => null;
