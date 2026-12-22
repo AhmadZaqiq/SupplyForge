@@ -64,6 +64,7 @@ UNIT_PROJECTS=(
   "tests/Finance.UnitTests"
   "tests/Sales.UnitTests"
   "tests/Shipping.UnitTests"
+  "tests/Reporting.UnitTests"
   "tests/ArchitectureTests"
 )
 
@@ -77,6 +78,7 @@ INTEGRATION_PROJECTS=(
   "tests/Sales.IntegrationTests"
   "tests/Shipping.IntegrationTests"
   "tests/Fulfillment.IntegrationTests"
+  "tests/Reporting.IntegrationTests"
 )
 
 if [ "$INTEGRATION_ONLY" = true ]; then

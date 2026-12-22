@@ -1,56 +1,80 @@
 using System.Data;
+using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
 
 // --- Special command modes ---
-if (args.Length >= 1 && args[0] == "--create-db" && args.Length >= 3)
+// Safety: every mode that touches a database by name refuses any name that
+// does not start with the throwaway prefix "b4_perf_" (measure-w1-w5.sh
+// contract). SupplyForge (the dev DB) can therefore never be created,
+// seeded or dropped from this tool.
+if (args.Length >= 1 && (args[0] == "--create-db" || args[0] == "--drop-db") && args.Length >= 3)
 {
+    var mode = args[0];
     var mc = args[1];
     var dn = args[2];
+    if (!dn.StartsWith("b4_perf_", StringComparison.Ordinal))
+    {
+        Console.Error.WriteLine($"[SeedW1] ERROR: {mode} refused: database name '{dn}' does not start with 'b4_perf_'.");
+        Environment.Exit(1);
+    }
+
     using var master = new SqlConnection(mc);
     await master.OpenAsync();
     using var cmd = master.CreateCommand();
-    cmd.CommandText = $"IF DB_ID(N'{dn}') IS NULL CREATE DATABASE [{dn}]";
+    cmd.CommandText = mode == "--create-db"
+        ? $"IF DB_ID(N'{dn}') IS NULL CREATE DATABASE [{dn}]"
+        : $"ALTER DATABASE [{dn}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE IF EXISTS [{dn}]";
     cmd.CommandTimeout = 120;
     await cmd.ExecuteNonQueryAsync();
-    Console.WriteLine($"[SeedW1] Database '{dn}' created.");
+    Console.WriteLine($"[SeedW1] Database '{dn}' {(mode == "--create-db" ? "created" : "dropped")}.");
     return;
 }
 
-if (args.Length >= 1 && args[0] == "--drop-db" && args.Length >= 3)
-{
-    var mc = args[1];
-    var dn = args[2];
-    using var master = new SqlConnection(mc);
-    await master.OpenAsync();
-    using var cmd = master.CreateCommand();
-    cmd.CommandText = $"ALTER DATABASE [{dn}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE IF EXISTS [{dn}]";
-    cmd.CommandTimeout = 120;
-    await cmd.ExecuteNonQueryAsync();
-    Console.WriteLine($"[SeedW1] Database '{dn}' dropped.");
-    return;
-}
-
+// W1 single-record read target: any seeded fulfillment order.
 if (args.Length >= 2 && args[0] == "--query-fulfillment-id")
 {
     var tc = args[1];
     using var qconn = new SqlConnection(tc);
     await qconn.OpenAsync();
     using var cmd = qconn.CreateCommand();
-    cmd.CommandText = "SELECT TOP 1 Id FROM fulfillment.FulfillmentOrder WHERE Status = 'Packed'";
+    cmd.CommandText = "SELECT TOP 1 Id FROM fulfillment.FulfillmentOrder ORDER BY CreatedAt, Id";
     var id = await cmd.ExecuteScalarAsync();
     Console.WriteLine(id?.ToString() ?? "");
     return;
 }
 
+// W1 list-page target: a Sales Order that has at least one fulfillment order.
 if (args.Length >= 2 && args[0] == "--query-sales-order-id")
 {
     var tc = args[1];
     using var qconn = new SqlConnection(tc);
     await qconn.OpenAsync();
     using var cmd = qconn.CreateCommand();
-    cmd.CommandText = "SELECT TOP 1 so.Id FROM sales.SalesOrder so INNER JOIN fulfillment.FulfillmentOrder fo ON fo.SalesOrderId = so.Id WHERE fo.Status = 'Packed'";
+    cmd.CommandText = "SELECT TOP 1 fo.SalesOrderId FROM fulfillment.FulfillmentOrder fo ORDER BY fo.CreatedAt, fo.Id";
     var id = await cmd.ExecuteScalarAsync();
     Console.WriteLine(id?.ToString() ?? "");
+    return;
+}
+
+// W4 dispatch targets: the dispatch-chain fulfillments (SO-PERF-D*), one id
+// per line, exactly <count> of them.
+if (args.Length >= 3 && args[0] == "--query-dispatch-targets")
+{
+    var tc = args[1];
+    var count = int.Parse(args[2]);
+    using var qconn = new SqlConnection(tc);
+    await qconn.OpenAsync();
+    using var cmd = qconn.CreateCommand();
+    cmd.CommandText = @"
+SELECT TOP (@count) fo.Id
+FROM fulfillment.FulfillmentOrder fo
+INNER JOIN sales.SalesOrder so ON so.Id = fo.SalesOrderId
+WHERE so.OrderNumber LIKE 'SO-PERF-D%' AND fo.Status = 'Packed'
+ORDER BY so.OrderNumber";
+    cmd.Parameters.AddWithValue("@count", count);
+    using var reader = await cmd.ExecuteReaderAsync();
+    while (await reader.ReadAsync())
+        Console.WriteLine(reader.GetGuid(0).ToString());
     return;
 }
 
@@ -68,6 +92,100 @@ if (args.Length >= 3 && args[0] == "--query-cols")
     return;
 }
 
+// --seed-auth <target-conn>: create/repair the perf measurement login in the
+// throwaway b4_perf_* database: the user row (ADR-004 PBKDF2 hash), the
+// company_administrator role mapping (PermissionResolver) and one
+// UserBranchScope row per seeded branch (HttpBranchScopeResolver → BRN-011).
+// Must run AFTER the Host has started once, because PlatformCatalogueSeed
+// creates the roles at startup. Guarded like every write mode.
+if (args.Length >= 2 && args[0] == "--seed-auth")
+{
+    var tc = args[1];
+    var authDb = new SqlConnectionStringBuilder(tc).InitialCatalog ?? "";
+    if (!authDb.StartsWith("b4_perf_", StringComparison.Ordinal))
+    {
+        Console.Error.WriteLine($"[SeedW1] ERROR: --seed-auth refused: database '{authDb}' does not start with 'b4_perf_'.");
+        Environment.Exit(1);
+    }
+
+    using var aconn = new SqlConnection(tc);
+    await aconn.OpenAsync();
+
+    Guid roleId;
+    using (var rc = aconn.CreateCommand())
+    {
+        rc.CommandText = "SELECT Id FROM platform.Role WHERE Code = 'company_administrator'";
+        var rv = await rc.ExecuteScalarAsync();
+        if (rv is not Guid g)
+        {
+            Console.Error.WriteLine("[SeedW1] ERROR: role 'company_administrator' not found; start the Host once so PlatformCatalogueSeed runs.");
+            Environment.Exit(1);
+            return;
+        }
+        roleId = g;
+    }
+
+    // Same format as SupplyForge.PlatformCore.Application.Security.PasswordHasher.
+    const string perfPassword = "Perf12345!";
+    byte[] saltBytes = RandomNumberGenerator.GetBytes(16);
+    byte[] hashBytes = Rfc2898DeriveBytes.Pbkdf2(perfPassword, saltBytes, 100_000, HashAlgorithmName.SHA256, 32);
+    string storedHash = $"pbkdf2$100000${Convert.ToBase64String(saltBytes)}${Convert.ToBase64String(hashBytes)}";
+
+    using (var uc = aconn.CreateCommand())
+    {
+        uc.CommandText = @"
+IF EXISTS (SELECT 1 FROM platform.[User] WHERE UserName = 'perf')
+    UPDATE platform.[User] SET PasswordHash = @hash, IsActive = 1, FailedLoginCount = 0, LockedUntil = NULL
+    WHERE UserName = 'perf';
+ELSE
+    INSERT INTO platform.[User] (Id, UserName, Email, PasswordHash, DisplayName, IsActive, FailedLoginCount, CreatedAt, IsCompanyWide)
+    VALUES (NEWID(), 'perf', 'perf@supplyforge.test', @hash, 'Perf Tester', 1, 0, SYSDATETIMEOFFSET(), 0);";
+        uc.Parameters.AddWithValue("@hash", storedHash);
+        await uc.ExecuteNonQueryAsync();
+    }
+
+    Guid perfUserId;
+    using (var gc = aconn.CreateCommand())
+    {
+        gc.CommandText = "SELECT Id FROM platform.[User] WHERE UserName = 'perf'";
+        perfUserId = (Guid)(await gc.ExecuteScalarAsync())!;
+    }
+
+    using (var rlc = aconn.CreateCommand())
+    {
+        rlc.CommandText = @"
+IF NOT EXISTS (SELECT 1 FROM platform.UserRole WHERE UserId = @uid AND RoleId = @rid)
+    INSERT INTO platform.UserRole (UserId, RoleId) VALUES (@uid, @rid);";
+        rlc.Parameters.AddWithValue("@uid", perfUserId);
+        rlc.Parameters.AddWithValue("@rid", roleId);
+        await rlc.ExecuteNonQueryAsync();
+    }
+
+    using (var sc = aconn.CreateCommand())
+    {
+        sc.CommandText = @"
+INSERT INTO platform.UserBranchScope (Id, UserId, BranchId, CreatedAt)
+SELECT NEWID(), @uid, b.Id, SYSDATETIMEOFFSET()
+FROM master_data.Branch b
+WHERE b.IsActive = 1
+  AND NOT EXISTS (SELECT 1 FROM platform.UserBranchScope s WHERE s.UserId = @uid AND s.BranchId = b.Id);";
+        sc.Parameters.AddWithValue("@uid", perfUserId);
+        await sc.ExecuteNonQueryAsync();
+    }
+
+    using (var pc = aconn.CreateCommand())
+    {
+        pc.CommandText = @"
+SELECT 'user=' + CAST((SELECT COUNT(*) FROM platform.[User] WHERE UserName = 'perf') AS varchar(10))
+     + ' roles=' + CAST((SELECT COUNT(*) FROM platform.UserRole WHERE UserId = @uid) AS varchar(10))
+     + ' scopes=' + CAST((SELECT COUNT(*) FROM platform.UserBranchScope WHERE UserId = @uid) AS varchar(10));";
+        pc.Parameters.AddWithValue("@uid", perfUserId);
+        var proof = (string)(await pc.ExecuteScalarAsync())!;
+        Console.WriteLine($"[SeedW1] auth {proof}");
+    }
+    return;
+}
+
 var masterConnStr = args.Length > 0 ? args[0] : "Server=localhost,1433;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True;";
 var targetConnStr = args.Length > 1 ? args[1] : "Server=localhost,1433;Database=SupplyForge_PerfW1;User Id=sa;Password=SupplyForge_Dev_2026!;TrustServerCertificate=True;Encrypt=True;";
 var productCount = args.Length > 2 ? int.Parse(args[2]) : 100_000;
@@ -78,9 +196,16 @@ var salesOrderCount = args.Length > 4 ? int.Parse(args[4]) : 50_000;
 var targetBuilder = new SqlConnectionStringBuilder(targetConnStr);
 var dbName = targetBuilder.InitialCatalog ?? "SupplyForge_PerfW1";
 
-Console.WriteLine($"[SeedW1] Master: {masterConnStr}");
-Console.WriteLine($"[SeedW1] Target: {targetConnStr}");
+Console.WriteLine($"[SeedW1] Master: {MaskConn(masterConnStr)}");
+Console.WriteLine($"[SeedW1] Target: {MaskConn(targetConnStr)}");
 Console.WriteLine($"[SeedW1] Products: {productCount:n0}, Movements: {movementCount:n0}, SalesOrders: {salesOrderCount:n0}");
+
+// Validate database name is a throwaway b4_perf_ database
+if (!dbName.StartsWith("b4_perf_"))
+{
+    Console.Error.WriteLine($"[SeedW1] ERROR: database name '{dbName}' does not start with 'b4_perf_'. Refusing to seed a non-throwaway database.");
+    Environment.Exit(1);
+}
 
 // Database is created via --create-db mode before migrations are applied.
 // This mode assumes the database already exists with migrations applied.
@@ -90,7 +215,7 @@ await conn.OpenAsync();
 var rng = new Random(42);
 var now = DateTimeOffset.UtcNow;
 
-await SeedMasterDataAsync(conn, rng, now);
+var (branchIds, warehouseIds) = await SeedMasterDataAsync(conn, rng, now);
 Console.WriteLine("[SeedW1] Master data seeded.");
 
 await SeedProductsAsync(conn, productCount, rng, now);
@@ -102,15 +227,30 @@ Console.WriteLine($"[SeedW1] StockMovements seeded: {movementCount:n0}.");
 await SeedBalancesAndCostsAsync(conn, rng, now);
 Console.WriteLine("[SeedW1] Balances and costs seeded.");
 
-await SeedSalesAsync(conn, salesOrderCount, rng, now);
-Console.WriteLine($"[SeedW1] SalesOrders seeded: {salesOrderCount:n0}.");
+var soIds = await SeedSalesAsync(conn, salesOrderCount, rng, now);
+Console.WriteLine($"[SeedW1] SalesOrders seeded: {soIds.Count:n0}.");
 
-await SeedFulfillmentOrdersAsync(conn, salesOrderCount, rng, now);
-Console.WriteLine($"[SeedW1] FulfillmentOrders seeded: {salesOrderCount:n0}.");
+await SeedFulfillmentOrdersAsync(conn, soIds, branchIds, warehouseIds, rng, now);
+Console.WriteLine($"[SeedW1] FulfillmentOrders seeded: {soIds.Count:n0}.");
 
 Console.WriteLine("[SeedW1] Seed complete.");
 
-static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOffset now)
+static string MaskConn(string connStr)
+{
+    try
+    {
+        var builder = new SqlConnectionStringBuilder(connStr);
+        if (!string.IsNullOrEmpty(builder.Password))
+            builder.Password = "*****";
+        return builder.ToString();
+    }
+    catch
+    {
+        return "[invalid connection string]";
+    }
+}
+
+static async Task<(List<Guid> BranchIds, List<Guid> WarehouseIds)> SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "master_data.Company" };
     var dt = new DataTable();
@@ -289,6 +429,8 @@ static async Task SeedMasterDataAsync(SqlConnection conn, Random rng, DateTimeOf
     
     MapColumns(bulk, dt);
     bulk.WriteToServer(dt);
+
+    return (branchIds, warehouseIds);
 }
 
 static async Task SeedProductsAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
@@ -469,7 +611,7 @@ static async Task SeedBalancesAndCostsAsync(SqlConnection conn, Random rng, Date
     }
 }
 
-static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
+static async Task<List<Guid>> SeedSalesAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "sales.SalesOrder", BatchSize = 10_000 };
     var dt = new DataTable();
@@ -576,9 +718,17 @@ static async Task SeedSalesAsync(SqlConnection conn, int count, Random rng, Date
     if (dtLines.Rows.Count > 0)
         MapColumns(bulkLines, dtLines);
     bulkLines.WriteToServer(dtLines);
+
+    return soIds;
 }
 
-static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Random rng, DateTimeOffset now)
+static async Task SeedFulfillmentOrdersAsync(
+    SqlConnection conn,
+    IReadOnlyList<Guid> soIds,
+    IReadOnlyList<Guid> branchIds,
+    IReadOnlyList<Guid> warehouseIds,
+    Random rng,
+    DateTimeOffset now)
 {
     using var bulk = new SqlBulkCopy(conn) { DestinationTableName = "fulfillment.FulfillmentOrder", BatchSize = 10_000 };
     var dt = new DataTable();
@@ -593,13 +743,16 @@ static async Task SeedFulfillmentOrdersAsync(SqlConnection conn, int count, Rand
     dt.Columns.Add("UpdatedAt", typeof(DateTimeOffset));
 
     var statuses = new[] { "Created", "Picking", "Picked", "Packed", "Dispatched", "Cancelled" };
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < soIds.Count; i++)
     {
         var r = dt.NewRow();
         r["Id"] = Guid.NewGuid();
-        r["SalesOrderId"] = Guid.NewGuid();
-        r["BranchId"] = Guid.NewGuid();
-        r["WarehouseId"] = Guid.NewGuid();
+        // Link to the real seeded Sales Order so GET by-sales-order/{id}
+        // returns records (W1 list page), and to a seeded branch/warehouse so
+        // the rows are inside the perf user's branch scope (BRN-011).
+        r["SalesOrderId"] = soIds[i];
+        r["BranchId"] = branchIds[i % branchIds.Count];
+        r["WarehouseId"] = warehouseIds[i % warehouseIds.Count];
         r["Status"] = statuses[rng.Next(statuses.Length)];
         r["RequestedDelivery"] = now.AddDays(rng.Next(1, 30));
         r["AssignedUserId"] = DBNull.Value;
