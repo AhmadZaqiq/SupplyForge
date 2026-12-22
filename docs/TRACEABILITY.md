@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 183 |
-| IMPLEMENTED-NO-TEST | 6 |
-| MISSING | 14 |
+| IMPLEMENTED+TESTED | 185 |
+| IMPLEMENTED-NO-TEST | 5 |
+| MISSING | 13 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
@@ -28,7 +28,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-010 | IMPLEMENTED+TESTED | tests/PlatformCore.UnitTests/CreateUserAuthorizationTests.cs | Users, salted KDF hashes |
 | PLT-011 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FailClosedAuthHttpTests.cs | Access + refresh tokens, rotation |
 | PLT-012 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/RateLimitHttpTests.cs | Lockout + rate limit on auth |
-| PLT-013 | MISSING | — | Password reset (expiring single-use link, admin reset fallback) |
+| PLT-013 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/PasswordResetTests.cs | Password reset: expiring single-use token (30 min, SHA-256 hashed, invalidated on re-request), reset changes password + revokes refresh tokens (PLT-011), single-use reuse rejected, expired token rejected, weak password rejected, admin reset fallback, enumeration-safe request (no email for unknown/inactive). Email optional per Q-5/TD-2/ADR-008 (FakeEmailSender). (PLT_013_* in PasswordResetTests.cs) |
 | PLT-020 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FailClosedAuthHttpTests.cs | Permission catalogue, role bundles |
 | PLT-021 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Branch/warehouse scope enforced on stock posting (PLT_021_BranchScope_CompanyWide_CanAccessAnyWarehouse + WAC_CrossBranch_Isolation) |
 | PLT-022 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Endpoint permission metadata, deny default |
@@ -233,7 +233,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | SHP-010 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Shipment per DispatchId, idempotent |
 | SHP-011 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | Manual carrier tracking |
 | SHP-013 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | Cost recorded |
-| SHP-014 | IMPLEMENTED-NO-TEST | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | No SHP_014 test method; file tests SHP_011/013/020/021/022/030/031/032 but not shipment statuses as SHP-014. |
+| SHP-014 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | All 10 PRD statuses present + forward tracking lifecycle Created→LabelReady→PickedUp→InTransit→OutForDelivery; P1 manual mode: tracking cannot mark Delivered (SHP-030 proof required) — asserted (SHP_014_Integration_AllPrdStatusesPresent_ForwardLifecycleAdvances); complements existing SHP_014 cancel test |
 | SHP-020 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | Tracking events |
 | SHP-021 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | Manual updates, idempotent |
 | SHP-022 | IMPLEMENTED+TESTED | tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | Status mapping |
@@ -332,10 +332,10 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 ## Gap summary (unblocked, highest-risk first)
 
 Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
-Security: PLT-013 (MISSING), PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
+Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, plus CODE-NO-TEST items above.
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 
