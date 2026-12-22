@@ -606,6 +606,40 @@ public sealed class SupplierPaymentServiceTests
             service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 300m) }));
     }
 
+    [Fact]
+    public async Task FIN_CALC_16_SupplierPayment_Caps_On_AP_Side()
+    {
+        await using var db = NewContext();
+        var branchId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        // Invoice open balance = 500; payment = 300 (less than invoice total)
+        var invoice = MakeInvoice(invoiceId, supplierId, branchId, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var service = BuildService(db, branchId);
+        var payment = await service.RecordPaymentAsync(
+            supplierId, branchId, DateTimeOffset.UtcNow, "Transfer", "REF-calc16", 300m, "idem-calc16");
+
+        // FIN-CALC-15: Sigma allocations <= payment amount. 400 > 300 rejected.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 400m) }));
+
+        // FIN-CALC-14: allocation <= invoice open balance (500). 300 <= 500 OK; payment fully allocated.
+        var allocations = await service.AllocatePaymentAsync(
+            payment.Id, new[] { (invoiceId, 300m) });
+        Assert.Single(allocations);
+        Assert.Equal(300m, allocations[0].Amount);
+        var savedPayment = await db.SupplierPayments.SingleAsync(p => p.Id == payment.Id);
+        Assert.Equal(0m, savedPayment.UnallocatedAmount);
+
+        // FIN-CALC-15: any further allocation exceeds payment (unallocated now 0).
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 1m) }));
+    }
+
     #endregion
 
     #region FIN-014: Reverse payment

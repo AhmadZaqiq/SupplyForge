@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 178 |
+| IMPLEMENTED+TESTED | 179 |
 | IMPLEMENTED-NO-TEST | 7 |
-| MISSING | 20 |
+| MISSING | 19 |
 | BLOCKED | 20 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
@@ -289,7 +289,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FIN-CALC-13 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FinanceArHttpTests.cs | Credit note ≤ original total |
 | FIN-CALC-14 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.c<|open|>argument key="filePath" type="string"<|sep|>cs | Allocation ≤ open balance |
 | FIN-CALC-15 | CODE-NO-TEST | src/Modules/Finance/…/SupplierPaymentService.cs | Σ allocations ≤ payment amount |
-| FIN-CALC-16 | MISSING | — | Supplier payment caps |
+| FIN-CALC-16 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Supplier payment caps on AP side: allocation ≤ open balance + Σ allocations ≤ payment (FIN_CALC_16_SupplierPayment_Caps_On_AP_Side) |
 
 ## Reporting (RPT) — P1B, BLOCKED pending B3 owner decisions D1–D5
 
@@ -333,7 +333,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
 Security: PLT-013, PLT-021, PLT-023, PLT-024 (MISSING).
-Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-049, FIN-050, FIN-CALC-16 (MISSING). FIN-014 now IMPLEMENTED+TESTED (4 reversal tests).
+Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-049, FIN-050 (MISSING). FIN-014 and FIN-CALC-16 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
 Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.
 
