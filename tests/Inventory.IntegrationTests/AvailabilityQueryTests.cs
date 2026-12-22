@@ -41,6 +41,8 @@ public sealed class AvailabilityQueryTests : IAsyncLifetime
     private Guid _locationStorageId;
     private Guid _locationReturnsId;
     private Guid _locationQuarantineId;
+    private Guid _locationStagingId;
+    private Guid _locationReceivingId;
     private Guid _branch1Id;
 
     public async Task InitializeAsync()
@@ -195,7 +197,29 @@ public sealed class AvailabilityQueryTests : IAsyncLifetime
             IsBlocked = false,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        md.StorageLocations.AddRange(locationStorage, locationReturns, locationQuarantine);
+        var locationStaging = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "LOC-STAGING",
+            Name = "Staging Location",
+            Type = "Staging",
+            WarehouseId = warehouse1.Id,
+            IsActive = true,
+            IsBlocked = false,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        var locationReceiving = new StorageLocation
+        {
+            Id = Guid.NewGuid(),
+            Code = "LOC-RECEIVING",
+            Name = "Receiving Location",
+            Type = "Receiving",
+            WarehouseId = warehouse1.Id,
+            IsActive = true,
+            IsBlocked = false,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        md.StorageLocations.AddRange(locationStorage, locationReturns, locationQuarantine, locationStaging, locationReceiving);
 
         await md.SaveChangesAsync();
 
@@ -204,6 +228,8 @@ public sealed class AvailabilityQueryTests : IAsyncLifetime
         _locationStorageId = locationStorage.Id;
         _locationReturnsId = locationReturns.Id;
         _locationQuarantineId = locationQuarantine.Id;
+        _locationStagingId = locationStaging.Id;
+        _locationReceivingId = locationReceiving.Id;
         _branch1Id = branch1.Id;
     }
 
@@ -285,6 +311,55 @@ public sealed class AvailabilityQueryTests : IAsyncLifetime
             Assert.Equal(20m, result.IncomingQty);
             Assert.NotNull(result.IncomingDate);
             Assert.Equal(DateTimeOffset.UtcNow.AddDays(5).Date, result.IncomingDate.Value.Date);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task INV_003_Location_StagingAndReceiving_NotAvailable()
+    {
+        // Arrange - INV-003: Staging/Receiving/Quarantine/Returns are on-hand but
+        // not available for new reservations.
+        var (initScope, _, initInventoryDb) = CreateSystemScope();
+        try
+        {
+            initInventoryDb.StockBalances.AddRange(
+                new StockBalance
+                {
+                    ProductId = _productId,
+                    WarehouseId = _warehouse1Id,
+                    LocationId = _locationStagingId,
+                    OnHand = 30m,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new StockBalance
+                {
+                    ProductId = _productId,
+                    WarehouseId = _warehouse1Id,
+                    LocationId = _locationReceivingId,
+                    OnHand = 20m,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            await initInventoryDb.SaveChangesAsync();
+        }
+        finally
+        {
+            initScope.Dispose();
+        }
+
+        // Act
+        var (scope, service, _) = CreateSystemScope();
+        try
+        {
+            var result = await service.GetAvailabilityAsync(_productId, _warehouse1Id);
+
+            // Assert - Staging/Receiving counted in OnHand but excluded from Available.
+            Assert.Equal(50m, result.OnHand); // 30 Staging + 20 Receiving
+            Assert.Equal(0m, result.Available); // not eligible for new reservations
+            Assert.Equal(0m, result.Blocked); // not blocked, just ineligible
         }
         finally
         {
