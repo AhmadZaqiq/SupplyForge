@@ -322,7 +322,7 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FIN_047_Http_CrossBranchAllocate_WithoutCrossBranch_Conflict()
+    public async Task FIN_047_Http_CrossBranchAllocate_WithoutCrossBranch_Forbidden()
     {
         var recordingBranch = Guid.NewGuid();
         var invoiceBranch = Guid.NewGuid();
@@ -357,7 +357,7 @@ public sealed class FinanceArHttpTests : IAsyncLifetime
                 },
             },
             $"finhttp-inc2-xbr2-{Guid.NewGuid():N}");
-        Assert.Equal(HttpStatusCode.Conflict, allocated.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, allocated.StatusCode);
         var body = await allocated.Content.ReadAsStringAsync();
         Assert.Contains("cross_branch", body);
     }
