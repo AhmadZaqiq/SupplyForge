@@ -157,7 +157,7 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
         Assert.Equal(ShipmentStatus.InTransit, (await ReloadAsync(shipmentId)).Status);
 
         var timeline = await new ShipmentQueryService(_db).GetTimelineAsync(shipmentId);
-        var entry = Assert.Single(timeline);
+        var entry = Assert.Single(timeline.Items);
         Assert.Equal("DHL", entry.CarrierCode);
         Assert.Equal("IN_TRANSIT", entry.CarrierStatusCode);
         Assert.Equal("InTransit", entry.MappedStatus);
@@ -195,7 +195,7 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
             shipmentId, DispatchedAt.AddHours(1), null, "DHL", "LABEL");
 
         Assert.Equal(ShipmentStatus.InTransit, (await ReloadAsync(shipmentId)).Status);
-        Assert.Equal(2, (await new ShipmentQueryService(_db).GetTimelineAsync(shipmentId)).Count);
+        Assert.Equal(2, (await new ShipmentQueryService(_db).GetTimelineAsync(shipmentId)).Items.Count);
     }
 
     [Fact]

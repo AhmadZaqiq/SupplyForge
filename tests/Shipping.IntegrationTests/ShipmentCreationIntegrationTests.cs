@@ -186,7 +186,7 @@ public sealed class ShipmentCreationIntegrationTests : IAsyncLifetime
             ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchB));
         var queryB = new ShipmentQueryService(dbB);
         Assert.Null(await queryB.GetShipmentAsync(shipmentId));
-        Assert.Empty(await queryB.GetShipmentsBySalesOrderAsync(SalesOrderId));
+        Assert.Empty((await queryB.GetShipmentsBySalesOrderAsync(SalesOrderId)).Items);
 
         // Create under branch B for a branch-A payload: fail-closed guard.
         var serviceB = BuildService(dbB, new TestScope(BranchB));
@@ -204,6 +204,6 @@ public sealed class ShipmentCreationIntegrationTests : IAsyncLifetime
 
         var query = new ShipmentQueryService(_db);
         var shipments = await query.GetShipmentsBySalesOrderAsync(SalesOrderId);
-        Assert.Equal(2, shipments.Count);
+        Assert.Equal(2, shipments.Items.Count);
     }
 }

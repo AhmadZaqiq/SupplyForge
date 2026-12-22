@@ -3,6 +3,7 @@ using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.PlatformCore.Contracts.Security;
 
+
 namespace SupplyForge.Fulfillment.Infrastructure;
 
 /// <summary>
@@ -39,17 +40,31 @@ public sealed class FulfillmentQueryService : IFulfillmentQuery
         return order is null ? null : ToDto(order);
     }
 
-    public async Task<IReadOnlyList<FulfillmentOrderDto>> GetOrdersBySalesOrderAsync(
+    public async Task<PagedResult<FulfillmentOrderDto>> GetOrdersBySalesOrderAsync(
         Guid salesOrderId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        var orders = await _db.FulfillmentOrders
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize),
+                $"page must be >= {Paging.DefaultPage} and 1 <= pageSize <= {Paging.MaxPageSize}.");
+        }
+
+        var query = _db.FulfillmentOrders
             .AsNoTracking()
             .Include(o => o.Lines)
-            .Where(o => o.SalesOrderId == salesOrderId)
+            .Where(o => o.SalesOrderId == salesOrderId);
+
+        var total = await query.CountAsync(cancellationToken);
+        var orders = await query
             .OrderBy(o => o.WarehouseId)
+            .ThenBy(o => o.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
-        return orders.Select(ToDto).ToList();
+        return new PagedResult<FulfillmentOrderDto>(orders.Select(ToDto).ToList(), total, page, pageSize);
     }
 
     public async Task<bool> HasPickingStartedAsync(Guid salesOrderId, CancellationToken cancellationToken = default)

@@ -41,10 +41,10 @@ public sealed class FulfillmentCreateClaimIntegrationTests : IAsyncLifetime
 
         Assert.Equal(2, ids.Count);
         var orders = await query.GetOrdersBySalesOrderAsync(soId);
-        Assert.Equal(2, orders.Count);
-        Assert.All(orders, o => Assert.Equal(FulfillmentOrderStatus.Pending, o.Status));
+        Assert.Equal(2, orders.Items.Count);
+        Assert.All(orders.Items, o => Assert.Equal(FulfillmentOrderStatus.Pending, o.Status));
 
-        var wh1 = orders.Single(o => o.WarehouseId == _fx.Warehouse1Id);
+        var wh1 = orders.Items.Single(o => o.WarehouseId == _fx.Warehouse1Id);
         Assert.Equal(DateTimeOffset.UtcNow.AddDays(2).Date, wh1.RequestedDelivery!.Value.Date);
         Assert.False(wh1.IsLate);
         // FUL-010: path order — location A1 before B2 regardless of seed order.

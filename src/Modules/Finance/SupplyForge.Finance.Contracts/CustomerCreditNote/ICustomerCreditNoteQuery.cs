@@ -1,4 +1,4 @@
-using SupplyForge.Shared;
+using SupplyForge.Finance.Contracts;
 
 namespace SupplyForge.Finance.Contracts.CustomerCreditNote;
 

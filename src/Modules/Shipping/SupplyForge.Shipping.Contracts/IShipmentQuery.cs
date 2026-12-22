@@ -1,3 +1,5 @@
+
+
 namespace SupplyForge.Shipping.Contracts;
 
 /// <summary>
@@ -14,19 +16,29 @@ public interface IShipmentQuery
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Returns all shipments of a Sales Order in the caller's branch scope,
-    /// oldest dispatch first (multiple shipments per order are allowed, SHP-010).
+    /// Returns one page of a Sales Order's shipments in the caller's branch
+    /// scope, oldest dispatch first (multiple shipments per order are
+    /// allowed, SHP-010), with the pre-paging total (NFR-023 / PLT-076).
+    /// 1-based page, default 20, max 100; out-of-bounds throws
+    /// <see cref="ArgumentOutOfRangeException"/> (endpoint → 400).
     /// </summary>
-    Task<IReadOnlyList<ShipmentDto>> GetShipmentsBySalesOrderAsync(
+    Task<PagedResult<ShipmentDto>> GetShipmentsBySalesOrderAsync(
         Guid salesOrderId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Returns the tracking timeline of one shipment (SHP-020), oldest event
-    /// first. Empty when the shipment is unknown/out of scope or has no events.
+    /// Returns one page of a shipment's tracking timeline (SHP-020), oldest
+    /// event first, with the pre-paging total (NFR-023 / PLT-076). Empty
+    /// when the shipment is unknown/out of scope or has no events. 1-based
+    /// page, default 20, max 100; out-of-bounds throws
+    /// <see cref="ArgumentOutOfRangeException"/> (endpoint → 400).
     /// </summary>
-    Task<IReadOnlyList<TrackingEventDto>> GetTimelineAsync(
+    Task<PagedResult<TrackingEventDto>> GetTimelineAsync(
         Guid shipmentId,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default);
 
     /// <summary>

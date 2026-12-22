@@ -7,6 +7,8 @@ using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
 using SupplyForge.PlatformCore.Contracts.Security;
 
+using SupplyForge.Fulfillment.Contracts;
+
 namespace SupplyForge.Host.Endpoints;
 
 /// <summary>
@@ -71,10 +73,20 @@ public static class FulfillmentEndpoints
         app.MapGet(ApiRoutes.Fulfillment.BySalesOrder, async (
             [FromRoute] Guid salesOrderId,
             IFulfillmentQuery query,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
-            var orders = await query.GetOrdersBySalesOrderAsync(salesOrderId, ct);
-            return Results.Ok(orders);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.GetOrdersBySalesOrderAsync(salesOrderId, page, pageSize, ct);
+            return Results.Ok(result);
         })
         .RequireAuthorization(SupplyForgeAuthorization.FulfillmentReadPolicy);
 
