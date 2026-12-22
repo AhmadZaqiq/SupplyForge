@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 179 |
+| IMPLEMENTED+TESTED | 180 |
 | IMPLEMENTED-NO-TEST | 7 |
-| MISSING | 19 |
+| MISSING | 18 |
 | BLOCKED | 20 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
@@ -30,7 +30,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-012 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/RateLimitHttpTests.cs | Lockout + rate limit on auth |
 | PLT-013 | MISSING | — | Password reset (expiring single-use link, admin reset fallback) |
 | PLT-020 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FailClosedAuthHttpTests.cs | Permission catalogue, role bundles |
-| PLT-021 | MISSING | — | Branch/warehouse scope |
+| PLT-021 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Branch/warehouse scope enforced on stock posting (PLT_021_BranchScope_CompanyWide_CanAccessAnyWarehouse + WAC_CrossBranch_Isolation) |
 | PLT-022 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Endpoint permission metadata, deny default |
 | PLT-023 | MISSING | — | Record-level rules on top of permissions |
 | PLT-024 | MISSING | — | Nested resources authorize via parent scope |
@@ -332,7 +332,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 ## Gap summary (unblocked, highest-risk first)
 
 Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
-Security: PLT-013, PLT-021, PLT-023, PLT-024 (MISSING).
+Security: PLT-013, PLT-023, PLT-024 (MISSING); PLT-021 now IMPLEMENTED+TESTED.
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-049, FIN-050 (MISSING). FIN-014 and FIN-CALC-16 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
 Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.

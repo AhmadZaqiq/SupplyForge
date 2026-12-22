@@ -1408,6 +1408,31 @@ public sealed class WacCoreTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task PLT_021_BranchScope_CompanyWide_CanAccessAnyWarehouse()
+    {
+        // Arrange - company-wide scope can post to any warehouse (PLT-021 branch/warehouse scope)
+        var (scope, poster, inventoryDb, _) = CreateCompanyWideScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse2Id, _location2Id, 10, StockMovement.MovementTypes.Receipt, 10.00m);
+            await poster.PostAsync(movement, "plt-021-1", "hash-plt-021-1");
+            var movements = await inventoryDb.StockMovements
+                .Where(m => m.ProductId == _productId && m.WarehouseId == _warehouse2Id)
+                .ToListAsync();
+            Assert.Single(movements);
+
+            var productCost = await inventoryDb.ProductCosts
+                .FirstOrDefaultAsync(pc => pc.ProductId == _productId && pc.WarehouseId == _warehouse2Id);
+            Assert.NotNull(productCost);
+            Assert.Equal(10m, productCost.QtyOnHand);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
     private sealed class TestCurrentUser : ICurrentUser
     {
         public Guid? UserId => null;

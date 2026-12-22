@@ -33,7 +33,7 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   - PR #7 INV-004 available>=0 reserved-stock guard rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
   - PR #8 INV-003 Staging/Receiving on-hand but not available (tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs).
   - PR #9 INV-012 stock movement immutability edit rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
-  - Remaining highest-risk gaps: PLT-013/021/023/024, FIN-012/049/050 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap), then remaining P1 audit + B3 increments 2+.
+  - Remaining highest-risk gaps: PLT-013/023/024, FIN-012/049/050 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap), then remaining P1 audit + B3 increments 2+.
 
 ### B3 Reporting — NOT on this branch
 - B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).
