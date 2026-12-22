@@ -225,6 +225,15 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IPermissionResolver>(),
             sp.GetRequiredService<SupplyForge.Shared.Data.IDbSessionFactory>()));
 
+        // PLT-013: password reset (expiring single-use link + admin fallback); email optional per Q-5/TD-2/ADR-008.
+        services.AddScoped<PasswordResetService>(sp => new PasswordResetService(
+            sp.GetRequiredService<PlatformCoreDbContext>(),
+            sp.GetRequiredService<IEmailSender>(),
+            sp.GetRequiredService<IAuditWriter>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<SupplyForge.Shared.Data.IDbSessionFactory>(),
+            sp.GetRequiredService<IConfiguration>()));
+
         // PLT-022 / A0-3 Step 4: bootstrap-window state behind the create-user
         // policy (Application interface, Infrastructure implementation).
         services.AddScoped<IUserAccountState, UserAccountState>();

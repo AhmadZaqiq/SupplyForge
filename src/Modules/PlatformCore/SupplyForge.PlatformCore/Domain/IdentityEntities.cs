@@ -87,6 +87,20 @@ public class RefreshToken
     public bool IsActive => RevokedAt is null && ExpiresAt > DateTimeOffset.UtcNow;
 }
 
+/// <summary>PLT-013 password-reset token: expiring, single-use. Store hash only (SEC-03).</summary>
+public class PasswordResetToken
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+
+    public bool IsActive => UsedAt is null && ExpiresAt > DateTimeOffset.UtcNow;
+}
+
 public class ApiKey
 {
     public Guid Id { get; set; }

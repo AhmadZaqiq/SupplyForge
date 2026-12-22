@@ -15,6 +15,7 @@ public static class SupplyForgeAuthorization
 {
     /// <summary>POST /api/v1/users bootstrap policy (full handler lands in A0-3 Step 4).</summary>
     public const string CreateUserPolicy = "create-user";
+    public const string ResetPasswordPolicy = PermissionPolicyPrefix + PermissionCodes.PlatformUserManage;
 
     /// <summary>Permission policy prefix; evaluated by <see cref="PermissionPolicyProvider"/> + IPermissionResolver (A0-3 Step 2).</summary>
     public const string PermissionPolicyPrefix = "perm:";
