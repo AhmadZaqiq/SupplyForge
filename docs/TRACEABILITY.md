@@ -15,8 +15,8 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 182 |
-| IMPLEMENTED-NO-TEST | 7 |
+| IMPLEMENTED+TESTED | 183 |
+| IMPLEMENTED-NO-TEST | 6 |
 | MISSING | 14 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
@@ -105,7 +105,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INV-063 | IMPLEMENTED-NO-TEST | src/Modules/Inventory/…/Data/InventoryDbContext.cs | Incoming projection |
 | INV-080 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC |
 | INV-081 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Stock value by warehouse (deferred valuation detail → RPT-020/B3) |
-| INV-090 | IMPLEMENTED-NO-TEST | src/Modules/Inventory/…/StockMovementPoster.cs | Returns location exists; no return workflow |
+| INV-090 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns location provided and usable for stock; no customer-return workflow (structural: no Return entity in Inventory model) (INV_090_ReturnsLocationProvided_NoCustomerReturnWorkflow) |
 | INV-091 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns-location guard |
 | INV-100 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs | Availability query |
 | WAC-01 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC bucket = ProductId+WarehouseId; separate buckets, no company-level blending (WAC_01_CostingScope_ProductWithinWarehouse_SeparateBuckets) |

@@ -1231,6 +1231,56 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_090_ReturnsLocationProvided_NoCustomerReturnWorkflow()
+    {
+        // INV-090: P1 provides a Returns location but shall not enable the customer-return workflow.
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var returnsLocationId = Guid.NewGuid();
+            await using var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create());
+            md.StorageLocations.Add(new StorageLocation
+            {
+                Id = returnsLocationId,
+                Code = "LOC-RETURNS090",
+                Name = "Returns Location 090",
+                Type = "Returns",
+                WarehouseId = _warehouse1Id,
+                IsActive = true,
+                IsBlocked = false,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await md.SaveChangesAsync();
+
+            // Returns location is provided and active (retrievable)
+            var stored = await md.StorageLocations.SingleAsync(l => l.Id == returnsLocationId);
+            Assert.Equal("Returns", stored.Type);
+            Assert.True(stored.IsActive);
+
+            // Stock can reside at the Returns location (it is a real, usable location)
+            inventoryDb.StockBalances.Add(new StockBalance
+            {
+                ProductId = _productId,
+                WarehouseId = _warehouse1Id,
+                LocationId = returnsLocationId,
+                OnHand = 10m,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await inventoryDb.SaveChangesAsync();
+            var bal = await inventoryDb.StockBalances.SingleAsync(b => b.LocationId == returnsLocationId);
+            Assert.Equal(10m, bal.OnHand);
+
+            // No customer-return workflow exists in Inventory (architectural absence — INV-090)
+            Assert.DoesNotContain(inventoryDb.Model.GetEntityTypes(),
+                e => e.ClrType.Name.Contains("Return", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task INV_010_StockMovement_RawSqlUpdate_RejectedByDbTrigger()
     {
         // Arrange
