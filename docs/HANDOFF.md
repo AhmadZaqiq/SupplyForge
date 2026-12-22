@@ -33,7 +33,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   - PR #7 INV-004 available>=0 reserved-stock guard rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
   - PR #8 INV-003 Staging/Receiving on-hand but not available (tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs).
   - PR #9 INV-012 stock movement immutability edit rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
-  - Remaining highest-risk gaps: PLT-013/023/024, FIN-012/050 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap), then remaining P1 audit + B3 increments 2+.
+  - PR #12 FIN-049 cross-branch 404/403 policy: BranchAccessDeniedException→403 for missing cross_branch, BranchNotFoundException→404 for inaccessible branch (tests/Finance.UnitTests/SupplierPaymentServiceTests.cs FIN_049_CrossBranch_404And403_Policy; FinanceArHttpTests.cs updated 409→403).
+  - Direct-to-main commits (recorded as violations above): WAC-01 costing-scope bucket separation (tests/Inventory.IntegrationTests/WacCoreTests.cs), FIN-CALC-16 AP-side caps (tests/Finance.UnitTests/SupplierPaymentServiceTests.cs FIN_CALC_16).
+  - Remaining highest-risk gaps: PLT-013, FIN-012 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap); PLT-023/PLT-024 BLOCKED (PRD text has no implementable detail; no Decision Register answer — see TRACEABILITY.md), then remaining P1 audit + B3 increments 2+.
 
 **DIRECT-TO-MAIN VIOLATION (spec §2/4d, this session):** commits c6f6e71 (PLT-021 test), c107b83 (FIN-CALC-16 test), 29cc2ea (WAC-01 test), 860ab2e (FIN-014 traceability fix) were pushed directly to `main` without a PR. CI runs — all SUCCESS: 860ab2e (51088875070, 16m41s); 29cc2ea (51090140045, 21m11s); c107b83 (51091167463, 15m59s); c6f6e71 (51092561691, 20m20s). No failed logs; no fix needed. Going forward: checkpoint.sh only on feature branches; never commit/push on main.
 

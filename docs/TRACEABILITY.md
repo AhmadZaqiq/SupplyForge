@@ -15,10 +15,10 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 181 |
+| IMPLEMENTED+TESTED | 182 |
 | IMPLEMENTED-NO-TEST | 7 |
-| MISSING | 17 |
-| BLOCKED | 20 |
+| MISSING | 14 |
+| BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **253** |
 
@@ -32,8 +32,8 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-020 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FailClosedAuthHttpTests.cs | Permission catalogue, role bundles |
 | PLT-021 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Branch/warehouse scope enforced on stock posting (PLT_021_BranchScope_CompanyWide_CanAccessAnyWarehouse + WAC_CrossBranch_Isolation) |
 | PLT-022 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Endpoint permission metadata, deny default |
-| PLT-023 | MISSING | — | Record-level rules on top of permissions |
-| PLT-024 | MISSING | — | Nested resources authorize via parent scope |
+| PLT-023 | BLOCKED | — | "Record-level rules on top of permissions." (docs/prd/05-01-platform-core-PLT.md:20) — PRD gives no implementable detail; no Decision Register answer. |
+| PLT-024 | BLOCKED | — | "Nested resources authorize via parent scope." (docs/prd/05-01-platform-core-PLT.md:21) — PRD gives no implementable detail; no Decision Register answer. |
 | PLT-030 | BLOCKED | — | Approval policies; depends on ADR-007 (Proposed, not accepted) |
 | PLT-031 | BLOCKED | — | Approve/reject/return; depends on ADR-007 |
 | PLT-032 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | No self-approval |
@@ -283,7 +283,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FIN-047 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Allocation policy incl. cross_branch |
 | FIN-048 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Unallocated balance on payment |
 | FIN-049 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Cross-branch 404/403 policy: foreign-branch inaccessible → BranchNotFoundException (404); accessible but no cross_branch permission → BranchAccessDeniedException (403) (FIN_049_CrossBranch_404And403_Policy) |
-| FIN-050 | MISSING | — | Tax per line from configured rates |
+| FIN-050 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/InvoiceGenerationServiceTests.cs | Tax per line from configured rates; totals per §6.6.2: gross=unitPrice×qty; net=gross-discount; tax=Round(net×rate/100) half-away-from-zero; store net+tax separately; totals=Σ rounded components (FIN_050_Tax_PerLine_FromConfiguredRate_GoldenValues) |
 | FIN-050b | MISSING | — | Q-11 future relaxation (current behavior = cross_branch required) |
 | FIN-052 | CODE-NO-TEST | src/Modules/Finance/…/SupplierPayment.cs | Supplier AP mirror rules |
 | FIN-CALC-13 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FinanceArHttpTests.cs | Credit note ≤ original total |
@@ -332,8 +332,8 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 ## Gap summary (unblocked, highest-risk first)
 
 Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
-Security: PLT-013, PLT-023, PLT-024 (MISSING); PLT-021 now IMPLEMENTED+TESTED.
-Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code), FIN-050 (MISSING). FIN-014, FIN-CALC-16, FIN-049 now IMPLEMENTED+TESTED.
+Security: PLT-013 (MISSING), PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
+Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
 Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9 (TRACEABILITY regenerated); PLT-070, PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, SHP-014, plus CODE-NO-TEST items above.
 
