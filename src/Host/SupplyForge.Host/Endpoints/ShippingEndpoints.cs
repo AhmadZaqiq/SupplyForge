@@ -7,7 +7,7 @@ using SupplyForge.Shipping.Contracts;
 using SupplyForge.Shipping.Domain;
 using SupplyForge.Shipping.Infrastructure;
 
-using SupplyForge.Shared;
+using SupplyForge.Shipping.Contracts;
 
 namespace SupplyForge.Host.Endpoints;
 

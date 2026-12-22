@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Shipping.Contracts;
 using SupplyForge.Shipping.Domain;
 using SupplyForge.Shipping.Infrastructure.Data;
-using SupplyForge.Shared;
+
 
 namespace SupplyForge.Shipping.Infrastructure;
 

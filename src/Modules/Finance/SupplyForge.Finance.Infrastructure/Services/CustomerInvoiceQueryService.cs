@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Finance.Contracts.CustomerInvoice;
 using SupplyForge.Finance.Domain;
 using SupplyForge.Finance.Infrastructure.Data;
-using SupplyForge.Shared;
+using SupplyForge.Finance.Contracts;
 
 namespace SupplyForge.Finance.Infrastructure.Services;
 

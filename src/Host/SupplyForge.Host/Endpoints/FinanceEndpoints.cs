@@ -8,7 +8,7 @@ using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
 using SupplyForge.PlatformCore.Contracts.Security;
-using SupplyForge.Shared;
+using SupplyForge.Finance.Contracts;
 
 namespace SupplyForge.Host.Endpoints;
 
