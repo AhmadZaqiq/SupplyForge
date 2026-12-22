@@ -323,8 +323,13 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
         Assert.Equal(ShipmentStatus.InTransit, (await ReloadAsync(id)).Status);
         await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(20), null, "DHL", "OUT_FOR_DELIVERY");
         Assert.Equal(ShipmentStatus.OutForDelivery, (await ReloadAsync(id)).Status);
-        await service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(25), null, "DHL", "DELIVERED");
-        Assert.Equal(ShipmentStatus.Delivered, (await ReloadAsync(id)).Status);
+
+        // P1 manual mode (SHP-014/030): a tracking event cannot mark Delivered —
+        // Delivered requires SHP-030 confirmation with proof. The status stays OutForDelivery.
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RecordTrackingEventAsync(id, DispatchedAt.AddMinutes(25), null, "DHL", "DELIVERED"));
+        Assert.Contains("SHP-030", ex.Message);
+        Assert.Equal(ShipmentStatus.OutForDelivery, (await ReloadAsync(id)).Status);
     }
 
     [Fact]
