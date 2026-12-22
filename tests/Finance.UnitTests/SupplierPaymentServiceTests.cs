@@ -75,6 +75,14 @@ public sealed class SupplierPaymentServiceTests
         public bool TryRequireAccess(Guid branchId) => CanAccess(branchId);
     }
 
+    private sealed class BranchNotFoundGuard : IBranchGuard
+    {
+        public bool CanAccessAllBranches => false;
+        public bool CanAccess(Guid _) => false;
+        public void RequireAccess(Guid _) => throw new BranchNotFoundException("Branch not accessible (BRN-012).");
+        public bool TryRequireAccess(Guid _) => false;
+    }
+
     private sealed class FakePermissionResolver : IPermissionResolver
     {
         public bool GrantAll { get; set; } = true;
@@ -504,8 +512,71 @@ public sealed class SupplierPaymentServiceTests
             new FakeAuditWriter(),
             new FakeIdempotencyStore());
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BranchAccessDeniedException>(() =>
             service.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 300m) }));
+    }
+
+    [Fact]
+    public async Task FIN_049_CrossBranch_404And403_Policy()
+    {
+        // FIN-049: branch Accountant without cross_branch cannot allocate to
+        // foreign-branch invoices: 403 (BranchAccessDeniedException) if the
+        // invoice is visible, 404 (BranchNotFoundException) if not.
+        await using var db = NewContext();
+        var paymentBranch = Guid.NewGuid();
+        var invoiceBranch = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var invoice = MakeInvoice(invoiceId, supplierId, invoiceBranch, totalAmount: 500m);
+        db.SupplierInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+
+        var fullService = BuildService(db, paymentBranch, permissionResolver: new FakePermissionResolver { GrantAll = true });
+        var payment = await fullService.RecordPaymentAsync(
+            supplierId, paymentBranch, DateTimeOffset.UtcNow, "Transfer", "REF-049", 300m, "idem-049");
+
+        // Case 1: foreign branch not accessible -> 404 (BranchNotFoundException).
+        // Use a guard that throws BranchNotFoundException (matches the real
+        // BranchGuard, which maps to HTTP 404 per BRN-012).
+        var noAccessResolver = new SelectivePermissionResolver(
+            new[] { PermissionCodes.FinancePaymentAllocate });
+        var noAccessService = new SupplierPaymentService(
+            db,
+            new FakeCurrentUser(Guid.NewGuid()),
+            noAccessResolver,
+            new FakeCorrelationIdProvider(),
+            new FakeSessionFactory(),
+            new BranchNotFoundGuard(),
+            new FakeAuditWriter(),
+            new FakeIdempotencyStore());
+        await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+            noAccessService.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 100m) }));
+
+        // Case 2: branch accessible but no cross_branch permission -> 403 (BranchAccessDeniedException).
+        var noCrossBranchResolver = new SelectivePermissionResolver(
+            new[] { PermissionCodes.FinancePaymentAllocate });
+        var noCrossBranchService = new SupplierPaymentService(
+            db,
+            new FakeCurrentUser(Guid.NewGuid()),
+            noCrossBranchResolver,
+            new FakeCorrelationIdProvider(),
+            new FakeSessionFactory(),
+            new FakeBranchGuard(new[] { paymentBranch, invoiceBranch }),
+            new FakeAuditWriter(),
+            new FakeIdempotencyStore());
+        await Assert.ThrowsAsync<BranchAccessDeniedException>(() =>
+            noCrossBranchService.AllocatePaymentAsync(payment.Id, new[] { (invoiceId, 100m) }));
+
+        // Case 3: own-branch allocation (payment and invoice same branch) -> allowed.
+        var sameBranchInvoiceId = Guid.NewGuid();
+        var sameBranchInvoice = MakeInvoice(sameBranchInvoiceId, supplierId, paymentBranch, totalAmount: 500m);
+        db.SupplierInvoices.Add(sameBranchInvoice);
+        await db.SaveChangesAsync();
+        var sameBranchService = BuildService(db, paymentBranch, permissionResolver: new FakePermissionResolver { GrantAll = true });
+        var sameBranchAllocs = await sameBranchService.AllocatePaymentAsync(
+            payment.Id, new[] { (sameBranchInvoiceId, 100m) });
+        Assert.Single(sameBranchAllocs);
     }
 
     [Fact]

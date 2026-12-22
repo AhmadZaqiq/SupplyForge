@@ -33,7 +33,9 @@ Owner preferences: informal, short and concrete. Code, config and project files 
   - PR #7 INV-004 available>=0 reserved-stock guard rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
   - PR #8 INV-003 Staging/Receiving on-hand but not available (tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs).
   - PR #9 INV-012 stock movement immutability edit rejection (tests/Inventory.IntegrationTests/StockMovementPostingTests.cs).
-  - Remaining highest-risk gaps: PLT-013/023/024, FIN-012/049/050 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap), then remaining P1 audit + B3 increments 2+.
+  - Remaining highest-risk gaps: PLT-013/023/024, FIN-012/050 (FIN-012: "cannot exceed outstanding" not enforced in code — behavior gap), then remaining P1 audit + B3 increments 2+.
+
+**DIRECT-TO-MAIN VIOLATION (spec §2/4d, this session):** commits c6f6e71 (PLT-021 test), c107b83 (FIN-CALC-16 test), 29cc2ea (WAC-01 test), 860ab2e (FIN-014 traceability fix) were pushed directly to `main` without a PR. CI runs — all SUCCESS: 860ab2e (51088875070, 16m41s); 29cc2ea (51090140045, 21m11s); c107b83 (51091167463, 15m59s); c6f6e71 (51092561691, 20m20s). No failed logs; no fix needed. Going forward: checkpoint.sh only on feature branches; never commit/push on main.
 
 ### B3 Reporting — NOT on this branch
 - B3 Reporting code lives ONLY on local branch `wip/b3-snapshot-2026-12-19` (commit `aed3c94`, tree contains Group A fixes + B3 + docs). Bundle: `~/backups/SupplyForge-b3-snapshot-20261219.bundle` (`git bundle verify` = okay; contains both `aed3c94` and `21d0aff`).

@@ -314,7 +314,7 @@ public sealed class CustomerPaymentServiceTests
             permissionResolver: permissions,
             branchGuard: new FakeBranchGuard(recordingBranch, invoiceBranch));
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<BranchAccessDeniedException>(() =>
             service.AllocateAsync(payment.Id, [(invoice.Id, 100m)]));
 
         Assert.Contains(PermissionCodes.FinancePaymentCrossBranch, ex.Message);
