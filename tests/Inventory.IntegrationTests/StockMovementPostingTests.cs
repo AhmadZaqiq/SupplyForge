@@ -496,6 +496,44 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_012_StockMovement_Immutable_EditRejected_Unchanged()
+    {
+        // Arrange - INV-012: movements never edited/deleted; reversals point to original.
+        Guid originalId = Guid.Empty;
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, 100);
+            await poster.PostAsync(movement, "test-key-inv012-1", "hash-inv012-1");
+
+            originalId = movement.MovementId;
+
+            // Act & Assert - editing a posted movement's Qty is rejected.
+            movement.Qty = 200;
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await inventoryDb.SaveChangesAsync(true));
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+
+        // Assert - DB still holds the original Qty (read via fresh context to avoid EF cache).
+        var (assertScope, _, assertInventoryDb, _) = CreateSystemScope();
+        try
+        {
+            var persisted = await assertInventoryDb.StockMovements
+                .FirstOrDefaultAsync(m => m.MovementId == originalId);
+            Assert.NotNull(persisted);
+            Assert.Equal(100m, persisted.Qty);
+        }
+        finally
+        {
+            assertScope.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task DM_7_ConcurrentExistingBalance_NoLostUpdate()
     {
         // Arrange - initial balance
