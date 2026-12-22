@@ -101,8 +101,11 @@ public sealed class PasswordResetTests : IAsyncLifetime
         var idx = emailBody.IndexOf(marker, StringComparison.Ordinal);
         Assert.True(idx >= 0, "reset link with token not found in email body");
         var start = idx + marker.Length;
-        var end = emailBody.IndexOf(' ', start);
-        if (end < 0) end = emailBody.Length;
+        var end = start;
+        while (end < emailBody.Length && !char.IsWhiteSpace(emailBody[end]))
+        {
+            end++;
+        }
         return Uri.UnescapeDataString(emailBody[start..end]);
     }
 
