@@ -457,6 +457,45 @@ public sealed class StockMovementPostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_004_Available_CannotIssueBeyondReserved_Rejected()
+    {
+        // Arrange - INV-004 invariant: available = OnHand - Reserved must stay >= 0.
+        var (scope, poster, inventoryDb, _) = CreateSystemScope();
+        try
+        {
+            // Seed an on-hand balance of 100.
+            var movement = CreateMovement(_productId, _warehouse1Id, _location1Id, 100);
+            await poster.PostAsync(movement, "test-key-inv004-1", "hash-inv004-1");
+
+            // Simulate an active reservation: Reserved=60 (available = 40).
+            var balance = await inventoryDb.StockBalances
+                .FirstOrDefaultAsync(b => b.ProductId == _productId
+                    && b.WarehouseId == _warehouse1Id
+                    && b.LocationId == _location1Id);
+            Assert.NotNull(balance);
+            balance!.Reserved = 60m;
+            await inventoryDb.SaveChangesAsync();
+
+            // Act & Assert - try to issue 50 (more than available = 40).
+            var overMovement = CreateMovement(_productId, _warehouse1Id, _location1Id, -50, "Issue");
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await poster.PostAsync(overMovement, "test-key-inv004-2", "hash-inv004-2"));
+
+            // Balance unchanged (OnHand still 100, Reserved still 60).
+            var unchanged = await inventoryDb.StockBalances
+                .FirstOrDefaultAsync(b => b.ProductId == _productId
+                    && b.WarehouseId == _warehouse1Id
+                    && b.LocationId == _location1Id);
+            Assert.Equal(100m, unchanged!.OnHand);
+            Assert.Equal(60m, unchanged.Reserved);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task DM_7_ConcurrentExistingBalance_NoLostUpdate()
     {
         // Arrange - initial balance
