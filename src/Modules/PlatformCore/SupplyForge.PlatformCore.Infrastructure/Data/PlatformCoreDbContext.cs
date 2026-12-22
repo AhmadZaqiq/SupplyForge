@@ -25,6 +25,7 @@ public class PlatformCoreDbContext : DbContext
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<UserBranchScope> UserBranchScopes => Set<UserBranchScope>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<ApiKeyScope> ApiKeyScopes => Set<ApiKeyScope>();
 
@@ -103,6 +104,16 @@ public class PlatformCoreDbContext : DbContext
             e.Property(x => x.TokenHash).HasMaxLength(512).IsRequired();
             e.HasIndex(x => x.TokenHash).IsUnique();
             e.HasIndex(x => x.FamilyId);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId);
+        });
+
+        modelBuilder.Entity<PasswordResetToken>(e =>
+        {
+            e.ToTable("PasswordResetToken");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(512).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.UserId);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId);
         });
 

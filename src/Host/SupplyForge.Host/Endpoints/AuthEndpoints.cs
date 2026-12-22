@@ -11,6 +11,8 @@ namespace SupplyForge.Host.Endpoints;
 public sealed record LoginRequest(string UserName, string Password);
 public sealed record RefreshRequest(string RefreshToken);
 public sealed record CreateUserRequest(string UserName, string Email, string Password, string DisplayName);
+public sealed record RequestPasswordResetRequest(string Email);
+public sealed record ConfirmPasswordResetRequest(string Token, string NewPassword);
 
 public sealed record AuthResponse(
     Guid UserId,
@@ -137,6 +139,61 @@ public static class AuthEndpoints
             return Results.Created($"/api/v1/users/{result.UserId}", new { id = result.UserId });
         })
         .RequireAuthorization(SupplyForgeAuthorization.CreateUserPolicy);
+
+        // PLT-013 password reset. Request/confirm are public (obtain a reset); rate-limited.
+        // Response is generic (enumeration-safe): always 202, whether or not the account exists.
+        app.MapPost(ApiRoutes.Auth.RequestPasswordReset, async (
+            [FromBody] RequestPasswordResetRequest request,
+            PasswordResetService reset,
+            CancellationToken ct) =>
+        {
+            await reset.RequestAsync(request.Email, ct);
+            return Results.Accepted();
+        })
+        .RequireRateLimiting(AuthRateLimiterPolicy.PolicyName)
+        .AllowAnonymous();
+
+        app.MapPost(ApiRoutes.Auth.ConfirmPasswordReset, async (
+            [FromBody] ConfirmPasswordResetRequest request,
+            PasswordResetService reset,
+            CancellationToken ct) =>
+        {
+            var result = await reset.ResetAsync(request.Token, request.NewPassword, ct);
+            return result.Success
+                ? Results.Ok(new { ok = true })
+                : Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: result.Error,
+                    extensions: new Dictionary<string, object?> { ["code"] = result.Error });
+        })
+        .AllowAnonymous();
+
+        // PLT-013 admin reset fallback: CompanyAdministrator with platform.user.manage.
+        app.MapPost(ApiRoutes.Auth.AdminResetUser, async (
+            Guid userId,
+            [FromBody] ConfirmPasswordResetRequest request,
+            PasswordResetService reset,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            if (!PrincipalSubject.TryGetUserId(httpContext.User, out var adminId))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status401Unauthorized,
+                    title: "unauthenticated");
+            }
+
+            var result = await reset.AdminResetAsync(adminId, userId, request.NewPassword, ct);
+            return result.Success
+                ? Results.Ok(new { ok = true })
+                : Results.Problem(
+                    statusCode: result.Error == "user_not_found"
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status400BadRequest,
+                    title: result.Error,
+                    extensions: new Dictionary<string, object?> { ["code"] = result.Error });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.ResetPasswordPolicy);
 
         return app;
     }

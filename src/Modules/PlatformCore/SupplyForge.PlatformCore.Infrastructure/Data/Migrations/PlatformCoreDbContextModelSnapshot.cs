@@ -294,6 +294,39 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data.Migrations
                     b.ToTable("Notification", "platform");
                 });
 
+            modelBuilder.Entity("SupplyForge.PlatformCore.Domain.PasswordResetToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PasswordResetToken", "platform");
+                });
+
             modelBuilder.Entity("SupplyForge.PlatformCore.Domain.Permission", b =>
                 {
                     b.Property<Guid>("Id")
@@ -521,6 +554,17 @@ namespace SupplyForge.PlatformCore.Infrastructure.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("ApiKey");
+                });
+
+            modelBuilder.Entity("SupplyForge.PlatformCore.Domain.PasswordResetToken", b =>
+                {
+                    b.HasOne("SupplyForge.PlatformCore.Domain.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("SupplyForge.PlatformCore.Domain.RefreshToken", b =>

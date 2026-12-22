@@ -10,6 +10,10 @@ public static class ApiRoutes
         public const string Login = V1 + "/auth/login";
         public const string Refresh = V1 + "/auth/refresh";
         public const string Users = V1 + "/users";
+        // PLT-013 password reset (email optional per Q-5/TD-2/ADR-008).
+        public const string RequestPasswordReset = V1 + "/auth/password-reset/request";
+        public const string ConfirmPasswordReset = V1 + "/auth/password-reset/confirm";
+        public const string AdminResetUser = V1 + "/admin/users/{userId}/reset-password";
     }
 
     public static class Notifications
