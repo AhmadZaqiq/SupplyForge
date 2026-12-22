@@ -415,19 +415,33 @@ public sealed class PlatformSharedServices :
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<NotificationItem>> ListVisibleToUserAsync(
-        Guid userId, int limit, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<NotificationItem>> ListVisibleToUserAsync(
+        Guid userId, int page, int pageSize, CancellationToken cancellationToken = default)
     {
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize), pageSize,
+                $"pageSize must be between 1 and {Paging.MaxPageSize}.");
+        }
+
         // ADR-008 read API: a user sees broadcast rows (UserId null) and rows
-        // addressed to them; newest first, bounded — never an unbounded scan.
-        return await _db.Notifications
-            .Where(n => n.UserId == null || n.UserId == userId)
+        // addressed to them; newest first, paginated with a unique tie-breaker.
+        var query = _db.Notifications
+            .Where(n => n.UserId == null || n.UserId == userId);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await query
             .OrderByDescending(n => n.CreatedAt)
-            .Take(limit)
+            .ThenBy(n => n.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .Select(n => new NotificationItem(
                 n.Id, n.NotificationType, n.Title, n.Body, n.Link, n.CreatedAt, n.ReadAt,
                 n.DeliveryStatus, n.DeliveryAttempts, n.SentAt, n.LastDeliveryError))
             .ToListAsync(cancellationToken);
+
+        return new PagedResult<NotificationItem>(items, totalCount, page, pageSize);
     }
 
     /// <summary>Matches Notification.LastDeliveryError HasMaxLength(500).</summary>

@@ -130,8 +130,7 @@ public class OutboxEndpointsTests : IAsyncLifetime
 
         await using var qdb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var query = new OutboxQuery(qdb);
-        var items = await query.GetDeadLetterAsync(50);
-
+        var items = (await query.GetDeadLetterAsync(1, 50)).Items;
         Assert.Single(items);
         Assert.Equal(deadId, items[0].Id);
         Assert.Equal(deadType, items[0].EventType);
@@ -168,17 +167,24 @@ public class OutboxEndpointsTests : IAsyncLifetime
         await using var qdb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var query = new OutboxQuery(qdb);
 
-        // Default (50) → capped at 50.
-        var defaultPage = await query.GetDeadLetterAsync(50);
-        Assert.Equal(50, defaultPage.Count);
+        // Page 1 size 50 → 50 of 120; total is pre-paging.
+        var page50 = await query.GetDeadLetterAsync(1, 50);
+        Assert.Equal(50, page50.Items.Count);
+        Assert.Equal(120, page50.TotalCount);
 
-        // Above max (200) → clamped to 100.
-        var overMax = await query.GetDeadLetterAsync(200);
-        Assert.Equal(100, overMax.Count);
+        // Page 1 size 100 (max) → 100 of 120.
+        var page100 = await query.GetDeadLetterAsync(1, 100);
+        Assert.Equal(100, page100.Items.Count);
+        Assert.Equal(120, page100.TotalCount);
 
-        // Zero → empty.
-        var zero = await query.GetDeadLetterAsync(0);
-        Assert.Empty(zero);
+        // Page 2 size 50 → last page, remaining 50; total still 120.
+        var page2 = await query.GetDeadLetterAsync(2, 50);
+        Assert.Equal(50, page2.Items.Count);
+        Assert.Equal(120, page2.TotalCount);
+
+        // Out-of-bounds pageSize (200 > max) is rejected, not silently clamped.
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            async () => await query.GetDeadLetterAsync(1, 200));
 
         await CleanupAsync(_dbName, type);
     }
@@ -213,7 +219,7 @@ public class OutboxEndpointsTests : IAsyncLifetime
 
         await using var qdb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var query = new OutboxQuery(qdb);
-        var items = await query.GetDeadLetterAsync(50);
+        var items = (await query.GetDeadLetterAsync(1, 50)).Items;
 
         // Newest OccurredAt first.
         Assert.Equal(5, items.Count);
@@ -235,7 +241,7 @@ public class OutboxEndpointsTests : IAsyncLifetime
 
         await using var qdb = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
         var query = new OutboxQuery(qdb);
-        var items = await query.GetDeadLetterAsync(50);
+        var items = (await query.GetDeadLetterAsync(1, 50)).Items;
 
         Assert.Single(items);
         var dto = items[0];

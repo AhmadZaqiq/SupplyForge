@@ -19,11 +19,20 @@ public static class OutboxEndpoints
         // 200 + (possibly empty) list when none (list semantics, not 404).
         app.MapGet(ApiRoutes.Outbox.DeadLetter, async (
             IOutboxQuery query,
-            int limit = 50,
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
             CancellationToken ct = default) =>
         {
-            var items = await query.GetDeadLetterAsync(limit, ct);
-            return Results.Ok(items);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.GetDeadLetterAsync(page, pageSize, ct);
+            return Results.Ok(result);
         })
         // PLT-022: explicit perm:* policy — real check via IPermissionResolver.
         .RequireAuthorization(SupplyForgeAuthorization.OutboxReadPolicy);

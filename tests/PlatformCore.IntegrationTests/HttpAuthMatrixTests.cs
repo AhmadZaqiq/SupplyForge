@@ -612,7 +612,7 @@ public sealed class HttpAuthMatrixTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         using var readDoc = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
         var item = Assert.Single(
-            readDoc.RootElement.EnumerateArray(),
+            readDoc.RootElement.GetProperty("items").EnumerateArray(),
             x => x.GetProperty("id").GetGuid() == id);
         Assert.Equal(title, item.GetProperty("title").GetString());
         Assert.Equal("approval.requested", item.GetProperty("notificationType").GetString());

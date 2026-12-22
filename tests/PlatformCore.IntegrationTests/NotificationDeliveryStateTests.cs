@@ -80,7 +80,7 @@ public class NotificationDeliveryStateTests : IAsyncLifetime
 
         // Visible pending through the read-API source (ADR-008 read leg).
         var visible = Assert.Single(
-            await store.ListVisibleToUserAsync(Guid.NewGuid(), 50),
+            (await store.ListVisibleToUserAsync(Guid.NewGuid(), 1, 50)).Items,
             n => n.Id == id);
         Assert.Equal(NotificationDeliveryStatus.Pending, visible.DeliveryStatus);
 
@@ -165,7 +165,7 @@ public class NotificationDeliveryStateTests : IAsyncLifetime
 
         // PLT-052 read surface: the dead-letter is visible to any user.
         var visible = Assert.Single(
-            await store.ListVisibleToUserAsync(Guid.NewGuid(), 50),
+            (await store.ListVisibleToUserAsync(Guid.NewGuid(), 1, 50)).Items,
             n => n.Id == id);
         Assert.Equal(NotificationDeliveryStatus.Failed, visible.DeliveryStatus);
         Assert.Equal(2, visible.DeliveryAttempts);
