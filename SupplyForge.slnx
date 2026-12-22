@@ -55,6 +55,11 @@
     <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment/SupplyForge.Fulfillment.csproj" />
     <Project Path="src/Modules/Fulfillment/SupplyForge.Fulfillment.Infrastructure/SupplyForge.Fulfillment.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Reporting/">
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting.Contracts/SupplyForge.Reporting.Contracts.csproj" />
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting.Infrastructure/SupplyForge.Reporting.Infrastructure.csproj" />
+    <Project Path="src/Modules/Reporting/SupplyForge.Reporting/SupplyForge.Reporting.csproj" />
+  </Folder>
   <Folder Name="/src/Shared/">
     <Project Path="src/Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
   </Folder>
@@ -109,5 +114,11 @@
   </Folder>
   <Folder Name="/tests/Shipping.UnitTests/">
     <Project Path="tests/Shipping.UnitTests/SupplyForge.Shipping.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Reporting.IntegrationTests/">
+    <Project Path="tests/Reporting.IntegrationTests/SupplyForge.Reporting.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Reporting.UnitTests/">
+    <Project Path="tests/Reporting.UnitTests/SupplyForge.Reporting.UnitTests.csproj" />
   </Folder>
 </Solution>
