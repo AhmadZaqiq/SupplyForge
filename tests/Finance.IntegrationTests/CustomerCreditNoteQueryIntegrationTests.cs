@@ -109,12 +109,12 @@ public sealed class CustomerCreditNoteQueryIntegrationTests : IAsyncLifetime
         var query = new CustomerCreditNoteQueryService(readDb);
 
         var forA = await query.ListAsync(customerInvoiceId: invoiceA.Id);
-        Assert.Equal(2, forA.Count);
-        Assert.All(forA, n => Assert.Equal(invoiceA.Id, n.CustomerInvoiceId));
+        Assert.Equal(2, forA.Items.Count);
+        Assert.All(forA.Items, n => Assert.Equal(invoiceA.Id, n.CustomerInvoiceId));
 
         var applied = await query.ListAsync(status: "Applied");
-        Assert.Single(applied);
-        Assert.Equal("CN-Q2", applied[0].NoteNumber);
+        Assert.Single(applied.Items);
+        Assert.Equal("CN-Q2", applied.Items[0].NoteNumber);
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public sealed class CustomerCreditNoteQueryIntegrationTests : IAsyncLifetime
         var query = new CustomerCreditNoteQueryService(scopedDb);
 
         Assert.Null(await query.GetAsync(note.Id));
-        Assert.Empty(await query.ListAsync(customerId: customerId));
+        Assert.Empty((await query.ListAsync(customerId: customerId)).Items);
 
         await using var systemDb = NewDb();
         Assert.Equal(1, await systemDb.CustomerCreditNotes.CountAsync());

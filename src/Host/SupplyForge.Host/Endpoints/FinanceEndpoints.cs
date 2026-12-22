@@ -8,6 +8,7 @@ using SupplyForge.Finance.Infrastructure.Services;
 using SupplyForge.Host.Api;
 using SupplyForge.Host.Authorization;
 using SupplyForge.PlatformCore.Contracts.Security;
+using SupplyForge.Shared;
 
 namespace SupplyForge.Host.Endpoints;
 
@@ -37,10 +38,20 @@ public static class FinanceEndpoints
             [FromQuery] string? status,
             [FromQuery] Guid? branchId,
             ICustomerInvoiceQuery query,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
-            var rows = await query.ListAsync(customerId, status, branchId, ct);
-            return Results.Ok(rows);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.ListAsync(customerId, status, branchId, page, pageSize, ct);
+            return Results.Ok(result);
         })
         .RequireAuthorization(SupplyForgeAuthorization.FinanceCustomerInvoiceReadPolicy)
         .WithName("ListCustomerInvoices")
@@ -240,10 +251,20 @@ public static class FinanceEndpoints
             [FromQuery] Guid? customerId,
             [FromQuery] string? status,
             ICustomerCreditNoteQuery query,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
-            var rows = await query.ListAsync(customerInvoiceId, customerId, status, ct);
-            return Results.Ok(rows);
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
+            var result = await query.ListAsync(customerInvoiceId, customerId, status, page, pageSize, ct);
+            return Results.Ok(result);
         })
         .RequireAuthorization(SupplyForgeAuthorization.FinanceCustomerCreditNoteReadPolicy)
         .WithName("ListCustomerCreditNotes")

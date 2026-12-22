@@ -158,6 +158,7 @@
 | D5 | `Warehouse.Code` unique company-wide, non-filtered. |
 | D6 | Branch scope must **not** use `AmbientDbSession`; `ICurrentBranchScope` on the Platform Core side; EF global filter reads a **DbContext property**; out-of-scope create rejected; company-wide sees all; a user with no branches sees nothing. **Part 2 only.** |
 | — | **Removed** `CK_StorageLocation_IsBlocked_Implies_Inactive`: not PRD-required; a blocked Storage location can stay active. |
+| D7 | NFR-023 pagination (2026-12-22, autopilot): offset paging `page`/`pageSize` 1-based, default page size 20, server-side max 100; `page<1` or `pageSize<1` or `pageSize>100` rejected with 400 `validation_failed` ProblemDetails; deterministic ORDER BY with unique `Id` tie-breaker; envelope `PagedResult<T>` (same shape as `AuditLogPageResult`, PLT-076/INV-013). Pre-existing audit endpoint keeps its PLT-076 clamp (unchanged). Source: ADR-006 §3 + approved recommendation (default 20/max 100) + owner instruction 2026-12-22; repo convention PLT-076/INV-013. |
 
 ### Open
 

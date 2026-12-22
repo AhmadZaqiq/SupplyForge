@@ -1,3 +1,5 @@
+using SupplyForge.Shared;
+
 namespace SupplyForge.Finance.Contracts.CustomerInvoice;
 
 /// <summary>
@@ -8,11 +10,21 @@ namespace SupplyForge.Finance.Contracts.CustomerInvoice;
 /// </summary>
 public interface ICustomerInvoiceQuery
 {
-    /// <summary>Lists invoices matching the optional filters, oldest due first.</summary>
-    Task<IReadOnlyList<CustomerInvoiceSummaryDto>> ListAsync(
+    /// <summary>
+    /// Lists one page of invoices matching the optional filters, ordered by
+    /// due date (falling back to invoice date) then creation then Id
+    /// (unique tie-breaker, ADR-006 §3), with the pre-paging total
+    /// (NFR-023 / PLT-076). 1-based <paramref name="page"/>, default page
+    /// size 20, max 100; out-of-bounds page/pageSize throw
+    /// <see cref="ArgumentOutOfRangeException"/> (the HTTP endpoint maps
+    /// that to a 400 validation ProblemDetails).
+    /// </summary>
+    Task<PagedResult<CustomerInvoiceSummaryDto>> ListAsync(
         Guid? customerId = null,
         string? status = null,
         Guid? branchId = null,
+        int page = Paging.DefaultPage,
+        int pageSize = Paging.DefaultPageSize,
         CancellationToken cancellationToken = default);
 
     /// <summary>Returns one invoice with lines and coverage totals, or null when not visible.</summary>
