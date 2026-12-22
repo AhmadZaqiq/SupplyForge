@@ -228,7 +228,7 @@ public sealed class SupplierPaymentService
                     PermissionCodes.FinancePaymentCrossBranch,
                     cancellationToken))
             {
-                throw new InvalidOperationException(
+                throw new BranchAccessDeniedException(
                     $"Missing permission {PermissionCodes.FinancePaymentCrossBranch} for cross-branch allocation " +
                     $"from payment branch {paymentAuth.RecordingBranchId} to invoice branch {invoiceAuth.BranchId}.");
             }

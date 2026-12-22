@@ -275,9 +275,9 @@ public static class FinanceEndpoints
         {
             return NotFound();
         }
-        catch (BranchAccessDeniedException)
+        catch (BranchAccessDeniedException ex)
         {
-            return Forbidden();
+            return Forbidden(ex.Message);
         }
         catch (ArgumentException ex)
         {
@@ -337,9 +337,10 @@ public static class FinanceEndpoints
         title: "not_found",
         extensions: new Dictionary<string, object?> { ["code"] = "not_found" });
 
-    private static IResult Forbidden() => Results.Problem(
+    private static IResult Forbidden(string? detail = null) => Results.Problem(
         statusCode: StatusCodes.Status403Forbidden,
         title: "forbidden",
+        detail: detail,
         extensions: new Dictionary<string, object?> { ["code"] = "forbidden" });
 
     private static IResult Conflict(string detail) => Results.Problem(
