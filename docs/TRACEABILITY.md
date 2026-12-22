@@ -15,8 +15,8 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 185 |
-| IMPLEMENTED-NO-TEST | 5 |
+| IMPLEMENTED+TESTED | 186 |
+| IMPLEMENTED-NO-TEST | 4 |
 | MISSING | 13 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
@@ -102,7 +102,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INV-042 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | Posting movements |
 | INV-060 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Reorder point |
 | INV-061 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Alert once per breach |
-| INV-063 | IMPLEMENTED-NO-TEST | src/Modules/Inventory/…/Data/InventoryDbContext.cs | Incoming projection |
+| INV-063 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/PurchaseOrderIncomingConsumerTests.cs | Idempotent incoming projection maintained from PO outbox events (open/clear/adjust); Sent is the open signal (ADR-007 approval not wired) |
 | INV-080 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC |
 | INV-081 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Stock value by warehouse (deferred valuation detail → RPT-020/B3) |
 | INV-090 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns location provided and usable for stock; no customer-return workflow (structural: no Return entity in Inventory model) (INV_090_ReturnsLocationProvided_NoCustomerReturnWorkflow) |
@@ -331,7 +331,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 ## Gap summary (unblocked, highest-risk first)
 
-Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test).
+Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via WAC_01 test; INV-063 incoming projection via consumer maintenance).
 Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
