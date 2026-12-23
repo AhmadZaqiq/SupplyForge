@@ -190,6 +190,50 @@ public sealed class GoodsReceiptIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INB_022_Integration_PartialReceiptsAcrossMultipleEvents_UntilLineComplete()
+    {
+        Guid warehouseId = Guid.NewGuid();
+        Guid poId = Guid.NewGuid();
+        Guid productId = Guid.NewGuid();
+        Guid locationId = Guid.NewGuid();
+
+        // Ordered 100; two separate receipt events of 10 then 90 complete the line.
+        _poLineQuery.AddMatched(poId, productId);
+        _poLineQuery.AddPoLine(poId, productId, 100m, 0m, 0m);
+
+        // Event 1: partial receipt of 10
+        Guid gr1 = await _service.CreateGoodsReceiptAsync(
+            new CreateGoodsReceiptCommand(
+                null, Guid.NewGuid(), null, null, DateTimeOffset.UtcNow.AddHours(-1),
+                warehouseId,
+                new List<GoodsReceiptLineInput> { new(poId, productId, 10m, "EA", locationId, 100m) }),
+            "key-gr-inb022-1");
+        await _service.PostGoodsReceiptAsync(gr1, "key-gr-post-inb022-1");
+
+        // Reflect accumulated received qty for the second event's tolerance check.
+        _poLineQuery.AddPoLine(poId, productId, 100m, 10m, 0m);
+
+        // Event 2: remainder 90 completes the line
+        Guid gr2 = await _service.CreateGoodsReceiptAsync(
+            new CreateGoodsReceiptCommand(
+                null, Guid.NewGuid(), null, null, DateTimeOffset.UtcNow.AddHours(-1),
+                warehouseId,
+                new List<GoodsReceiptLineInput> { new(poId, productId, 90m, "EA", locationId, 100m) }),
+            "key-gr-inb022-2");
+        await _service.PostGoodsReceiptAsync(gr2, "key-gr-post-inb022-2");
+
+        // Both events posted inventory
+        Assert.Equal(2, _inventoryReceipt.Posted.Count);
+        Assert.Equal(10m, _inventoryReceipt.Posted[0].Qty);
+        Assert.Equal(90m, _inventoryReceipt.Posted[1].Qty);
+
+        // PO received-qty deltas accumulate to the ordered 100
+        Assert.Equal(2, _poReceiptUpdate.Updated.Count);
+        Assert.Equal(10m, _poReceiptUpdate.Updated[0].ReceivedQtyDelta);
+        Assert.Equal(90m, _poReceiptUpdate.Updated[1].ReceivedQtyDelta);
+    }
+
+    [Fact]
     public async Task PRC_056_Integration_PostGoodsReceipt_OverTolerance_Rejected()
     {
         Guid warehouseId = Guid.NewGuid();
