@@ -61,7 +61,8 @@ public static class ReportingEndpoints
                 .ToListAsync(ct);
 
             return Results.Ok(rows);
-        });
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.AuditReadPolicy);
 
         return app;
     }
