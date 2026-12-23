@@ -141,7 +141,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PRC-055 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/ProcurementDomainTests.cs | Ordered/received/invoiced qty tracking |
 | PRC-056 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Over-receipt tolerance |
 | PRC-057 | IMPLEMENTED+TESTED | tests/Procurement.IntegrationTests/PurchaseOrderExpectedDateIntegrationTests.cs | Expected date history |
-| PRC-060 | MISSING | — | Promised vs actual dates for reporting |
+| PRC-060 | IMPLEMENTED+TESTED | tests/Reporting.IntegrationTests/PRC060PurchaseOrderComparisonTests.cs | Promised vs actual dates, qty, quoted vs invoiced price for reporting |
 
 ## Inbound (INB)
 
@@ -335,7 +335,7 @@ Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via W
 Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), PRC-060, INB-033, FUL-034, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FUL-034, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 

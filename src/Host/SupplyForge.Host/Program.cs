@@ -138,6 +138,7 @@ app.MapFulfillmentEndpoints();
 app.MapShippingEndpoints();
 app.MapFinanceEndpoints();
 app.MapApiKeyEndpoints();
+app.MapReportingEndpoints();
 
 // PLT-020 / PLT-ROLE-1 (A0-3 Step 3): seed the permission catalogue and the
 // system role bundles before serving traffic. Idempotent get-or-insert, so a

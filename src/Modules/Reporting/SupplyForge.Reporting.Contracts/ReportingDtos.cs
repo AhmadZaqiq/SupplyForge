@@ -61,3 +61,20 @@ public sealed record ExecutiveDashboardDto(
     Guid BranchId,
     decimal StockValue,
     int FailureCount);
+
+/// <summary>
+/// PRC-060: per-PO-line comparison of promised vs actual dates, quantities,
+/// and quoted vs invoiced price. Nullable fields are absent until the
+/// corresponding receipt/invoice events have been processed.
+/// </summary>
+public sealed record PurchaseOrderComparisonDto(
+    Guid PurchaseOrderId,
+    Guid ProductId,
+    Guid BranchId,
+    decimal OrderedQty,
+    decimal ReceivedQty,
+    decimal? InvoicedQty,
+    DateTimeOffset PromisedDate,
+    DateTimeOffset? ActualDate,
+    decimal QuotedPrice,
+    decimal? InvoicedPrice);

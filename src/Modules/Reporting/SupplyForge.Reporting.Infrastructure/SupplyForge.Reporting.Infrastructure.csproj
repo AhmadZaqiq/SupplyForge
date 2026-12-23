@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\PlatformCore\SupplyForge.PlatformCore.Contracts\SupplyForge.PlatformCore.Contracts.csproj" />
     <ProjectReference Include="../../../Shared/SupplyForge.Shared/SupplyForge.Shared.csproj" />
     <ProjectReference Include="../../Integrations/SupplyForge.Integrations.Infrastructure/SupplyForge.Integrations.Infrastructure.csproj" />
+    <ProjectReference Include="../../Inventory/SupplyForge.Inventory.Contracts/SupplyForge.Inventory.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>

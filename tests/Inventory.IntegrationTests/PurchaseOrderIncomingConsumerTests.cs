@@ -53,13 +53,13 @@ public sealed class PurchaseOrderIncomingConsumerTests : IAsyncLifetime
         new(Guid.NewGuid(), type, 1, DateTimeOffset.UtcNow, null, null, null, JsonSerializer.Serialize(payload));
 
     private static OutboxEventEnvelope SendEnvelope(
-        Guid poId, DateTimeOffset expectedDate, params (Guid ProductId, Guid WarehouseId, decimal Ordered, decimal Received)[] lines)
+        Guid poId, DateTimeOffset expectedDate, params (Guid ProductId, Guid WarehouseId, decimal Ordered, decimal Received, decimal UnitPrice)[] lines)
     {
         var dto = new PurchaseOrderSentV1(
             poId,
             "branch-1",
             expectedDate,
-            lines.Select(l => new PurchaseOrderLineV1(l.ProductId, l.WarehouseId, l.Ordered, l.Received)).ToList());
+            lines.Select(l => new PurchaseOrderLineV1(l.ProductId, l.WarehouseId, l.Ordered, l.Received, l.UnitPrice)).ToList());
         return Envelope("PurchaseOrderSent", dto);
     }
 
@@ -71,7 +71,7 @@ public sealed class PurchaseOrderIncomingConsumerTests : IAsyncLifetime
         var (p2, w2) = (Guid.NewGuid(), Guid.NewGuid());
         var expectedDate = DateTimeOffset.UtcNow.AddDays(7);
 
-        var envelope = SendEnvelope(poId, expectedDate, (p1, w1, 10m, 2m), (p2, w2, 5m, 2m));
+        var envelope = SendEnvelope(poId, expectedDate, (p1, w1, 10m, 2m, 100m), (p2, w2, 5m, 2m, 200m));
         var consumer = new PurchaseOrderSentConsumer(_db);
         await consumer.HandleAsync(envelope);
         await consumer.HandleAsync(envelope); // replay (at-least-once) must not duplicate
@@ -97,7 +97,7 @@ public sealed class PurchaseOrderIncomingConsumerTests : IAsyncLifetime
         var (p1, w1) = (Guid.NewGuid(), Guid.NewGuid());
         var (p2, w2) = (Guid.NewGuid(), Guid.NewGuid());
 
-        var envelope = SendEnvelope(poId, DateTimeOffset.UtcNow.AddDays(3), (p1, w1, 4m, 4m), (p2, w2, 6m, 1m));
+        var envelope = SendEnvelope(poId, DateTimeOffset.UtcNow.AddDays(3), (p1, w1, 4m, 4m, 100m), (p2, w2, 6m, 1m, 200m));
         await new PurchaseOrderSentConsumer(_db).HandleAsync(envelope);
 
         var rows = await _db.IncomingProjections
@@ -113,7 +113,7 @@ public sealed class PurchaseOrderIncomingConsumerTests : IAsyncLifetime
     public async Task INV_063_Cancelled_ClearsIncoming()
     {
         var poId = Guid.NewGuid();
-        var envelope = SendEnvelope(poId, DateTimeOffset.UtcNow.AddDays(5), (Guid.NewGuid(), Guid.NewGuid(), 10m, 0m));
+        var envelope = SendEnvelope(poId, DateTimeOffset.UtcNow.AddDays(5), (Guid.NewGuid(), Guid.NewGuid(), 10m, 0m, 100m));
         await new PurchaseOrderSentConsumer(_db).HandleAsync(envelope);
         Assert.Equal(1, await _db.IncomingProjections.CountAsync(p => p.ExpectedDeliveryId == poId));
 
@@ -130,7 +130,7 @@ public sealed class PurchaseOrderIncomingConsumerTests : IAsyncLifetime
         var original = DateTimeOffset.UtcNow.AddDays(5);
         var revised = original.AddDays(10);
 
-        var send = SendEnvelope(poId, original, (Guid.NewGuid(), Guid.NewGuid(), 10m, 0m));
+        var send = SendEnvelope(poId, original, (Guid.NewGuid(), Guid.NewGuid(), 10m, 0m, 100m));
         await new PurchaseOrderSentConsumer(_db).HandleAsync(send);
         Assert.Equal(original, (await _db.IncomingProjections.SingleAsync(p => p.ExpectedDeliveryId == poId)).ExpectedDate);
 

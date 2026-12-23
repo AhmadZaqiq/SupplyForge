@@ -242,6 +242,7 @@ public sealed class PurchaseOrderService
                     destinationWarehouseId = l.DestinationWarehouseId,
                     orderedQty = l.OrderedQty,
                     receivedQty = l.ReceivedQty,
+                    unitPrice = l.Price,
                 })
                 .ToList(),
         });

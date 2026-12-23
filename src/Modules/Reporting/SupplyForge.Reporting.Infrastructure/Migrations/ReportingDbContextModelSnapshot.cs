@@ -69,6 +69,52 @@ namespace SupplyForge.Reporting.Infrastructure.Migrations
                     b.ToTable("InvoiceGenerationSummary", "reporting");
                 });
 
+            modelBuilder.Entity("SupplyForge.Reporting.Domain.PurchaseOrderComparison", b =>
+                {
+                    b.Property<Guid>("PurchaseOrderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ActualDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("InvoicedPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal?>("InvoicedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("OrderedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTimeOffset>("PromisedDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal>("QuotedPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("ReceivedQty")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("PurchaseOrderId", "ProductId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("ProductId");
+
+                    b.ToTable("PurchaseOrderComparison", "reporting");
+                });
+
             modelBuilder.Entity("SupplyForge.Reporting.Domain.ReportMetadata", b =>
                 {
                     b.Property<string>("ReportName")

@@ -131,8 +131,15 @@ public static class ServiceCollectionExtensions
                     "__EFMigrationsHistory",
                     SupplyForge.Fulfillment.Infrastructure.Data.FulfillmentDbContext.Schema)));
 
-        services.AddScoped<PlatformSharedServices>();
-        // PLT-041/PLT-045: branch-scoped audit search (service layer only;
+        // B3: Reporting module DbContext (read model, event-only). Same single
+        // connection, per-module schema history table (ADR-003).
+        services.AddDbContext<SupplyForge.Reporting.Infrastructure.Data.ReportingDbContext>(options =>
+            options.UseSqlServer(connectionString, sql =>
+                sql.MigrationsHistoryTable(
+                    "__EFMigrationsHistory",
+                    SupplyForge.Reporting.Infrastructure.Data.ReportingDbContext.Schema)));
+
+        services.AddScoped<PlatformSharedServices>();        // PLT-041/PLT-045: branch-scoped audit search (service layer only;
         // HTTP exposure is a separate, later step).
         services.AddScoped<IAuditQuery, AuditQueryService>();
         services.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
@@ -436,6 +443,9 @@ public static class ServiceCollectionExtensions
             SupplyForge.Inventory.Infrastructure.Consumers.PurchaseOrderCancelledConsumer>();
         services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
             SupplyForge.Inventory.Infrastructure.Consumers.PurchaseOrderExpectedDateRevisedConsumer>();
+        // PRC-060: PO promised-vs-actual reporting comparison (dates, qty, quoted vs invoiced price).
+        services.AddScoped<SupplyForge.Integrations.Infrastructure.Outbox.IOutboxConsumer,
+            SupplyForge.Reporting.Infrastructure.Consumers.PurchaseOrderComparisonConsumer>();
         // A1-5 MD-042: real location deactivation guard (Inventory checks StockBalance).
         services.AddScoped<SupplyForge.MasterData.Contracts.Location.ILocationDeactivationGuard,
             SupplyForge.Inventory.Infrastructure.Location.LocationDeactivationGuard>();

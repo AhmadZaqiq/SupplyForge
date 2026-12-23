@@ -20,7 +20,8 @@ public sealed record PurchaseOrderLineV1(
     Guid ProductId,
     Guid DestinationWarehouseId,
     decimal OrderedQty,
-    decimal ReceivedQty);
+    decimal ReceivedQty,
+    decimal UnitPrice);
 
 /// <summary>
 /// Outbox payload published by Procurement when a Purchase Order is cancelled
