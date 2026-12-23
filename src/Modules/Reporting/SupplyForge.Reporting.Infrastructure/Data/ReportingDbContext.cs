@@ -22,6 +22,7 @@ public class ReportingDbContext : DbContext
     public DbSet<ReportMetadata> ReportMetadata => Set<ReportMetadata>();
     public DbSet<InvoiceGenerationSummary> InvoiceGenerationSummaries => Set<InvoiceGenerationSummary>();
     public DbSet<ExecutiveDashboard> ExecutiveDashboards => Set<ExecutiveDashboard>();
+    public DbSet<PurchaseOrderComparison> PurchaseOrderComparisons => Set<PurchaseOrderComparison>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -80,6 +81,22 @@ public class ReportingDbContext : DbContext
             e.HasKey(x => x.BranchId);
             e.Property(x => x.StockValue).HasPrecision(18, 4).IsRequired();
             e.Property(x => x.FailureCount).IsRequired();
+        });
+
+        modelBuilder.Entity<PurchaseOrderComparison>(e =>
+        {
+            e.ToTable("PurchaseOrderComparison");
+            e.HasKey(x => new { x.PurchaseOrderId, x.ProductId });
+            e.Property(x => x.BranchId).IsRequired();
+            e.Property(x => x.OrderedQty).HasPrecision(18, 4).IsRequired();
+            e.Property(x => x.ReceivedQty).HasPrecision(18, 4).IsRequired();
+            e.Property(x => x.InvoicedQty).HasPrecision(18, 4);
+            e.Property(x => x.PromisedDate).IsRequired();
+            e.Property(x => x.ActualDate);
+            e.Property(x => x.QuotedPrice).HasPrecision(18, 4).IsRequired();
+            e.Property(x => x.InvoicedPrice).HasPrecision(18, 4);
+            e.HasIndex(x => x.ProductId);
+            e.HasIndex(x => x.BranchId);
         });
     }
 }

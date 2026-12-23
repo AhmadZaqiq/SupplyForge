@@ -168,4 +168,11 @@ public static class ApiRoutes
         /// <summary>OUT-03 / PLT-040: manual dead-letter retry API (E2).</summary>
         public const string Retry = V1 + "/integrations/outbox/{id:guid}/retry";
     }
+
+    /// <summary>PRC-060 / B3 Reporting: PO promised-vs-actual comparison data.</summary>
+    public static class Reporting
+    {
+        /// <summary>PRC-060: list PO promised-vs-actual comparison rows.</summary>
+        public const string PurchaseOrderComparison = V1 + "/reporting/purchase-order-comparison";
+    }
 }

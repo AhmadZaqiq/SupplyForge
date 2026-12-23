@@ -51,3 +51,23 @@ public class ExecutiveDashboard
     public decimal StockValue { get; set; }
     public int FailureCount { get; set; }
 }
+
+/// <summary>
+/// PRC-060: per-PO-line comparison of promised vs actual dates, quantities,
+/// and quoted vs invoiced price. Populated from PurchaseOrderSent events;
+/// actual date and invoiced price/qty are updated by subsequent receipt and
+/// invoice events (nullable until those events arrive).
+/// </summary>
+public class PurchaseOrderComparison
+{
+    public Guid PurchaseOrderId { get; set; }
+    public Guid ProductId { get; set; }
+    public Guid BranchId { get; set; }
+    public decimal OrderedQty { get; set; }
+    public decimal ReceivedQty { get; set; }
+    public decimal? InvoicedQty { get; set; }
+    public DateTimeOffset PromisedDate { get; set; }
+    public DateTimeOffset? ActualDate { get; set; }
+    public decimal QuotedPrice { get; set; }
+    public decimal? InvoicedPrice { get; set; }
+}
