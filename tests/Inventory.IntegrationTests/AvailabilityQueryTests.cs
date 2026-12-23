@@ -433,6 +433,87 @@ public sealed class AvailabilityQueryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_002_Available_SubtractsReserved_NoDoubleCount()
+    {
+        // Arrange - INV-002: Available = eligible_on_hand - unpicked_reserved -
+        // blocked_in_eligible, with the double-count rule (blocked-in-Storage
+        // excluded once from eligible, NOT re-subtracted; a unit under an active
+        // reservation cannot satisfy another). Storage 100 on-hand / 30 reserved
+        // (eligible), blocked Storage 20 (excluded once from eligible), Returns
+        // 10 (not eligible). Expected: eligible 100, reserved 30, available 70,
+        // blocked 30 (20 blocked Storage + 10 Returns), on-hand 130.
+        var blockedLocationId = Guid.NewGuid();
+        await using (var md = new MasterDataDbContext(ThrowawayDatabase.MasterData(_dbName), SystemBranchScope.Create()))
+        {
+            md.StorageLocations.Add(new StorageLocation
+            {
+                Id = blockedLocationId,
+                Code = "LOC-BLOCKED-INV002",
+                Name = "Blocked Storage INV-002",
+                Type = "Storage",
+                WarehouseId = _warehouse1Id,
+                IsActive = true,
+                IsBlocked = true,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await md.SaveChangesAsync();
+        }
+
+        var (initScope, _, initInventoryDb) = CreateSystemScope();
+        try
+        {
+            initInventoryDb.StockBalances.AddRange(
+                new StockBalance
+                {
+                    ProductId = _productId,
+                    WarehouseId = _warehouse1Id,
+                    LocationId = _locationStorageId,
+                    OnHand = 100m,
+                    Reserved = 30m,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new StockBalance
+                {
+                    ProductId = _productId,
+                    WarehouseId = _warehouse1Id,
+                    LocationId = blockedLocationId,
+                    OnHand = 20m,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new StockBalance
+                {
+                    ProductId = _productId,
+                    WarehouseId = _warehouse1Id,
+                    LocationId = _locationReturnsId,
+                    OnHand = 10m,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            await initInventoryDb.SaveChangesAsync();
+        }
+        finally
+        {
+            initScope.Dispose();
+        }
+
+        // Act
+        var (scope, service, _) = CreateSystemScope();
+        try
+        {
+            var result = await service.GetAvailabilityAsync(_productId, _warehouse1Id);
+
+            // Assert - INV-002 formula with reserved > 0 and the double-count rule.
+            Assert.Equal(130m, result.OnHand);   // 100 eligible Storage + 20 blocked Storage + 10 Returns
+            Assert.Equal(70m, result.Available); // 100 eligible - 30 reserved; blocked 20 NOT re-subtracted
+            Assert.Equal(30m, result.Reserved);  // unpicked reserved on eligible Storage
+            Assert.Equal(30m, result.Blocked);   // 20 blocked Storage + 10 Returns (not double-subtracted)
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task INV_100_Availability_InTransit()
     {
         // Arrange - transfer in transit to this warehouse
