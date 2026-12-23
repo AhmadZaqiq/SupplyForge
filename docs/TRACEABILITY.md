@@ -79,7 +79,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | ID | Status | Evidence | Notes |
 |---|---|---|---|
 | INV-001 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Stock per product/warehouse/location |
-| INV-002 | IMPLEMENTED-NO-TEST | README.md §Quantity terms | Quantity definitions documented; no ID test |
+| INV-002 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs (INV_002_Available_SubtractsReserved_NoDoubleCount PR #21; INV_100_AllBuckets/BlockedStorageLocation/InTransit; INV_003_StagingAndReceiving) | Quantity terms: available = eligible_on_hand - unpicked_reserved - blocked_in_eligible, double-count rule, exclusions |
 | INV-003 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs:324 | Staging/Receiving/Quarantine/Returns on-hand but not available |
 | INV-004 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs:462 | Negative-stock available>=0 reserved-stock guard rejection |
 | INV-010 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Immutable StockMovement entries |
@@ -195,7 +195,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | SAL-041 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Confirm requests reservation |
 | SAL-042 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Short line: backorder/cancel line |
 | SAL-044 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Warehouse selection |
-| SAL-050 | IMPLEMENTED-NO-TEST | tests/Sales.IntegrationTests/SalesOrderIntegrationTests.cs | No SAL_050 test method; file tests SAL-030 (create draft) but not draft line changes. |
+| SAL-050 | BLOCKED | — | Needs owner business-rule decision: are confirmed-but-unpicked SO lines editable, and must reservations adjust? Current impl guards line edits to Draft (Status != Draft) and reserves only on Confirm, so "before picking line changes adjust reservations" can't be implemented without the decision. |
 | SAL-051 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | After picking: warehouse confirmation |
 | SAL-052 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Cancel releases reservations |
 | SAL-060 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Atomic credit reservation at commit |
@@ -309,12 +309,12 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 |---|---|---|---|
 | NFR-001 | IMPLEMENTED+TESTED | B4-2/B4-6 on main; .env gitignored; secrets scan clean | TLS; secrets not in repo |
 | NFR-002 | IMPLEMENTED+TESTED | tests/*HttpAuthMatrixTests.cs, RateLimitHttpTests.cs | Validation, object auth, rate limits |
-| NFR-003 | IMPLEMENTED-NO-TEST | src/Modules/Integrations (encrypted credentials) | Encrypted integration secrets; logs redacted |
+| NFR-003 | IMPLEMENTED (verified by design) | No persisted integration secrets (Fake email; JWT/SQL conn string from env/secret-store — ServiceCollectionExtensions.cs:192-210); no secret logging (password-reset token emailed, not logged) | Encrypted integration secrets; logs redacted — vacuous by design; any future integration secret must be encrypted + logs redacted |
 | NFR-010 | IMPLEMENTED+TESTED | Outbox/idempotency tests (IDEM-*) | Transactions incl. outbox |
 | NFR-011 | IMPLEMENTED+TESTED | tests/Finance.IntegrationTests/InvoiceGenerationIntegrationTests.cs | No double invoice per dispatch |
 | NFR-012 | IMPLEMENTED+TESTED | Migration CHECK constraints (from-scratch apply test) | DB-constrained invariants |
 | NFR-013 | IMPLEMENTED+TESTED | tests/…ThrowawayDatabaseCleanupTests.cs (NFR_050_AllMigrations_ApplyFromScratch) | Versioned migrations |
-| NFR-023 | IMPLEMENTED-NO-TEST | Paginated list endpoints exist | Paginated lists, indexes |
+| NFR-023 | IMPLEMENTED+TESTED | PR #18/#19/#20 (Finance/Fulfillment/Shipping/Outbox/Notifications pagination); NFR_023_*.cs tests; ArchitectureTests PLT_043 | Paginated lists (offset, default20/max100, ORDER BY + Id, PagedResult envelope, 400 validation_failed) + indexes (existing HasIndex coverage) |
 | NFR-030 | IMPLEMENTED+TESTED | B4-3 /health + /health/ready on main | Health endpoints |
 | NFR-031 | MISSING | — | Structured logs with correlation id/user/branch |
 | NFR-032 | IMPLEMENTED+TESTED | IDEM/idempotent handler tests | Idempotent background jobs |
