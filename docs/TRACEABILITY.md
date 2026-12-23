@@ -50,7 +50,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-071 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Background jobs |
 | PLT-072 | MISSING | — | Optimistic concurrency on editable docs |
 | PLT-073 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/SqlServerIntegrationTests.cs | Document numbering |
-| PLT-074 | IMPLEMENTED-NO-TEST | CorrelationAndProblemDetailsMiddleware | Consistent errors: machine code + correlation id on ProblemDetails (500 + Kestrel client errors); endpoint-level codes (validation_failed etc.) pre-existing |
+| PLT-074 | IMPLEMENTED+TESTED | tests/PlatformCore.UnitTests/CorrelationMiddlewareContractTests.cs | Consistent errors: machine code + correlation id on ProblemDetails (500 + Kestrel client errors); endpoint-level codes (validation_failed etc.) pre-existing |
 | PLT-075 | IMPLEMENTED+TESTED | tests/MasterData.IntegrationTests/PartnersAndSharedMasterTests.cs | Deactivate, not hard-delete |
 | PLT-076 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/AuditQueryTests.cs | Paginated lists, versioned API |
 
@@ -316,7 +316,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | NFR-013 | IMPLEMENTED+TESTED | tests/…ThrowawayDatabaseCleanupTests.cs (NFR_050_AllMigrations_ApplyFromScratch) | Versioned migrations |
 | NFR-023 | IMPLEMENTED+TESTED | PR #18/#19/#20 (Finance/Fulfillment/Shipping/Outbox/Notifications pagination); NFR_023_*.cs tests; ArchitectureTests PLT_043 | Paginated lists (offset, default20/max100, ORDER BY + Id, PagedResult envelope, 400 validation_failed) + indexes (existing HasIndex coverage) |
 | NFR-030 | IMPLEMENTED+TESTED | B4-3 /health + /health/ready on main | Health endpoints |
-| NFR-031 | IMPLEMENTED-NO-TEST | CorrelationAndProblemDetailsMiddleware | Structured logs enriched with correlation id (BeginScope) + user + branch on unhandled exceptions |
+| NFR-031 | IMPLEMENTED+TESTED | tests/PlatformCore.UnitTests/CorrelationMiddlewareContractTests.cs | Structured logs enriched with correlation id (BeginScope) + user + branch on unhandled exceptions |
 | NFR-032 | IMPLEMENTED+TESTED | IDEM/idempotent handler tests | Idempotent background jobs |
 | NFR-040 | IMPLEMENTED+TESTED | tests/ArchitectureTests 22/22 in CI | Architecture tests in CI |
 | NFR-041 | IMPLEMENTED+TESTED | Unit + integration tests per module | Tests per module |
@@ -335,7 +335,7 @@ Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via W
 Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, PLT-074, MD-003 (undecided→BLOCKED), PRC-060, INB-022, INB-033, FUL-034, FIN-024, NFR-031, NFR-052, SAL-050, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), PRC-060, INB-033, FUL-034, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 
