@@ -233,6 +233,7 @@ public sealed class GoodsReceiptIntegrationTests : IAsyncLifetime
         Assert.Equal(90m, _poReceiptUpdate.Updated[1].ReceivedQtyDelta);
     }
 
+    [Fact]
     public async Task PRC_056_Integration_PostGoodsReceipt_OverTolerance_Rejected()
     {
         Guid warehouseId = Guid.NewGuid();
