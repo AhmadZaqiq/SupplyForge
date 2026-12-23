@@ -156,7 +156,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INB-011 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Unmatched delivery |
 | INB-020 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR per PO line |
 | INB-021 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR statuses |
-| INB-022 | MISSING | — | Partial receipts across events |
+| INB-022 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs | Partial receipts across multiple events until PO line complete |
 | INB-023 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Over-receive blocked |
 | INB-024 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Receipt destinations |
 | INB-025 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR commit TXN + outbox |
