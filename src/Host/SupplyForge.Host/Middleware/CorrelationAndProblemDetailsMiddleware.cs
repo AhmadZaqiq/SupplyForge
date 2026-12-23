@@ -31,6 +31,11 @@ public sealed class CorrelationAndProblemDetailsMiddleware
         context.Response.Headers[CorrelationHeader] = correlationId;
         context.Items["CorrelationId"] = correlationId;
 
+        using var scope = _logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["CorrelationId"] = correlationId,
+        });
+
         try
         {
             await _next(context);
@@ -60,7 +65,9 @@ public sealed class CorrelationAndProblemDetailsMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unhandled exception correlation={CorrelationId}", correlationId);
+            var currentUser = context.RequestServices.GetService(typeof(SupplyForge.PlatformCore.Contracts.Security.ICurrentUser)) as SupplyForge.PlatformCore.Contracts.Security.ICurrentUser;
+            var branchScope = context.RequestServices.GetService(typeof(SupplyForge.PlatformCore.Contracts.Security.ICurrentBranchScope)) as SupplyForge.PlatformCore.Contracts.Security.ICurrentBranchScope;
+            _logger.LogError(ex, "Unhandled exception correlation={CorrelationId} user={UserId} branch={BranchIds}", correlationId, currentUser?.UserId, branchScope?.BranchIds);
 
             if (context.Response.HasStarted)
             {

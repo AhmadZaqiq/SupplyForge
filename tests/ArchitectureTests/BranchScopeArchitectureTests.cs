@@ -232,6 +232,12 @@ public class BranchScopeArchitectureTests
             if (relPath.EndsWith("SupplyForge.Shipping.Infrastructure/Data/ShippingDbContext.cs"))
                 continue;
 
+            // CorrelationAndProblemDetailsMiddleware (Host) reads ICurrentBranchScope
+            // only to enrich unhandled-exception log lines (NFR-031); not a
+            // business branch check. Exempt it.
+            if (relPath.EndsWith("Host/Middleware/CorrelationAndProblemDetailsMiddleware.cs"))
+                continue;
+
             var text = File.ReadAllText(csFile);
             foreach (var pattern in scopeFlagPatterns)
             {

@@ -316,7 +316,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | NFR-013 | IMPLEMENTED+TESTED | tests/…ThrowawayDatabaseCleanupTests.cs (NFR_050_AllMigrations_ApplyFromScratch) | Versioned migrations |
 | NFR-023 | IMPLEMENTED+TESTED | PR #18/#19/#20 (Finance/Fulfillment/Shipping/Outbox/Notifications pagination); NFR_023_*.cs tests; ArchitectureTests PLT_043 | Paginated lists (offset, default20/max100, ORDER BY + Id, PagedResult envelope, 400 validation_failed) + indexes (existing HasIndex coverage) |
 | NFR-030 | IMPLEMENTED+TESTED | B4-3 /health + /health/ready on main | Health endpoints |
-| NFR-031 | MISSING | — | Structured logs with correlation id/user/branch |
+| NFR-031 | IMPLEMENTED-NO-TEST | CorrelationAndProblemDetailsMiddleware | Structured logs enriched with correlation id (BeginScope) + user + branch on unhandled exceptions |
 | NFR-032 | IMPLEMENTED+TESTED | IDEM/idempotent handler tests | Idempotent background jobs |
 | NFR-040 | IMPLEMENTED+TESTED | tests/ArchitectureTests 22/22 in CI | Architecture tests in CI |
 | NFR-041 | IMPLEMENTED+TESTED | Unit + integration tests per module | Tests per module |
