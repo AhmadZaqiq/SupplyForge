@@ -53,6 +53,7 @@ public sealed class CorrelationAndProblemDetailsMiddleware
                 Status = ex.StatusCode,
                 Title = ex.Message,
                 Type = "https://httpstatuses.com/" + ex.StatusCode,
+                Extensions = { ["correlationId"] = correlationId, ["code"] = StatusCodeToCode(ex.StatusCode) },
             };
 
             await context.Response.WriteAsync(JsonSerializer.Serialize(clientProblem));
@@ -74,10 +75,22 @@ public sealed class CorrelationAndProblemDetailsMiddleware
                 Status = StatusCodes.Status500InternalServerError,
                 Title = "An unexpected error occurred.",
                 Type = "https://httpstatuses.com/500",
-                Extensions = { ["correlationId"] = correlationId },
+                Extensions = { ["correlationId"] = correlationId, ["code"] = "internal_error" },
             };
 
             await context.Response.WriteAsync(JsonSerializer.Serialize(problem));
         }
     }
+
+    private static string StatusCodeToCode(int statusCode) => statusCode switch
+    {
+        StatusCodes.Status400BadRequest => "bad_request",
+        StatusCodes.Status401Unauthorized => "unauthorized",
+        StatusCodes.Status403Forbidden => "forbidden",
+        StatusCodes.Status404NotFound => "not_found",
+        StatusCodes.Status409Conflict => "conflict",
+        StatusCodes.Status413RequestEntityTooLarge => "request_too_large",
+        StatusCodes.Status422UnprocessableEntity => "validation_failed",
+        _ => "client_error",
+    };
 }
