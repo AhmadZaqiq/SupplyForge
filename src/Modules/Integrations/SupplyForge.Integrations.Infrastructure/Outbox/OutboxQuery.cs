@@ -24,17 +24,26 @@ public sealed class OutboxQuery : IOutboxQuery
         _db = db;
     }
 
-    public async Task<IReadOnlyList<OutboxMessageDto>> GetDeadLetterAsync(
-        int limit, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<OutboxMessageDto>> GetDeadLetterAsync(
+        int page, int pageSize, CancellationToken cancellationToken = default)
     {
-        var safeLimit = Math.Clamp(limit, 0, MaxLimit);
+        if (!Paging.IsValid(page, pageSize))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize), pageSize,
+                $"pageSize must be between 1 and {Paging.MaxPageSize}.");
+        }
 
-        return await _db.OutboxMessages
+        var query = _db.OutboxMessages
             .AsNoTracking()
-            .Where(x => x.Status == "DeadLetter")
+            .Where(x => x.Status == "DeadLetter");
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await query
             .OrderByDescending(x => x.OccurredAt)
             .ThenBy(x => x.Id)
-            .Take(safeLimit)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .Select(x => new OutboxMessageDto(
                 x.Id,
                 x.EventType,
@@ -47,6 +56,8 @@ public sealed class OutboxQuery : IOutboxQuery
                 x.Status,
                 x.NextAttemptAt))
             .ToListAsync(cancellationToken);
+
+        return new PagedResult<OutboxMessageDto>(items, totalCount, page, pageSize);
     }
 
     public async Task<(string EventType, string? BranchId)?> GetOutboxMessageMetadataAsync(

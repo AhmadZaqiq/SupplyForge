@@ -288,7 +288,7 @@ public sealed class NotificationDeliveryHttpTests : IAsyncLifetime
         var read = await GetWithBearerAsync("/api/v1/notifications", token);
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         using var doc = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
-        var item = doc.RootElement.EnumerateArray()
+        var item = doc.RootElement.GetProperty("items").EnumerateArray()
             .FirstOrDefault(x => x.GetProperty("id").GetGuid() == id);
         return item.ValueKind == JsonValueKind.Undefined ? item : item.Clone();
     }

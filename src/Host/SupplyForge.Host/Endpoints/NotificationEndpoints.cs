@@ -51,11 +51,20 @@ public static class NotificationEndpoints
         app.MapGet(ApiRoutes.Notifications.Mine, async (
             HttpContext http,
             INotificationStore store,
-            CancellationToken ct) =>
+            int page = Paging.DefaultPage,
+            int pageSize = Paging.DefaultPageSize,
+            CancellationToken ct = default) =>
         {
             // ADR-008 read API (A0): the signed-in user reads broadcast plus
-            // own notifications; bounded list, paging with the ADR-006 full
-            // surface later.
+            // own notifications, paginated (ADR-006 §3).
+            if (!Paging.IsValid(page, pageSize))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "validation_failed",
+                    extensions: new Dictionary<string, object?> { ["code"] = "validation_failed" });
+            }
+
             if (!PrincipalSubject.TryGetUserId(http.User, out var subjectId))
             {
                 // Unreachable through the perm: policy (it denies an
@@ -64,8 +73,8 @@ public static class NotificationEndpoints
                 return Results.Forbid();
             }
 
-            var items = await store.ListVisibleToUserAsync(subjectId, limit: 50, ct);
-            return Results.Ok(items);
+            var result = await store.ListVisibleToUserAsync(subjectId, page, pageSize, ct);
+            return Results.Ok(result);
         })
         // PLT-022: explicit perm:* policy — real check via IPermissionResolver (Step 2).
         .RequireAuthorization(SupplyForgeAuthorization.NotificationReadPolicy);

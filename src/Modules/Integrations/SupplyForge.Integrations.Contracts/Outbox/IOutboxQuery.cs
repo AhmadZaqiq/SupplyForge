@@ -9,12 +9,14 @@ namespace SupplyForge.Integrations.Contracts.Outbox;
 public interface IOutboxQuery
 {
     /// <summary>
-    /// Returns dead-lettered outbox messages, newest first, bounded by
-    /// <paramref name="limit"/> (default 50, strictly capped at 100).
-    /// The DTO deliberately excludes <c>PayloadJson</c> and <c>LastError</c>
+    /// Returns dead-lettered outbox messages, newest first, paginated
+    /// (ADR-006 §3): 1-based <paramref name="page"/>, <paramref name="pageSize"/>
+    /// (default 20, max 100). Returns the page plus the pre-paging total. The
+    /// DTO deliberately excludes <c>PayloadJson</c> and <c>LastError</c>
     /// (OUT-04 / PLT-044: sensitive data never exposed through the read API).
     /// </summary>
-    Task<IReadOnlyList<OutboxMessageDto>> GetDeadLetterAsync(int limit, CancellationToken cancellationToken = default);
+    Task<PagedResult<OutboxMessageDto>> GetDeadLetterAsync(
+        int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Retrieves minimal metadata (EventType, BranchId) for an outbox message by ID,

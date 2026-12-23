@@ -19,10 +19,12 @@ public interface INotificationStore
     /// <summary>
     /// ADR-008 in-app read API (A0): notifications visible to a user —
     /// broadcast rows (<c>UserId</c> null) plus rows addressed to them —
-    /// newest first and bounded by <paramref name="limit"/>.
+    /// newest first, paginated (ADR-006 §3): 1-based <paramref name="page"/>,
+    /// <paramref name="pageSize"/> (default 20, max 100). Returns the page
+    /// plus the pre-paging total.
     /// </summary>
-    Task<IReadOnlyList<NotificationItem>> ListVisibleToUserAsync(
-        Guid userId, int limit, CancellationToken cancellationToken = default);
+    Task<PagedResult<NotificationItem>> ListVisibleToUserAsync(
+        Guid userId, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// PLT-052 duplicate-processing guard: atomically claim the right to run

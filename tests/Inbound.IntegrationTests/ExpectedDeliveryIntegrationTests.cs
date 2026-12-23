@@ -264,9 +264,9 @@ internal sealed class FakeNotificationStore : INotificationStore
     public Task MarkReadAsync(Guid notificationId, string userId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    public Task<IReadOnlyList<NotificationItem>> ListVisibleToUserAsync(
-        Guid userId, int limit, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<NotificationItem>>(Array.Empty<NotificationItem>());
+    public Task<PagedResult<NotificationItem>> ListVisibleToUserAsync(
+        Guid userId, int page, int pageSize, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new PagedResult<NotificationItem>(Array.Empty<NotificationItem>(), 0, page, pageSize));
 
     public Task<bool> TryClaimDeliveryAttemptAsync(
         Guid notificationId, int expectedAttempts, DateTimeOffset leaseUntil,
