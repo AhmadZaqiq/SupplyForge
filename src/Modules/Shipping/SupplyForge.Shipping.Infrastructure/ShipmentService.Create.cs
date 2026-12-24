@@ -121,6 +121,13 @@ public sealed partial class ShipmentService
         {
             await _db.SaveChangesAsync(ct);
         }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
             // Insert-or-get (Finance PART 0 pattern): a concurrent delivery

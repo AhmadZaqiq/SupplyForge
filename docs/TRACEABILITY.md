@@ -48,7 +48,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-052 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/NotificationDeliveryHttpTests.cs | Async retry, failures visible |
 | PLT-070 | IMPLEMENTED+TESTED | IdempotencyRetentionIntegrationTests + Sales/Finance/Fulfillment idempotency tests | IDEM-01: stock-movement/money/payment/dispatch/invoice/posting-transition commands accept idempotency keys (all categories); replay is a no-op |
 | PLT-071 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Background jobs |
-| PLT-072 | MISSING | — | Optimistic concurrency on editable docs |
+| PLT-072 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesOrderIntegrationTests.cs + tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs + tests/Shipping.IntegrationTests/ShipmentLifecycleIntegrationTests.cs | DbUpdateConcurrencyException → InvalidOperationException (409) on SalesOrderService/FulfillmentService/ShipmentService SaveChangesAsync |
 | PLT-073 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/SqlServerIntegrationTests.cs | Document numbering |
 | PLT-074 | IMPLEMENTED+TESTED | tests/PlatformCore.UnitTests/CorrelationMiddlewareContractTests.cs | Consistent errors: machine code + correlation id on ProblemDetails (500 + Kestrel client errors); endpoint-level codes (validation_failed etc.) pre-existing |
 | PLT-075 | IMPLEMENTED+TESTED | tests/MasterData.IntegrationTests/PartnersAndSharedMasterTests.cs | Deactivate, not hard-delete |

@@ -375,4 +375,67 @@ public sealed class SalesOrderIntegrationTests : IAsyncLifetime
             return Task.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task PLT_072_SalesOrder_ConcurrentUpdate_TranslatesToInvalidOperationException()
+    {
+        await using var db = NewDb(SystemBranchScope.Create());
+        await db.Database.MigrateAsync();
+
+        var branch = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+        var product = Guid.NewGuid();
+        var tax = Guid.NewGuid();
+
+        var throwing = new ConcurrencyThrowingSalesContext(
+            ThrowawayDatabase.Sales(_dbName), new TestScope(branch), throwCount: 1);
+
+        var service = new SalesOrderService(
+            throwing,
+            new TestUser(Guid.NewGuid()),
+            new RealIdempotencyStore(),
+            new FakeProductQuery(),
+            new FakeTaxRateQuery(),
+            new FakeCustomerQuery(),
+            new TestBranchGuard(new TestScope(branch)),
+            new FakeAuditWriter(),
+            new FakeSessionFactory(),
+            new FakeReserveCredit(),
+            new FakeReleaseCredit(),
+            new FakeSequenceService());
+
+        var command = new CreateSalesOrderCommand(
+            branch, customer, null, null, "Net 30", null, "n",
+            new[] { new SalesOrderLineInput(product, 2m, "ea", 0m, tax) });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateDraftAsync(command, "plt-072-sales"));
+
+        Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
+        Assert.Contains("concurrency conflict", ex.Message);
+
+        await throwing.DisposeAsync();
+    }
+
+    private sealed class ConcurrencyThrowingSalesContext : SalesDbContext
+    {
+        private int _remaining;
+        public ConcurrencyThrowingSalesContext(
+            DbContextOptions<SalesDbContext> options,
+            ICurrentBranchScope scope,
+            int throwCount)
+            : base(options, scope)
+        {
+            _remaining = throwCount;
+        }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (_remaining-- > 0)
+            {
+                throw new DbUpdateConcurrencyException("simulated concurrency conflict");
+            }
+            return base.SaveChangesAsync(cancellationToken);
+        }
+    }
 }

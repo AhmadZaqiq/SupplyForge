@@ -60,7 +60,17 @@ public sealed partial class ShipmentService
             shipment.ExpectedDeliveryDate = expectedDeliveryDate;
         }
         shipment.UpdatedAt = _clock.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await AuditAsync("ShipmentTrackingSet", shipment, shipment.TrackingNumber, ct);
         await _idempotency.CompleteAsync(key, null, ct);
         await session.CommitAsync(ct);
@@ -138,6 +148,12 @@ public sealed partial class ShipmentService
         try
         {
             await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
@@ -236,7 +252,17 @@ public sealed partial class ShipmentService
         shipment.NextRetryDate = null;
         shipment.ExceptionReason = null;
         shipment.UpdatedAt = _clock.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await AuditAsync("ShipmentDelivered", shipment, proofReference, ct);
 
         await AdvanceSalesOrderDeliveredIfAllDeliveredAsync(shipment, ct);
@@ -306,7 +332,17 @@ public sealed partial class ShipmentService
             shipment.NextRetryDate = retryDate;
         }
         shipment.UpdatedAt = _clock.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await AuditAsync(
             markedReturned ? "ShipmentReturned" : "ShipmentDeliveryFailed", shipment, reason, ct);
         await _idempotency.CompleteAsync(key, null, ct);
@@ -356,7 +392,17 @@ public sealed partial class ShipmentService
         shipment.Status = ShipmentStatus.Cancelled;
         shipment.CancelReason = Normalize(reason);
         shipment.UpdatedAt = _clock.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await AuditAsync("ShipmentCancelled", shipment, shipment.CancelReason, ct);
         await _idempotency.CompleteAsync(key, null, ct);
         await session.CommitAsync(ct);

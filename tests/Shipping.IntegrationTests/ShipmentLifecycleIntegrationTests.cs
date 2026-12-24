@@ -381,4 +381,53 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
         Assert.Equal(1, flagged);
         Assert.Equal(ShipmentStatus.Exception, (await ReloadAsync(shipmentId)).Status);
     }
+
+    [Fact]
+    public async Task PLT_072_Shipment_ConcurrentTracking_TranslatesToInvalidOperationException()
+    {
+        var service = BuildService();
+        var shipmentId = await CreateShipmentAsync(service);
+
+        var throwing = new ConcurrencyThrowingShippingContext(
+            ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchA), throwCount: 1);
+
+        var svc = new ShipmentService(
+            throwing,
+            new TestBranchGuard(new TestScope(BranchA)),
+            new TestCurrentUser(),
+            new TestIdempotencyStore(),
+            new TestAuditWriter(),
+            new TestSessionFactory(),
+            TimeProvider.System);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.SetTrackingNumberAsync(shipmentId, "TRK-PLT", DispatchedAt.AddDays(1), "plt-072-ship"));
+
+        Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
+        Assert.Contains("concurrency conflict", ex.Message);
+
+        await throwing.DisposeAsync();
+    }
+
+    private sealed class ConcurrencyThrowingShippingContext : ShippingDbContext
+    {
+        private int _remaining;
+        public ConcurrencyThrowingShippingContext(
+            DbContextOptions<ShippingDbContext> options,
+            ICurrentBranchScope scope,
+            int throwCount)
+            : base(options, scope)
+        {
+            _remaining = throwCount;
+        }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (_remaining-- > 0)
+            {
+                throw new DbUpdateConcurrencyException("simulated concurrency conflict");
+            }
+            return base.SaveChangesAsync(cancellationToken);
+        }
+    }
 }

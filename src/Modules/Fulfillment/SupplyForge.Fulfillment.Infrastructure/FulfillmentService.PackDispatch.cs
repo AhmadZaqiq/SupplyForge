@@ -127,7 +127,17 @@ public sealed partial class FulfillmentService
             : FulfillmentOrderStatus.Packing;
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),
@@ -179,7 +189,18 @@ public sealed partial class FulfillmentService
 
         order.Status = FulfillmentOrderStatus.ReadyForDispatch;
         order.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),
@@ -410,7 +431,17 @@ public sealed partial class FulfillmentService
             branchId: order.BranchId.ToString(),
             ct);
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Dispatch {dispatch.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),
@@ -481,7 +512,17 @@ public sealed partial class FulfillmentService
         order.AssignedUserId = null;
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),

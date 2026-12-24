@@ -64,7 +64,17 @@ public sealed partial class ShipmentService
         }
         shipment.BillToCustomer = billToCustomer;
         shipment.UpdatedAt = _clock.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await AuditAsync("ShipmentCostSet", shipment, $"billToCustomer:{billToCustomer}", ct);
         await _idempotency.CompleteAsync(key, null, ct);
         await session.CommitAsync(ct);
@@ -133,7 +143,17 @@ public sealed partial class ShipmentService
             mapping.UpdatedAt = now;
         }
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Carrier status mapping {mapping.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),
@@ -230,7 +250,16 @@ public sealed partial class ShipmentService
 
         if (flagged > 0)
         {
-            await _db.SaveChangesAsync(ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                await session.RollbackAsync(ct);
+                throw new InvalidOperationException(
+                    "Overdue exception detection failed due to a concurrent modification; retry.", ex);
+            }
         }
 
         await session.CommitAsync(ct);
