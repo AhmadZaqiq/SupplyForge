@@ -76,5 +76,5 @@ public sealed record PurchaseOrderComparisonDto(
     decimal? InvoicedQty,
     DateTimeOffset PromisedDate,
     DateTimeOffset? ActualDate,
-    decimal QuotedPrice,
+    decimal? QuotedPrice,
     decimal? InvoicedPrice);

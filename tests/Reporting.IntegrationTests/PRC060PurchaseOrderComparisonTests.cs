@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SupplyForge.Integrations.Infrastructure.Outbox;
+using SupplyForge.Inventory.Contracts.Incoming;
 using SupplyForge.Reporting.Domain;
 using SupplyForge.Reporting.Infrastructure.Consumers;
 using SupplyForge.Reporting.Infrastructure.Data;
@@ -147,13 +148,60 @@ public sealed class PRC060PurchaseOrderComparisonTests : IAsyncLifetime
             .ToListAsync();
 
         Assert.Equal(2, rows.Count);
-        Assert.Equal(p1, rows[0].ProductId);
-        Assert.Equal(10m, rows[0].OrderedQty);
-        Assert.Equal(5m, rows[0].ReceivedQty);
-        Assert.Equal(100m, rows[0].QuotedPrice);
-        Assert.Equal(p2, rows[1].ProductId);
-        Assert.Equal(20m, rows[1].OrderedQty);
-        Assert.Equal(0m, rows[1].ReceivedQty);
-        Assert.Equal(200m, rows[1].QuotedPrice);
+        var byProduct = rows.ToDictionary(r => r.ProductId);
+        Assert.True(byProduct.ContainsKey(p1), $"row for p1={p1} missing");
+        Assert.True(byProduct.ContainsKey(p2), $"row for p2={p2} missing");
+        Assert.Equal(10m, byProduct[p1].OrderedQty);
+        Assert.Equal(5m, byProduct[p1].ReceivedQty);
+        Assert.Equal(100m, byProduct[p1].QuotedPrice);
+        Assert.Equal(20m, byProduct[p2].OrderedQty);
+        Assert.Equal(0m, byProduct[p2].ReceivedQty);
+        Assert.Equal(200m, byProduct[p2].QuotedPrice);
+    }
+
+    [Fact]
+    public async Task PRC_060_OldShapePayload_NoUnitPrice_DeserializesSafely_QuotedPriceNull()
+    {
+        // Old-shape PurchaseOrderSentV1 payload (pre-PRC-060) has no UnitPrice field.
+        // It must deserialize without exception and QuotedPrice must be null,
+        // never silently stored as 0 (a real price).
+        var poId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var branchId = Guid.NewGuid();
+
+        var oldShapePayload = new
+        {
+            poId,
+            branchId = branchId.ToString(),
+            expectedDate = DateTimeOffset.UtcNow.AddDays(5),
+            lines = new[]
+            {
+                new
+                {
+                    productId,
+                    destinationWarehouseId = Guid.NewGuid(),
+                    orderedQty = 50m,
+                    receivedQty = 10m,
+                    // no unitPrice field — old payloads omit it
+                },
+            },
+        };
+
+        // Deserialize directly to prove no exception on old shape.
+        var deserialized = JsonSerializer.Deserialize<PurchaseOrderSentV1>(
+            JsonSerializer.Serialize(oldShapePayload),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+        Assert.NotNull(deserialized);
+        Assert.Single(deserialized.Lines);
+        Assert.Null(deserialized.Lines[0].UnitPrice);
+
+        // Consumer must store QuotedPrice as null, not 0.
+        await _consumer.HandleAsync(Envelope(oldShapePayload));
+
+        var row = await _db.PurchaseOrderComparisons.SingleAsync(x => x.PurchaseOrderId == poId);
+        Assert.Null(row.QuotedPrice);
+        Assert.Equal(50m, row.OrderedQty);
+        Assert.Equal(10m, row.ReceivedQty);
     }
 }

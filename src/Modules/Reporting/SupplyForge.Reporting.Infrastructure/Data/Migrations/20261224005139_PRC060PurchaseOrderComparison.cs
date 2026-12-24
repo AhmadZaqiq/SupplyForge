@@ -24,7 +24,7 @@ namespace SupplyForge.Reporting.Infrastructure.Data.Migrations
                     InvoicedQty = table.Column<decimal>(type: "decimal(18,4)", precision: 18, scale: 4, nullable: true),
                     PromisedDate = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
                     ActualDate = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
-                    QuotedPrice = table.Column<decimal>(type: "decimal(18,4)", precision: 18, scale: 4, nullable: false),
+                    QuotedPrice = table.Column<decimal>(type: "decimal(18,4)", precision: 18, scale: 4, nullable: true),
                     InvoicedPrice = table.Column<decimal>(type: "decimal(18,4)", precision: 18, scale: 4, nullable: true)
                 },
                 constraints: table =>

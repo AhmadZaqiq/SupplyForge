@@ -22,6 +22,7 @@
     <ProjectReference Include="../../src/Modules/Reporting/SupplyForge.Reporting/SupplyForge.Reporting.csproj" />
     <ProjectReference Include="../../src/Modules/Reporting/SupplyForge.Reporting.Contracts/SupplyForge.Reporting.Contracts.csproj" />
     <ProjectReference Include="../../src/Modules/Reporting/SupplyForge.Reporting.Infrastructure/SupplyForge.Reporting.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Modules/Inventory/SupplyForge.Inventory.Contracts/SupplyForge.Inventory.Contracts.csproj" />
   </ItemGroup>
 
 </Project>

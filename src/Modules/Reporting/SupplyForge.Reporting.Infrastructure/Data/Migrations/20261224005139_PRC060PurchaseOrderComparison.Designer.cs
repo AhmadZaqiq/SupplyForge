@@ -12,7 +12,7 @@ using SupplyForge.Reporting.Infrastructure.Data;
 namespace SupplyForge.Reporting.Infrastructure.Data.Migrations
 {
     [DbContext(typeof(ReportingDbContext))]
-    [Migration("20261223220859_PRC060PurchaseOrderComparison")]
+    [Migration("20261224005139_PRC060PurchaseOrderComparison")]
     partial class PRC060PurchaseOrderComparison
     {
         /// <inheritdoc />
@@ -101,7 +101,7 @@ namespace SupplyForge.Reporting.Infrastructure.Data.Migrations
                     b.Property<DateTimeOffset>("PromisedDate")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<decimal>("QuotedPrice")
+                    b.Property<decimal?>("QuotedPrice")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
