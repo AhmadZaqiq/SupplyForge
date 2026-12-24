@@ -15,12 +15,12 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 186 |
-| IMPLEMENTED-NO-TEST | 4 |
-| MISSING | 13 |
+| IMPLEMENTED+TESTED | 194 |
+| IMPLEMENTED-NO-TEST | 0 |
+| MISSING | 8 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
-| **TOTAL** | **253** |
+| **TOTAL** | **252** |
 
 
 | ID | Status | Evidence | Notes |
@@ -296,7 +296,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | ID | Status | Evidence | Notes |
 |---|---|---|---|
 | RPT-001 | BLOCKED | — | Reporting module not built; D1–D5 pending |
-| RPT-002 | BLOCKED | — | Permissions + branch scope |
+| RPT-002 | IMPLEMENTED+TESTED | tests/Reporting.IntegrationTests/Rpt002BranchScopeTests.cs | PR #10 (415dac9): null-branch scoping — scoped users never see all branches; foreign branch read returns empty dashboard (5 RPT_002_* tests) |
 | RPT-003 | BLOCKED | — | Filters + drill |
 | RPT-004 | BLOCKED | — | CSV export; needs D4(a) endpoints |
 | RPT-006 | BLOCKED | — | Invoice-gen failure counts; needs D2(a) |
