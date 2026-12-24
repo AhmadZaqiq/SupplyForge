@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 195 |
+| IMPLEMENTED+TESTED | 196 |
 | IMPLEMENTED-NO-TEST | 0 |
-| MISSING | 7 |
+| MISSING | 6 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **252** |
@@ -221,7 +221,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FUL-031 | CODE-NO-TEST | src/Modules/Fulfillment/…/FulfillmentService.PackDispatch.cs | Stock leaves at dispatch (D-4) |
 | FUL-032 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | TXN1 before TXN2 shipment creation |
 | FUL-033 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Partial dispatch |
-| FUL-034 | MISSING | — | Dispatch note |
+| FUL-034 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FUL_034_DispatchNoteIntegrationTests.cs | Dispatch note HTML/print generated from existing Dispatch records (FUL_034_Integration_* tests) |
 | FUL-035 | CODE-NO-TEST | src/Modules/Fulfillment/…/Dispatch.cs | DispatchStatus only |
 | FUL-040 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs | Cancel after pick |
 
@@ -335,7 +335,7 @@ Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via W
 Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FUL-034, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 

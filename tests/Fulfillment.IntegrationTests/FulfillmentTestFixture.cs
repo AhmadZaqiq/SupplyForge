@@ -171,6 +171,7 @@ public sealed class FulfillmentTestFixture : IAsyncLifetime
         sc.AddScoped<SupplyForge.Finance.Contracts.Credit.IReserveCredit>(sp => sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>());
         sc.AddScoped<SupplyForge.Finance.Contracts.Credit.IReleaseCredit>(sp => sp.GetRequiredService<SupplyForge.Finance.Infrastructure.Services.CreditExposureService>());
         sc.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery, FulfillmentQueryService>();
+        sc.AddScoped<SupplyForge.Fulfillment.Contracts.IDispatchQuery, DispatchQueryService>();
         sc.AddScoped<SupplyForge.Sales.Infrastructure.SalesOrderService>();
         sc.AddScoped<SupplyForge.Sales.Contracts.ISalesOrderStatusCommand>(sp => sp.GetRequiredService<SupplyForge.Sales.Infrastructure.SalesOrderService>());
         sc.AddScoped<SupplyForge.Shipping.Contracts.ICarrierQuery, SupplyForge.Shipping.Infrastructure.CarrierQueryService>();
