@@ -71,6 +71,9 @@ public static class ApiRoutes
 
         /// <summary>FUL-040: cancel a fulfillment order before dispatch.</summary>
         public const string Cancel = Base + "/{id:guid}/cancel";
+
+        /// <summary>FUL-034: dispatch note HTML (read-only).</summary>
+        public const string DispatchNote = Base + "/dispatches/{id:guid}";
     }
 
     /// <summary>A4/SHIP-1 Shipping P1 surface (SHP-001, SHP-010…032).</summary>

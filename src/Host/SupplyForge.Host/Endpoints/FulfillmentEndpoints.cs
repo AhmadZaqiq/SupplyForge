@@ -241,6 +241,23 @@ public static class FulfillmentEndpoints
         })
         .RequireAuthorization(SupplyForgeAuthorization.FulfillmentDispatchExecutePolicy);
 
+        // FUL-034: dispatch note HTML (read-only). Returns text/html.
+        app.MapGet(ApiRoutes.Fulfillment.DispatchNote, async (
+            [FromRoute] Guid id,
+            IDispatchQuery dispatchQuery,
+            CancellationToken ct) =>
+        {
+            var dto = await dispatchQuery.GetDispatchAsync(id, ct);
+            if (dto is null)
+            {
+                return NotFound();
+            }
+
+            var html = DispatchNoteRenderer.Render(dto);
+            return Results.Text(html, "text/html; charset=utf-8");
+        })
+        .RequireAuthorization(SupplyForgeAuthorization.FulfillmentReadPolicy);
+
         // FUL-040: cancel a fulfillment order before dispatch (picked goods
         // return, reservations release; unblocks Sales cancel per SAL-051).
         app.MapPost(ApiRoutes.Fulfillment.Cancel, async (

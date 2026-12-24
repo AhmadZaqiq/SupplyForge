@@ -371,6 +371,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SupplyForge.Fulfillment.Infrastructure.FulfillmentService>();
         services.AddScoped<SupplyForge.Fulfillment.Contracts.IFulfillmentQuery,
             SupplyForge.Fulfillment.Infrastructure.FulfillmentQueryService>();
+        services.AddScoped<SupplyForge.Fulfillment.Contracts.IDispatchQuery,
+            SupplyForge.Fulfillment.Infrastructure.DispatchQueryService>();
         services.AddScoped<SupplyForge.Inventory.Contracts.Reservation.IReservationQuery,
             SupplyForge.Inventory.Infrastructure.ReservationQueryService>();
 
