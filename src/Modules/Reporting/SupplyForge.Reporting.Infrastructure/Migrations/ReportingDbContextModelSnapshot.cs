@@ -98,7 +98,7 @@ namespace SupplyForge.Reporting.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("PromisedDate")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<decimal>("QuotedPrice")
+                    b.Property<decimal?>("QuotedPrice")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
