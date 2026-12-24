@@ -68,6 +68,6 @@ public class PurchaseOrderComparison
     public decimal? InvoicedQty { get; set; }
     public DateTimeOffset PromisedDate { get; set; }
     public DateTimeOffset? ActualDate { get; set; }
-    public decimal QuotedPrice { get; set; }
+    public decimal? QuotedPrice { get; set; }
     public decimal? InvoicedPrice { get; set; }
 }

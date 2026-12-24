@@ -93,7 +93,7 @@ public class ReportingDbContext : DbContext
             e.Property(x => x.InvoicedQty).HasPrecision(18, 4);
             e.Property(x => x.PromisedDate).IsRequired();
             e.Property(x => x.ActualDate);
-            e.Property(x => x.QuotedPrice).HasPrecision(18, 4).IsRequired();
+            e.Property(x => x.QuotedPrice).HasPrecision(18, 4);
             e.Property(x => x.InvoicedPrice).HasPrecision(18, 4);
             e.HasIndex(x => x.ProductId);
             e.HasIndex(x => x.BranchId);
