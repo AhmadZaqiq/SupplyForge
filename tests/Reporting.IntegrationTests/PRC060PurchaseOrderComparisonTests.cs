@@ -13,6 +13,27 @@ namespace SupplyForge.Reporting.IntegrationTests;
 /// PRC-060: per-PO-line comparison of promised vs actual dates, quantities,
 /// and quoted vs invoiced price for reporting. Tests the
 /// PurchaseOrderComparisonConsumer against a throwaway Reporting database.
+///
+/// PRD text (docs/prd/05-04-procurement-PRC.md:29): "Promised vs actual
+/// dates, qty, quoted vs invoiced price for reporting." Coverage map:
+///   * "Promised vs actual dates"  -> PRC_060_SentEvent_CreatesComparisonRow_*
+///                                     (PromisedDate from expectedDate,
+///                                      ActualDate nullable until receipt),
+///                                   PRC_060_MultipleLines_CreatesOneRowPerLine
+///   * "qty"                       -> PRC_060_SentEvent_CreatesComparisonRow_*
+///                                     (OrderedQty, ReceivedQty),
+///                                   PRC_060_MultipleLines_CreatesOneRowPerLine
+///   * "quoted vs invoiced price"  -> PRC_060_SentEvent_CreatesComparisonRow_*
+///                                     (QuotedPrice from unitPrice,
+///                                      InvoicedPrice nullable until invoice),
+///                                   PRC_060_OldShapePayload_NoUnitPrice_*
+///                                     (QuotedPrice null when missing, not 0)
+///   * "for reporting"             -> PurchaseOrderComparison in Reporting.Domain,
+///                                    PurchaseOrderComparisonConsumer in
+///                                    Reporting.Infrastructure.Consumers,
+///                                    PurchaseOrderComparisonDto in Reporting.Contracts,
+///                                    GET /api/v1/reporting/purchase-order-comparison
+///   * Idempotent replay           -> PRC_060_Replay_IsIdempotent_NoDuplicateRows
 /// </summary>
 public sealed class PRC060PurchaseOrderComparisonTests : IAsyncLifetime
 {
