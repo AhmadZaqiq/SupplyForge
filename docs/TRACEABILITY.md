@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 194 |
+| IMPLEMENTED+TESTED | 195 |
 | IMPLEMENTED-NO-TEST | 0 |
-| MISSING | 8 |
+| MISSING | 7 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **252** |
@@ -163,7 +163,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INB-026 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Completed GR immutable |
 | INB-030 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Inspection when flagged |
 | INB-032 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Partial inspection sessions |
-| INB-033 | MISSING | — | Accepted→Storage, rejected→Quarantine |
+| INB-033 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs | Accepted qty putaway to Storage → available; rejected qty stays in Quarantine (INB_033_Integration_AcceptedQty_PutawayToStorage_Available, INB_033_Integration_RejectedQty_StaysInQuarantine_NotPutawayed) |
 | INB-034 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | InspectionCompleted event payload |
 | INB-035 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Quantity invariants |
 | INB-036 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | Session concurrency |
