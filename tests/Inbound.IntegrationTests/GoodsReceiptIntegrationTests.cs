@@ -872,6 +872,133 @@ public sealed class GoodsReceiptIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INB_033_Integration_AcceptedQty_PutawayToStorage_Available()
+    {
+        Guid warehouseId = Guid.NewGuid();
+        Guid poId = Guid.NewGuid();
+        Guid productId = Guid.NewGuid();
+        Guid quarantineLocationId = Guid.NewGuid();
+        Guid storageLocationId = Guid.NewGuid();
+
+        _poLineQuery.AddMatched(poId, productId);
+        _poLineQuery.AddPoLine(poId, productId, 100m, 0m, 0m);
+        _productQuery.AddProduct(productId, true);
+        _locationQuery.AddLocation(quarantineLocationId, warehouseId, LocationTypes.Quarantine);
+        _locationQuery.AddLocation(storageLocationId, warehouseId, LocationTypes.Storage);
+
+        Guid grId = await _service.CreateGoodsReceiptAsync(
+            new CreateGoodsReceiptCommand(
+                null, Guid.NewGuid(), null, null, DateTimeOffset.UtcNow.AddHours(-1),
+                warehouseId,
+                new List<GoodsReceiptLineInput>
+                {
+                    new(poId, productId, 10m, "EA", quarantineLocationId, 100m),
+                }),
+            "key-gr-inb033-1");
+
+        await _service.PostGoodsReceiptAsync(grId, "key-gr-inb033-2");
+
+        GoodsReceipt? gr = await _db.GoodsReceipts.FirstAsync(g => g.Id == grId);
+        Assert.Equal(GoodsReceiptStatus.UnderInspection, gr.Status);
+
+        var inspService = new InspectionService(
+            _db, new FakeCurrentUser(Guid.NewGuid()), new FakeCorrelationIdProvider(),
+            new FakeIdempotencyStore(), new FakeOutbox(), new FakeSessionFactory(),
+            new FakeBranchGuard(), new FakeAuditWriter(), _productQuery);
+
+        Guid sessionId = await inspService.StartInspectionSessionAsync(grId, Guid.NewGuid(), "key-insp-inb033-1");
+        GoodsReceiptLine? inspLine = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        await inspService.RecordInspectionResultAsync(sessionId, inspLine.Id, 7m, 3m, "key-insp-inb033-2");
+        await inspService.CompleteInspectionSessionAsync(sessionId, "key-insp-inb033-3");
+
+        gr = await _db.GoodsReceipts.FirstAsync(g => g.Id == grId);
+        Assert.Equal(GoodsReceiptStatus.Completed, gr.Status);
+
+        GoodsReceiptLine? line = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        Assert.Equal(7m, line.AcceptedQty);
+        Assert.Equal(3m, line.RejectedQty);
+
+        await _putawayService.PutawayAsync(
+            line.Id,
+            storageLocationId,
+            "key-putaway-inb033-1");
+
+        line = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        Assert.Equal(7m, line.PutawayQty);
+        Assert.True(line.IsPutawayComplete);
+        Assert.Equal(storageLocationId, line.PutawayLocationId);
+        Assert.Equal(3m, line.RejectedQty);
+
+        Assert.Single(_putAwayCommand.Posted);
+        Assert.Equal(7m, _putAwayCommand.Posted[0].PutawayQty);
+        Assert.Equal(quarantineLocationId, _putAwayCommand.Posted[0].FromLocationId);
+        Assert.Equal(storageLocationId, _putAwayCommand.Posted[0].ToLocationId);
+    }
+
+    [Fact]
+    public async Task INB_033_Integration_RejectedQty_StaysInQuarantine_NotPutawayed()
+    {
+        Guid warehouseId = Guid.NewGuid();
+        Guid poId = Guid.NewGuid();
+        Guid productId = Guid.NewGuid();
+        Guid quarantineLocationId = Guid.NewGuid();
+        Guid storageLocationId = Guid.NewGuid();
+
+        _poLineQuery.AddMatched(poId, productId);
+        _poLineQuery.AddPoLine(poId, productId, 100m, 0m, 0m);
+        _productQuery.AddProduct(productId, true);
+        _locationQuery.AddLocation(quarantineLocationId, warehouseId, LocationTypes.Quarantine);
+        _locationQuery.AddLocation(storageLocationId, warehouseId, LocationTypes.Storage);
+
+        Guid grId = await _service.CreateGoodsReceiptAsync(
+            new CreateGoodsReceiptCommand(
+                null, Guid.NewGuid(), null, null, DateTimeOffset.UtcNow.AddHours(-1),
+                warehouseId,
+                new List<GoodsReceiptLineInput>
+                {
+                    new(poId, productId, 10m, "EA", quarantineLocationId, 100m),
+                }),
+            "key-gr-inb033b-1");
+
+        await _service.PostGoodsReceiptAsync(grId, "key-gr-inb033b-2");
+
+        GoodsReceipt? gr = await _db.GoodsReceipts.FirstAsync(g => g.Id == grId);
+        Assert.Equal(GoodsReceiptStatus.UnderInspection, gr.Status);
+
+        var inspService = new InspectionService(
+            _db, new FakeCurrentUser(Guid.NewGuid()), new FakeCorrelationIdProvider(),
+            new FakeIdempotencyStore(), new FakeOutbox(), new FakeSessionFactory(),
+            new FakeBranchGuard(), new FakeAuditWriter(), _productQuery);
+
+        Guid sessionId = await inspService.StartInspectionSessionAsync(grId, Guid.NewGuid(), "key-insp-inb033b-1");
+        GoodsReceiptLine? inspLine = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        await inspService.RecordInspectionResultAsync(sessionId, inspLine.Id, 4m, 6m, "key-insp-inb033b-2");
+        await inspService.CompleteInspectionSessionAsync(sessionId, "key-insp-inb033b-3");
+
+        gr = await _db.GoodsReceipts.FirstAsync(g => g.Id == grId);
+        Assert.Equal(GoodsReceiptStatus.Completed, gr.Status);
+
+        GoodsReceiptLine? line = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        Assert.Equal(4m, line.AcceptedQty);
+        Assert.Equal(6m, line.RejectedQty);
+
+        await _putawayService.PutawayAsync(
+            line.Id,
+            storageLocationId,
+            "key-putaway-inb033b-1");
+
+        line = await _db.GoodsReceiptLines.FirstAsync(l => l.GoodsReceiptId == grId);
+        Assert.Equal(4m, line.PutawayQty);
+        Assert.True(line.IsPutawayComplete);
+        Assert.Equal(6m, line.RejectedQty);
+
+        Assert.Single(_putAwayCommand.Posted);
+        Assert.Equal(4m, _putAwayCommand.Posted[0].PutawayQty);
+        Assert.Equal(quarantineLocationId, _putAwayCommand.Posted[0].FromLocationId);
+        Assert.Equal(storageLocationId, _putAwayCommand.Posted[0].ToLocationId);
+    }
+
+    [Fact]
     public async Task INB_050_Integration_CreateDiscrepancy_Shortage()
     {
         Guid warehouseId = Guid.NewGuid();
