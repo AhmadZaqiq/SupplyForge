@@ -74,6 +74,9 @@ public static class ApiRoutes
 
         /// <summary>FUL-034: dispatch note HTML (read-only).</summary>
         public const string DispatchNote = Base + "/dispatches/{id:guid}";
+
+        /// <summary>FUL-022: packing slip HTML (read-only).</summary>
+        public const string PackingSlip = Base + "/dispatches/{id:guid}/packing-slip";
     }
 
     /// <summary>A4/SHIP-1 Shipping P1 surface (SHP-001, SHP-010…032).</summary>
