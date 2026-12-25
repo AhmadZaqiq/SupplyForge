@@ -368,6 +368,14 @@ public static class ShippingEndpoints
         {
             return ValidationFailed(ex.Message);
         }
+        catch (ConcurrencyConflictException ex)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "conflict",
+                detail: ex.Message,
+                extensions: new Dictionary<string, object?> { ["code"] = "conflict" });
+        }
         catch (InvalidOperationException ex)
         {
             return Results.Problem(

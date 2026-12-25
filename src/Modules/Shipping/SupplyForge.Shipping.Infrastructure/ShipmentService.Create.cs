@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;

@@ -408,13 +408,59 @@ public sealed class SalesOrderIntegrationTests : IAsyncLifetime
             branch, customer, null, null, "Net 30", null, "n",
             new[] { new SalesOrderLineInput(product, 2m, "ea", 0m, tax) });
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
             service.CreateDraftAsync(command, "plt-072-sales"));
 
         Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
         Assert.Contains("concurrency conflict", ex.Message);
 
         await throwing.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PLT_072_SalesOrder_RealConcurrency_TwoContexts_ThrowsDbUpdateConcurrencyException()
+    {
+        await using var seed = NewDb(SystemBranchScope.Create());
+        await seed.Database.MigrateAsync();
+
+        var orderId = Guid.NewGuid();
+        var branch = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+
+        await using (var setup = NewDb(SystemBranchScope.Create()))
+        {
+            setup.SalesOrders.Add(new SalesOrder
+            {
+                Id = orderId,
+                BranchId = branch,
+                CustomerId = customer,
+                Status = SalesOrderStatus.Draft,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await setup.SaveChangesAsync();
+        }
+
+        // Context A and B both load the same entity with the same RowVersion
+        await using var ctxA = NewDb(SystemBranchScope.Create());
+        await using var ctxB = NewDb(SystemBranchScope.Create());
+
+        var orderA = await ctxA.SalesOrders.FirstAsync(o => o.Id == orderId);
+        var orderB = await ctxB.SalesOrders.FirstAsync(o => o.Id == orderId);
+
+        // Context B modifies and saves successfully
+        orderB.Notes = "Context B update";
+        orderB.UpdatedAt = DateTimeOffset.UtcNow;
+        await ctxB.SaveChangesAsync();
+
+        // Context A tries to save with stale RowVersion → DbUpdateConcurrencyException
+        orderA.Notes = "Context A update";
+        orderA.UpdatedAt = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => ctxA.SaveChangesAsync());
+
+        // Verify Context B's values are persisted, Context A's are not
+        await using var verify = NewDb(SystemBranchScope.Create());
+        var persisted = await verify.SalesOrders.FirstAsync(o => o.Id == orderId);
+        Assert.Equal("Context B update", persisted.Notes);
     }
 
     private sealed class ConcurrencyThrowingSalesContext : SalesDbContext

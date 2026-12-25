@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
 using SupplyForge.Shipping.Domain;
@@ -72,7 +73,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await AuditAsync("ShipmentCostSet", shipment, $"billToCustomer:{billToCustomer}", ct);
@@ -151,7 +152,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Carrier status mapping {mapping.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await _audit.WriteAsync(
@@ -257,7 +258,7 @@ public sealed partial class ShipmentService
             catch (DbUpdateConcurrencyException ex)
             {
                 await session.RollbackAsync(ct);
-                throw new InvalidOperationException(
+                throw new ConcurrencyConflictException(
                     "Overdue exception detection failed due to a concurrent modification; retry.", ex);
             }
         }

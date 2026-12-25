@@ -213,7 +213,7 @@ public sealed partial class FulfillmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Fulfillment orders for sales order {salesOrderId} were modified concurrently; rejected (concurrency conflict).", ex);
         }
         await _idempotency.CompleteAsync(key, null, ct);
@@ -278,7 +278,7 @@ public sealed partial class FulfillmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await _audit.WriteAsync(

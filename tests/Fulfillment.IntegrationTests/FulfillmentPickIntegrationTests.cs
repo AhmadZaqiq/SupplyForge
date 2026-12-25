@@ -248,7 +248,7 @@ public sealed class FulfillmentPickIntegrationTests : IAsyncLifetime
             new FakeSessionFactory(),
             null!, null!, null!, null!);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
             service.ClaimAsync(orderId, "plt-072-ful"));
 
         Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
@@ -263,6 +263,45 @@ public sealed class FulfillmentPickIntegrationTests : IAsyncLifetime
             Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.Claimed));
         public Task CompleteAsync(string key, string? snapshot, CancellationToken ct = default) => Task.CompletedTask;
         public Task ReleaseAsync(string key, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task PLT_072_FulfillmentOrder_RealConcurrency_TwoContexts_ThrowsDbUpdateConcurrencyException()
+    {
+        var orderId = Guid.NewGuid();
+        await using var seed = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        seed.FulfillmentOrders.Add(new SupplyForge.Fulfillment.FulfillmentOrder
+        {
+            Id = orderId,
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = _fx.BranchId,
+            WarehouseId = _fx.Warehouse1Id,
+            Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Pending,
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        await seed.SaveChangesAsync();
+
+        await using var ctxA = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        await using var ctxB = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+
+        var orderA = await ctxA.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+        var orderB = await ctxB.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+
+        orderB.Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Released;
+        orderB.UpdatedAt = DateTimeOffset.UtcNow;
+        await ctxB.SaveChangesAsync();
+
+        orderA.Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Released;
+        orderA.UpdatedAt = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => ctxA.SaveChangesAsync());
+
+        await using var verify = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        var persisted = await verify.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+        Assert.Equal(SupplyForge.Fulfillment.FulfillmentOrderStatus.Released, persisted.Status);
     }
 
     private sealed class ConcurrencyThrowingFulfillmentContext : FulfillmentDbContext

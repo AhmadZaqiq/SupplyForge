@@ -68,7 +68,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await AuditAsync("ShipmentTrackingSet", shipment, shipment.TrackingNumber, ct);
@@ -152,7 +152,7 @@ public sealed partial class ShipmentService
         catch (DbUpdateConcurrencyException ex)
         {
             await session.RollbackAsync(ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
@@ -260,7 +260,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await AuditAsync("ShipmentDelivered", shipment, proofReference, ct);
@@ -340,7 +340,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await AuditAsync(
@@ -400,7 +400,7 @@ public sealed partial class ShipmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await AuditAsync("ShipmentCancelled", shipment, shipment.CancelReason, ct);

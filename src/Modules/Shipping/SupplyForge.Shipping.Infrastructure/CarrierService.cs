@@ -126,7 +126,7 @@ public sealed class CarrierService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Carrier {carrier.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -203,7 +203,7 @@ public sealed class CarrierService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Carrier {carrierId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 

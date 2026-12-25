@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.Inventory.Contracts.Reservation;
 using SupplyForge.MasterData.Contracts.Location;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Sales.Contracts;
 using SupplyForge.Shared.Idempotency;
 
@@ -147,7 +148,7 @@ public sealed partial class FulfillmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await _audit.WriteAsync(
@@ -233,7 +234,7 @@ public sealed partial class FulfillmentService
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Fulfillment order {fulfillmentOrderId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         await _audit.WriteAsync(

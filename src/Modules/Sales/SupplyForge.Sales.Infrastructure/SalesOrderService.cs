@@ -187,7 +187,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -283,7 +283,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -429,7 +429,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -533,7 +533,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -639,7 +639,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 
@@ -797,7 +797,7 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         {
             await session.RollbackAsync(ct);
             await _idempotency.ReleaseAsync(key, ct);
-            throw new InvalidOperationException(
+            throw new ConcurrencyConflictException(
                 $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
         }
 

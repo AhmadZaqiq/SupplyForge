@@ -400,13 +400,56 @@ public sealed class ShipmentLifecycleIntegrationTests : IAsyncLifetime
             new TestSessionFactory(),
             TimeProvider.System);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
             svc.SetTrackingNumberAsync(shipmentId, "TRK-PLT", DispatchedAt.AddDays(1), "plt-072-ship"));
 
         Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
         Assert.Contains("concurrency conflict", ex.Message);
 
         await throwing.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PLT_072_Shipment_RealConcurrency_TwoContexts_ThrowsDbUpdateConcurrencyException()
+    {
+        var shipmentId = Guid.NewGuid();
+        await using var seed = new ShippingDbContext(
+            ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchA));
+        seed.Shipments.Add(new Shipment
+        {
+            Id = shipmentId,
+            DispatchId = Guid.NewGuid(),
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = BranchA,
+            CustomerId = Guid.NewGuid(),
+            FulfillmentOrderId = Guid.NewGuid(),
+            Status = ShipmentStatus.Created,
+            DispatchedAt = DispatchedAt,
+            CreatedAt = DispatchedAt,
+            UpdatedAt = DispatchedAt,
+        });
+        await seed.SaveChangesAsync();
+
+        await using var ctxA = new ShippingDbContext(
+            ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchA));
+        await using var ctxB = new ShippingDbContext(
+            ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchA));
+
+        var shipmentA = await ctxA.Shipments.FirstAsync(s => s.Id == shipmentId);
+        var shipmentB = await ctxB.Shipments.FirstAsync(s => s.Id == shipmentId);
+
+        shipmentB.TrackingNumber = "CTX-B-TRACKING";
+        shipmentB.UpdatedAt = DispatchedAt.AddDays(1);
+        await ctxB.SaveChangesAsync();
+
+        shipmentA.TrackingNumber = "CTX-A-TRACKING";
+        shipmentA.UpdatedAt = DispatchedAt.AddDays(1);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => ctxA.SaveChangesAsync());
+
+        await using var verify = new ShippingDbContext(
+            ThrowawayDatabase.Shipping(_dbName), new TestScope(BranchA));
+        var persisted = await verify.Shipments.FirstAsync(s => s.Id == shipmentId);
+        Assert.Equal("CTX-B-TRACKING", persisted.TrackingNumber);
     }
 
     private sealed class ConcurrencyThrowingShippingContext : ShippingDbContext
