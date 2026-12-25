@@ -179,7 +179,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         }
 
         _db.SalesOrders.Add(order);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -265,7 +275,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         }
 
         order.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -401,7 +421,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         order.Status = SalesOrderStatus.Confirmed;
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -495,7 +525,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
         order.Status = SalesOrderStatus.Cancelled;
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -591,7 +631,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
 
         order.Status = targetStatus;
         order.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -739,7 +789,17 @@ public sealed class SalesOrderService : ISalesOrderStatusCommand
 
         _db.SalesOrderLines.Remove(line);
         order.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Sales order {order.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",

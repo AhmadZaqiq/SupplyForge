@@ -118,7 +118,17 @@ public sealed class CarrierService
         };
 
         _db.Carriers.Add(carrier);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Carrier {carrier.Id} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",
@@ -185,7 +195,17 @@ public sealed class CarrierService
         carrier.TrackingUrlPattern = Normalize(command.TrackingUrlPattern);
         carrier.IsActive = command.IsActive;
         carrier.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new ConcurrencyConflictException(
+                $"Carrier {carrierId} was modified concurrently; rejected (concurrency conflict).", ex);
+        }
 
         await _audit.WriteAsync(
             actorType: "User",

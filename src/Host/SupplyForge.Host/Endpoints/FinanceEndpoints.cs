@@ -304,6 +304,10 @@ public static class FinanceEndpoints
         {
             return ValidationFailed(ex.Message);
         }
+        catch (ConcurrencyConflictException ex)
+        {
+            return Conflict(ex.Message);
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(ex.Message);

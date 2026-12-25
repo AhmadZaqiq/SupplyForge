@@ -375,4 +375,113 @@ public sealed class SalesOrderIntegrationTests : IAsyncLifetime
             return Task.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task PLT_072_SalesOrder_ConcurrentUpdate_TranslatesToInvalidOperationException()
+    {
+        await using var db = NewDb(SystemBranchScope.Create());
+        await db.Database.MigrateAsync();
+
+        var branch = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+        var product = Guid.NewGuid();
+        var tax = Guid.NewGuid();
+
+        var throwing = new ConcurrencyThrowingSalesContext(
+            ThrowawayDatabase.Sales(_dbName), new TestScope(branch), throwCount: 1);
+
+        var service = new SalesOrderService(
+            throwing,
+            new TestUser(Guid.NewGuid()),
+            new RealIdempotencyStore(),
+            new FakeProductQuery(),
+            new FakeTaxRateQuery(),
+            new FakeCustomerQuery(),
+            new TestBranchGuard(new TestScope(branch)),
+            new FakeAuditWriter(),
+            new FakeSessionFactory(),
+            new FakeReserveCredit(),
+            new FakeReleaseCredit(),
+            new FakeSequenceService());
+
+        var command = new CreateSalesOrderCommand(
+            branch, customer, null, null, "Net 30", null, "n",
+            new[] { new SalesOrderLineInput(product, 2m, "ea", 0m, tax) });
+
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
+            service.CreateDraftAsync(command, "plt-072-sales"));
+
+        Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
+        Assert.Contains("concurrency conflict", ex.Message);
+
+        await throwing.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PLT_072_SalesOrder_RealConcurrency_TwoContexts_ThrowsDbUpdateConcurrencyException()
+    {
+        await using var seed = NewDb(SystemBranchScope.Create());
+        await seed.Database.MigrateAsync();
+
+        var orderId = Guid.NewGuid();
+        var branch = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+
+        await using (var setup = NewDb(SystemBranchScope.Create()))
+        {
+            setup.SalesOrders.Add(new SalesOrder
+            {
+                Id = orderId,
+                BranchId = branch,
+                CustomerId = customer,
+                Status = SalesOrderStatus.Draft,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await setup.SaveChangesAsync();
+        }
+
+        // Context A and B both load the same entity with the same RowVersion
+        await using var ctxA = NewDb(SystemBranchScope.Create());
+        await using var ctxB = NewDb(SystemBranchScope.Create());
+
+        var orderA = await ctxA.SalesOrders.FirstAsync(o => o.Id == orderId);
+        var orderB = await ctxB.SalesOrders.FirstAsync(o => o.Id == orderId);
+
+        // Context B modifies and saves successfully
+        orderB.Notes = "Context B update";
+        orderB.UpdatedAt = DateTimeOffset.UtcNow;
+        await ctxB.SaveChangesAsync();
+
+        // Context A tries to save with stale RowVersion → DbUpdateConcurrencyException
+        orderA.Notes = "Context A update";
+        orderA.UpdatedAt = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => ctxA.SaveChangesAsync());
+
+        // Verify Context B's values are persisted, Context A's are not
+        await using var verify = NewDb(SystemBranchScope.Create());
+        var persisted = await verify.SalesOrders.FirstAsync(o => o.Id == orderId);
+        Assert.Equal("Context B update", persisted.Notes);
+    }
+
+    private sealed class ConcurrencyThrowingSalesContext : SalesDbContext
+    {
+        private int _remaining;
+        public ConcurrencyThrowingSalesContext(
+            DbContextOptions<SalesDbContext> options,
+            ICurrentBranchScope scope,
+            int throwCount)
+            : base(options, scope)
+        {
+            _remaining = throwCount;
+        }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (_remaining-- > 0)
+            {
+                throw new DbUpdateConcurrencyException("simulated concurrency conflict");
+            }
+            return base.SaveChangesAsync(cancellationToken);
+        }
+    }
 }

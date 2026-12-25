@@ -3,9 +3,14 @@ using Microsoft.Extensions.DependencyInjection;
 using SupplyForge.Fulfillment;
 using SupplyForge.Fulfillment.Contracts;
 using SupplyForge.Fulfillment.Infrastructure;
+using SupplyForge.Fulfillment.Infrastructure.Data;
 using SupplyForge.Inventory.Domain;
 using SupplyForge.Inventory.Infrastructure.Data;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.PlatformCore.Infrastructure.Security;
+using SupplyForge.Shared.Auditing;
+using SupplyForge.Shared.Data;
+using SupplyForge.Shared.Idempotency;
 
 namespace SupplyForge.Fulfillment.IntegrationTests;
 
@@ -210,5 +215,152 @@ public sealed class FulfillmentPickIntegrationTests : IAsyncLifetime
         // Verify return not duplicated (only 2 returned, not 5)
         var dto = await scope.ServiceProvider.GetRequiredService<IFulfillmentQuery>().GetOrderAsync(orderId);
         Assert.Equal(3m, dto!.Lines.Single().QtyPicked);
+    }
+
+    [Fact]
+    public async Task PLT_072_FulfillmentOrder_ConcurrentClaim_TranslatesToInvalidOperationException()
+    {
+        // Seed a Pending fulfillment order directly
+        var orderId = Guid.NewGuid();
+        await using var seed = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        seed.FulfillmentOrders.Add(new SupplyForge.Fulfillment.FulfillmentOrder
+        {
+            Id = orderId,
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = _fx.BranchId,
+            WarehouseId = _fx.Warehouse1Id,
+            Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Pending,
+            RequestedDelivery = null,
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        await seed.SaveChangesAsync();
+
+        var throwing = new ConcurrencyThrowingFulfillmentContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create(), throwCount: 1);
+
+        var service = new FulfillmentService(
+            throwing,
+            new TestCurrentUser(_fx.UserId),
+            new SimpleIdempotencyStore(),
+            new TestBranchGuard(_fx.BranchScope(_fx.BranchId)),
+            new FakeAuditWriter(),
+            new FakeSessionFactory(),
+            null!, null!, null!, null!);
+
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
+            service.ClaimAsync(orderId, "plt-072-ful"));
+
+        Assert.Same(typeof(DbUpdateConcurrencyException), ex.InnerException?.GetType());
+        Assert.Contains("concurrency conflict", ex.Message);
+
+        await throwing.DisposeAsync();
+    }
+
+    private sealed class SimpleIdempotencyStore : IIdempotencyStore
+    {
+        public Task<IdempotencyClaimResult> TryClaimAsync(string key, string hash, CancellationToken ct = default) =>
+            Task.FromResult(new IdempotencyClaimResult(IdempotencyClaimStatus.Claimed));
+        public Task CompleteAsync(string key, string? snapshot, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReleaseAsync(string key, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task PLT_072_FulfillmentOrder_RealConcurrency_TwoContexts_ThrowsDbUpdateConcurrencyException()
+    {
+        var orderId = Guid.NewGuid();
+        await using var seed = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        seed.FulfillmentOrders.Add(new SupplyForge.Fulfillment.FulfillmentOrder
+        {
+            Id = orderId,
+            SalesOrderId = Guid.NewGuid(),
+            BranchId = _fx.BranchId,
+            WarehouseId = _fx.Warehouse1Id,
+            Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Pending,
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        await seed.SaveChangesAsync();
+
+        await using var ctxA = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        await using var ctxB = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+
+        var orderA = await ctxA.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+        var orderB = await ctxB.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+
+        orderB.Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Released;
+        orderB.UpdatedAt = DateTimeOffset.UtcNow;
+        await ctxB.SaveChangesAsync();
+
+        orderA.Status = SupplyForge.Fulfillment.FulfillmentOrderStatus.Released;
+        orderA.UpdatedAt = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => ctxA.SaveChangesAsync());
+
+        await using var verify = new FulfillmentDbContext(
+            _fx.FulfillmentOptions(), SystemBranchScope.Create());
+        var persisted = await verify.FulfillmentOrders.FirstAsync(o => o.Id == orderId);
+        Assert.Equal(SupplyForge.Fulfillment.FulfillmentOrderStatus.Released, persisted.Status);
+    }
+
+    private sealed class ConcurrencyThrowingFulfillmentContext : FulfillmentDbContext
+    {
+        private int _remaining;
+        public ConcurrencyThrowingFulfillmentContext(
+            DbContextOptions<FulfillmentDbContext> options,
+            ICurrentBranchScope scope,
+            int throwCount)
+            : base(options, scope)
+        {
+            _remaining = throwCount;
+        }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (_remaining-- > 0)
+            {
+                throw new DbUpdateConcurrencyException("simulated concurrency conflict");
+            }
+            return base.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private sealed class TestCurrentUser(Guid userId) : ICurrentUser
+    {
+        public Guid? UserId { get; } = userId;
+        public bool IsAuthenticated => true;
+    }
+
+    private sealed class TestBranchGuard(ICurrentBranchScope scope) : IBranchGuard
+    {
+        public bool CanAccessAllBranches => scope.IsSystem || scope.IsCompanyWide;
+        public void RequireAccess(Guid branchId)
+        {
+            if (!scope.CanAccess(branchId))
+                throw new UnauthorizedAccessException("branch");
+        }
+        public bool TryRequireAccess(Guid branchId) => scope.CanAccess(branchId);
+    }
+
+    private sealed class FakeAuditWriter : IAuditWriter
+    {
+        public Task WriteAsync(string actorType, string? actorId, string action, string? entityType,
+            string? entityId, string? branchId, string? detailsJson, CancellationToken ct = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class FakeSessionFactory : IDbSessionFactory
+    {
+        public Task<IDbSession> BeginAsync(CancellationToken ct = default) =>
+            Task.FromResult<IDbSession>(new FakeSession());
+    }
+
+    private sealed class FakeSession : IDbSession
+    {
+        public bool IsCompleted { get; private set; }
+        public Task CommitAsync(CancellationToken ct = default) { IsCompleted = true; return Task.CompletedTask; }
+        public Task RollbackAsync(CancellationToken ct = default) { IsCompleted = true; return Task.CompletedTask; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

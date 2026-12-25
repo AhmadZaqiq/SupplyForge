@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using SupplyForge.PlatformCore.Contracts.Security;
 using SupplyForge.Shared.Auditing;
 using SupplyForge.Shared.Data;
 using SupplyForge.Shared.Idempotency;
@@ -120,6 +121,13 @@ public sealed partial class ShipmentService
         try
         {
             await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            await session.RollbackAsync(ct);
+            await _idempotency.ReleaseAsync(key, ct);
+            throw new InvalidOperationException(
+                $"Shipment {shipmentId} was modified concurrently; rejected (concurrency conflict).", ex);
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
