@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 198 |
+| IMPLEMENTED+TESTED | 199 |
 | IMPLEMENTED-NO-TEST | 0 |
 | MISSING | 4 |
 | BLOCKED | 22 |
-| CODE-NO-TEST | 28 |
+| CODE-NO-TEST | 27 |
 | **TOTAL** | **252** |
 
 
@@ -167,7 +167,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INB-034 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | InspectionCompleted event payload |
 | INB-035 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Quantity invariants |
 | INB-036 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | Session concurrency |
-| INB-037 | CODE-NO-TEST | src/Modules/MasterData/…/Data/MasterDataDbContext.cs | Rejection ≠ supplier return |
+| INB-037 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs (`INB_037_Integration_Rejection_DoesNotCreateSupplierReturn`) | Rejection ≠ supplier return: rejected qty stays in quarantine (no putaway) and the inspection path creates no SupplierReturn and publishes no SupplierReturnPosted event; supplier return remains a separate INB-040 document. |
 | INB-038 | CODE-NO-TEST | src/Modules/Inbound/…/GoodsReceiptService.cs | GR status Completed/PartiallyInspected |
 | INB-039 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/SupplierReturnServiceTests.cs | Supplier return document |
 | INB-040 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/SupplierReturnServiceTests.cs | Supplier return lines/reason/qty |
