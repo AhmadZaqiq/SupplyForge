@@ -13,7 +13,8 @@ public static class Program
         if (string.IsNullOrWhiteSpace(masterConnectionString) || string.IsNullOrWhiteSpace(targetConnectionString))
         {
             Console.Error.WriteLine("Usage: SupplyForge.DemoDataGenerator <master-connection-string> <target-connection-string>");
-            Console.Error.WriteLine("  The target database name must start with 'b4_demo_' (throwaway only).");
+            Console.Error.WriteLine("  The target database name must be a validated 'b4_demo_' name: " +
+            "the prefix followed by 1-120 letters, digits or underscores.");
             return 1;
         }
 

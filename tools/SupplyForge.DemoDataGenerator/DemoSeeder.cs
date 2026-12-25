@@ -7,35 +7,190 @@ namespace SupplyForge.DemoDataGenerator;
 public static class DemoSeeder
 {
     private const string ThrowawayPrefix = "b4_demo_";
+    private const int MaxSuffixLength = 120;
 
     public static async Task SeedAsync(string masterConnectionString, string targetConnectionString)
     {
-        var builder = new SqlConnectionStringBuilder(targetConnectionString);
-        var dbName = builder.InitialCatalog ?? "";
-        if (!dbName.StartsWith(ThrowawayPrefix, StringComparison.Ordinal))
+        SqlConnectionStringBuilder masterBuilder = ParseConnectionString(masterConnectionString, "master");
+        SqlConnectionStringBuilder targetBuilder = ParseConnectionString(targetConnectionString, "target");
+
+        EnsureSameSqlServer(masterBuilder, targetBuilder);
+
+        string databaseName = ValidateThrowawayDatabaseName(targetBuilder.InitialCatalog);
+
+        if (masterBuilder.InitialCatalog is not null &&
+            string.Equals(masterBuilder.InitialCatalog, databaseName, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"[DemoSeeder] Refusing to seed non-throwaway database '{dbName}'. " +
-                $"Database name must start with '{ThrowawayPrefix}'.");
+                "[DemoSeeder] Refusing to seed: master and target must reference different databases.");
         }
 
-        EnsureDatabase(masterConnectionString, dbName);
+        string serverName = await EnsureDatabaseAsync(masterConnectionString, databaseName);
+        await VerifyTargetDatabaseAsync(targetConnectionString, databaseName, serverName);
 
         await ApplyMigrationsAsync(targetConnectionString);
         await SeedAsync(targetConnectionString);
 
-        Console.WriteLine($"[DemoSeeder] Demo data seeded into throwaway database '{dbName}'.");
+        Console.WriteLine($"[DemoSeeder] Demo data seeded into throwaway database '{databaseName}'.");
     }
 
-    private static void EnsureDatabase(string masterConnectionString, string dbName)
+    private static SqlConnectionStringBuilder ParseConnectionString(string connectionString, string role)
     {
-        using var master = new SqlConnection(masterConnectionString);
-        master.Open();
-        using var cmd = master.CreateCommand();
-        cmd.CommandText =
-            $"IF DB_ID(N'{dbName}') IS NULL CREATE DATABASE [{dbName}]";
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException($"[DemoSeeder] Refusing to use an empty {role} connection string.");
+        }
+
+        try
+        {
+            return new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to use malformed {role} connection string: {ex.Message}");
+        }
+    }
+
+    private static void EnsureSameSqlServer(
+        SqlConnectionStringBuilder master, SqlConnectionStringBuilder target)
+    {
+        string? masterServer = master.DataSource?.Trim();
+        string? targetServer = target.DataSource?.Trim();
+
+        if (string.IsNullOrEmpty(masterServer) ||
+            string.IsNullOrEmpty(targetServer) ||
+            !string.Equals(masterServer, targetServer, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "[DemoSeeder] Refusing to seed: master and target connection strings must reference the same " +
+                $"SQL Server instance (master: '{masterServer ?? "<unset>"}', target: '{targetServer ?? "<unset>"}').");
+        }
+
+        RejectFileBasedConnection(master, "master");
+        RejectFileBasedConnection(target, "target");
+    }
+
+    private static void RejectFileBasedConnection(SqlConnectionStringBuilder builder, string role)
+    {
+        if (!string.IsNullOrEmpty(builder.AttachDBFilename) || builder.UserInstance)
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to use a file-based {role} connection string: " +
+                "AttachDbFilename and User Instance are not supported.");
+        }
+    }
+
+    private static string ValidateThrowawayDatabaseName(string? databaseName)
+    {
+        if (string.IsNullOrEmpty(databaseName) ||
+            !databaseName.StartsWith(ThrowawayPrefix, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to seed database '{databaseName ?? "<null>"}'. " +
+                $"Database name must start with '{ThrowawayPrefix}'.");
+        }
+
+        ReadOnlySpan<char> suffix = databaseName.AsSpan(ThrowawayPrefix.Length);
+        if (suffix.Length == 0 || suffix.Length > MaxSuffixLength)
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to seed database '{databaseName}'. " +
+                $"The suffix after '{ThrowawayPrefix}' must be 1-{MaxSuffixLength} characters.");
+        }
+
+        foreach (char character in suffix)
+        {
+            bool isLetter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+            bool isDigit = character >= '0' && character <= '9';
+            if (!isLetter && !isDigit && character != '_')
+            {
+                throw new InvalidOperationException(
+                    $"[DemoSeeder] Refusing to seed database '{databaseName}'. " +
+                    "Database names may contain only letters, digits and underscores after the 'b4_demo_' prefix.");
+            }
+        }
+
+        return databaseName;
+    }
+
+    private static async Task<string> EnsureDatabaseAsync(string masterConnectionString, string databaseName)
+    {
+        await using var master = new SqlConnection(masterConnectionString);
+        await master.OpenAsync();
+
+        string serverName = await GetServerNameAsync(master);
+
+        await using var cmd = master.CreateCommand();
         cmd.CommandTimeout = 120;
-        cmd.ExecuteNonQuery();
+        cmd.CommandText =
+            "IF DB_ID(@name) IS NULL " +
+            "BEGIN " +
+            "  DECLARE @createDatabase nvarchar(400) = N'CREATE DATABASE ' + QUOTENAME(@name); " +
+            "  EXEC (@createDatabase); " +
+            "END";
+
+        var nameParameter = cmd.CreateParameter();
+        nameParameter.ParameterName = "@name";
+        nameParameter.DbType = DbType.String;
+        nameParameter.Size = 128;
+        nameParameter.Value = databaseName;
+        cmd.Parameters.Add(nameParameter);
+
+        await cmd.ExecuteNonQueryAsync();
+
+        return serverName;
+    }
+
+    private static async Task<string> GetServerNameAsync(SqlConnection connection)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128));";
+        object? value = await cmd.ExecuteScalarAsync();
+        return value as string ?? string.Empty;
+    }
+
+    private static async Task VerifyTargetDatabaseAsync(
+        string targetConnectionString, string expectedDatabaseName, string expectedServerName)
+    {
+        await using var target = new SqlConnection(targetConnectionString);
+
+        try
+        {
+            await target.OpenAsync();
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to seed: could not open the validated target database " +
+                $"'{expectedDatabaseName}': {ex.Message}");
+        }
+
+        await using var cmd = target.CreateCommand();
+        cmd.CommandText = "SELECT DB_NAME(), CAST(SERVERPROPERTY('ServerName') AS nvarchar(128));";
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        if (!await reader.ReadAsync())
+        {
+            throw new InvalidOperationException(
+                "[DemoSeeder] Refusing to seed: could not verify the target database.");
+        }
+
+        string actualDatabaseName = reader.GetString(0);
+        string actualServerName = reader.GetString(1);
+
+        if (!string.Equals(actualDatabaseName, expectedDatabaseName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"[DemoSeeder] Refusing to seed: target connection string resolves to database " +
+                $"'{actualDatabaseName}', not the validated throwaway database '{expectedDatabaseName}'.");
+        }
+
+        if (!string.Equals(actualServerName, expectedServerName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "[DemoSeeder] Refusing to seed: master and target resolve to different SQL Server instances.");
+        }
     }
 
     private static async Task ApplyMigrationsAsync(string connectionString)
