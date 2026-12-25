@@ -15,9 +15,9 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 196 |
+| IMPLEMENTED+TESTED | 198 |
 | IMPLEMENTED-NO-TEST | 0 |
-| MISSING | 6 |
+| MISSING | 4 |
 | BLOCKED | 22 |
 | CODE-NO-TEST | 28 |
 | **TOTAL** | **252** |
@@ -323,7 +323,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | NFR-042 | IMPLEMENTED+TESTED | CI: dotnet format --verify-no-changes | Format/analyzers in CI |
 | NFR-050 | IMPLEMENTED+TESTED | NFR_050_AllMigrations_ApplyFromScratch | Layers incl. migrations from scratch |
 | NFR-051 | IMPLEMENTED+TESTED | Test names carry requirement IDs (this matrix) | IDs in test names |
-| NFR-052 | MISSING | — | Demo/load data generator (no generator found in src/tests) |
+| NFR-052 | IMPLEMENTED+TESTED | tools/SupplyForge.DemoDataGenerator/DemoSeeder.cs + tests/DemoData.IntegrationTests/DemoDataGeneratorTests.cs | Demo/load data generator: seeds a minimal coherent dataset (Master Data, Inventory, Sales, Fulfillment, Finance) into a throwaway `b4_demo_` DB after applying all module migrations; verifies counts, referential integrity (SO-line→SO, invoice-line→invoice, invoice total = sum of lines, dispatch→FulfillmentOrder) and the non-throwaway guard; 3 integration tests
 | NFR-060 | IMPLEMENTED+TESTED | docker-compose.yml (app + SQL Server) | One-compose-path |
 | NFR-061 | IMPLEMENTED+TESTED | CI: container build step on PR | CI build+test+format+container build |
 | NFR-062 | IMPLEMENTED+TESTED | README.md; OpenAPI INT-052 | README/runbook/OpenAPI |
@@ -335,7 +335,7 @@ Stock correctness: no unblocked gaps (INV-003/004/012 via PRs #7-9; WAC-01 via W
 Security: PLT-023/PLT-024 (BLOCKED — PRD text has no implementable detail).
 Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in code). FIN-014, FIN-CALC-16, FIN-049, FIN-050 now IMPLEMENTED+TESTED.
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
-Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FIN-024, NFR-052, SAL-050, plus CODE-NO-TEST items above.
+Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FIN-024, SAL-050, plus CODE-NO-TEST items above. NFR-052 now IMPLEMENTED+TESTED via tools/SupplyForge.DemoDataGenerator + tests/DemoData.IntegrationTests (3 tests).
 
 Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 

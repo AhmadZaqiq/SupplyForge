@@ -67,6 +67,9 @@
   <Folder Name="/tests/ArchitectureTests/">
     <Project Path="tests/ArchitectureTests/SupplyForge.ArchitectureTests.csproj" />
   </Folder>
+  <Folder Name="/tests/DemoData.IntegrationTests/">
+    <Project Path="tests/DemoData.IntegrationTests/SupplyForge.DemoData.IntegrationTests.csproj" />
+  </Folder>
   <Folder Name="/tests/Finance.IntegrationTests/">
     <Project Path="tests/Finance.IntegrationTests/SupplyForge.Finance.IntegrationTests.csproj" />
   </Folder>
@@ -120,5 +123,8 @@
   </Folder>
   <Folder Name="/tests/Reporting.UnitTests/">
     <Project Path="tests/Reporting.UnitTests/SupplyForge.Reporting.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/SupplyForge.DemoDataGenerator/SupplyForge.DemoDataGenerator.csproj" />
   </Folder>
 </Solution>

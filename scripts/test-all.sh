@@ -7,9 +7,9 @@
 # and drop throwaway databases concurrently.
 #
 # Usage:
-#   scripts/test-all.sh                     # run all 18 test projects
-#   scripts/test-all.sh --integration-only  # run only the nine SQL Server integration test projects
-#   scripts/test-all.sh --unit-only         # run only the eight unit projects + architecture
+#   scripts/test-all.sh                     # run all 21 test projects
+#   scripts/test-all.sh --integration-only  # run only the eleven SQL Server integration test projects
+#   scripts/test-all.sh --unit-only         # run only the ten unit/architecture projects
 #
 # Exit codes:
 #   0   all projects passed
@@ -79,6 +79,7 @@ INTEGRATION_PROJECTS=(
   "tests/Shipping.IntegrationTests"
   "tests/Fulfillment.IntegrationTests"
   "tests/Reporting.IntegrationTests"
+  "tests/DemoData.IntegrationTests"
 )
 
 if [ "$INTEGRATION_ONLY" = true ]; then

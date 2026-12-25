@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SupplyForge.DemoDataGenerator</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/MasterData/SupplyForge.MasterData.Infrastructure/SupplyForge.MasterData.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Modules/Inventory/SupplyForge.Inventory.Infrastructure/SupplyForge.Inventory.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Modules/Sales/SupplyForge.Sales.Infrastructure/SupplyForge.Sales.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Modules/Fulfillment/SupplyForge.Fulfillment.Infrastructure/SupplyForge.Fulfillment.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Modules/Finance/SupplyForge.Finance.Infrastructure/SupplyForge.Finance.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
