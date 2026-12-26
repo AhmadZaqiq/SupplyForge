@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 203 |
+| IMPLEMENTED+TESTED | 204 |
 | IMPLEMENTED-NO-TEST | 0 |
 | MISSING | 4 |
 | BLOCKED | 22 |
-| CODE-NO-TEST | 23 |
+| CODE-NO-TEST | 22 |
 | **TOTAL** | **252** |
 
 
@@ -327,7 +327,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | NFR-060 | IMPLEMENTED+TESTED | docker-compose.yml (app + SQL Server) | One-compose-path |
 | NFR-061 | IMPLEMENTED+TESTED | CI: container build step on PR | CI build+test+format+container build |
 | NFR-062 | IMPLEMENTED+TESTED | README.md; OpenAPI INT-052 | README/runbook/OpenAPI |
-| NFR-070 | CODE-NO-TEST | src/Modules/Fulfillment/… (DateTime.UtcNow) | UTC timestamps; no ID test |
+| NFR-070 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/NFR_070_UtcTimestampTests.cs + tests/ArchitectureTests/NFR_070_TimestampsUtcConventionTests.cs | UTC timestamps persisted as datetimeoffset (+00:00) via DateTimeOffset.UtcNow in production code; integration tests prove SQL Server round-trip preserves UTC offset; convention test scans src/ for DateTime.Now/DateTimeOffset.Now. |
 
 ## Gap summary (unblocked, highest-risk first)
 
