@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 201 |
+| IMPLEMENTED+TESTED | 202 |
 | IMPLEMENTED-NO-TEST | 0 |
 | MISSING | 4 |
 | BLOCKED | 22 |
-| CODE-NO-TEST | 25 |
+| CODE-NO-TEST | 24 |
 | **TOTAL** | **252** |
 
 
@@ -222,7 +222,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FUL-032 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | TXN1 before TXN2 shipment creation |
 | FUL-033 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Partial dispatch |
 | FUL-034 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FUL_034_DispatchNoteIntegrationTests.cs | Dispatch note HTML/print generated from existing Dispatch records (FUL_034_Integration_* tests) |
-| FUL-035 | CODE-NO-TEST | src/Modules/Fulfillment/…/Dispatch.cs | DispatchStatus only |
+| FUL-035 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FUL_035_DispatchStatusOnlyTests.cs | DispatchStatus only |
 | FUL-040 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs | Cancel after pick |
 
 ## Shipping (SHP)
