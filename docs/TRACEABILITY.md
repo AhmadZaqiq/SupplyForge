@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 202 |
+| IMPLEMENTED+TESTED | 203 |
 | IMPLEMENTED-NO-TEST | 0 |
 | MISSING | 4 |
 | BLOCKED | 22 |
-| CODE-NO-TEST | 24 |
+| CODE-NO-TEST | 23 |
 | **TOTAL** | **252** |
 
 
@@ -88,7 +88,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INV-013 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementHistoryTests.cs | Movement history |
 | INV-014 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/OpeningImportOrchestrationTests.cs | Opening balances import |
 | INV-020 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/ReservationIntegrationTests.cs | Per-line reservation from available |
-| INV-021 | CODE-NO-TEST | src/Modules/Sales/SupplyForge.Sales/SalesOrderStatus.cs | Concurrency atomicity (D-14; reservation flag default OFF) |
+| INV-021 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/ReservationIntegrationTests.cs | Concurrency atomicity: no over-commit, no double-reserve (D-14). Four INV-021 tests: idempotent replay returns identical result, payload mismatch throws, multi-line no-double-reserve, failed reservation no partial changes. Existing D14 concurrency tests cover concurrent no-over-reserve (§12.3), backorder receipt FIFO (§12.1/§12.10), opposite-order deadlock-free (§12.9), reconciliation drift (§12.8). D-14 ADR remains DRAFT pending owner sign-off; pick transition (§12.15) deferred to Fulfillment under D14-ACCEPT-1. |
 | INV-022 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/ReservationIntegrationTests.cs | Serve by confirmation time |
 | INV-023 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/ReservationIntegrationTests.cs | Partial reservation + backorder |
 | INV-024 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs | Reservation states |
