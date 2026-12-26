@@ -540,6 +540,119 @@ public sealed class ReservationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV_021_Integration_IdempotentReplay_ReturnsIdenticalResult()
+    {
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        ReserveCommand command = CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow);
+
+        var first = await service.ReserveAsync(command, "k1");
+        var replay = await service.ReserveAsync(command, "k1");
+
+        // Replay must return the same result (ReservedQty, BackorderedQty).
+        Assert.Equal(first.Lines.Count, replay.Lines.Count);
+        for (int i = 0; i < first.Lines.Count; i++)
+        {
+            Assert.Equal(first.Lines[i].ReservedQty, replay.Lines[i].ReservedQty);
+            Assert.Equal(first.Lines[i].BackorderedQty, replay.Lines[i].BackorderedQty);
+            Assert.Equal(first.Lines[i].SalesOrderLineId, replay.Lines[i].SalesOrderLineId);
+        }
+
+        // Only one reservation in DB; Reserved unchanged.
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        Assert.Equal(1, await inv.Reservations.CountAsync(r => r.SalesOrderId == orderId));
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(4m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task INV_021_Integration_IdempotentReplay_PayloadMismatch_Throws()
+    {
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        ReserveCommand command1 = CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow);
+        // Same orderId but different qty = different payload (different hash).
+        ReserveCommand command2 = CommandFor(orderId, _productId, _warehouse1Id, 6m, DateTimeOffset.UtcNow);
+
+        await service.ReserveAsync(command1, "k1");
+
+        // Replaying with a different payload must throw.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ReserveAsync(command2, "k1"));
+
+        // No additional reservation created; Reserved unchanged.
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        Assert.Equal(1, await inv.Reservations.CountAsync(r => r.SalesOrderId == orderId));
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        Assert.Equal(4m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task INV_021_Integration_IdempotentReplay_MultiLine_NoDoubleReserve()
+    {
+        await SeedStockAsync(10m);
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+        var command = new ReserveCommand(orderId, Guid.NewGuid(), DateTimeOffset.UtcNow,
+            new[]
+            {
+                new ReservationLineInput(Guid.NewGuid(), _productId, _warehouse1Id, null, 3m),
+                new ReservationLineInput(Guid.NewGuid(), _productId, _warehouse1Id, null, 3m),
+            });
+
+        var first = await service.ReserveAsync(command, "kmulti");
+        var replay = await service.ReserveAsync(command, "kmulti");
+
+        // Replay returns same result.
+        Assert.Equal(first.Lines.Count, replay.Lines.Count);
+        for (int i = 0; i < first.Lines.Count; i++)
+        {
+            Assert.Equal(first.Lines[i].ReservedQty, replay.Lines[i].ReservedQty);
+            Assert.Equal(first.Lines[i].BackorderedQty, replay.Lines[i].BackorderedQty);
+        }
+
+        // Only 2 reservations created (one per line), not 4.
+        await using var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        Assert.Equal(2, await inv.Reservations.CountAsync(r => r.SalesOrderId == orderId));
+        var balance = await inv.StockBalances.SingleAsync(b => b.ProductId == _productId);
+        // 3 + 3 = 6 reserved (but only 10 available, so 6 reserved total)
+        Assert.Equal(6m, balance.Reserved);
+    }
+
+    [Fact]
+    public async Task INV_021_Integration_FailedReservation_NoPartialChanges()
+    {
+        // Seed 0 stock (absent balance) — reservation will fully backorder.
+        await SeedStockAsync(0m);
+        // Remove the balance to simulate absent (SeedStockAsync creates one with 0 on-hand)
+        await using (var inv = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create()))
+        {
+            var balances = await inv.StockBalances.ToListAsync();
+            inv.StockBalances.RemoveRange(balances);
+            await inv.SaveChangesAsync();
+        }
+
+        using var scope = CreateSystemScope();
+        var service = scope.ServiceProvider.GetRequiredService<IReservationCommand>();
+        Guid orderId = Guid.NewGuid();
+
+        // This should succeed but fully backorder (0 reserved).
+        var result = await service.ReserveAsync(CommandFor(orderId, _productId, _warehouse1Id, 4m, DateTimeOffset.UtcNow), "kfail");
+
+        Assert.Equal(0m, result.Lines[0].ReservedQty);
+        Assert.Equal(4m, result.Lines[0].BackorderedQty);
+
+        // No reservation rows created (fully backordered).
+        await using var inv2 = new InventoryDbContext(ThrowawayDatabase.Inventory(_dbName), SystemBranchScope.Create());
+        Assert.Equal(0, await inv2.Reservations.CountAsync(r => r.SalesOrderId == orderId));
+    }
+
+    [Fact]
     public async Task INV_022_Integration_FIFO_OlderPriorityReservedFirst()
     {
         await SeedStockAsync(5m);
