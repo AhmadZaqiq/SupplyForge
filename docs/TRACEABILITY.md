@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 200 |
+| IMPLEMENTED+TESTED | 201 |
 | IMPLEMENTED-NO-TEST | 0 |
 | MISSING | 4 |
 | BLOCKED | 22 |
-| CODE-NO-TEST | 26 |
+| CODE-NO-TEST | 25 |
 | **TOTAL** | **252** |
 
 
@@ -152,7 +152,7 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INB-004 | BLOCKED | — | PurchaseOrderCancelled handling; ADR-015/OD-02 not accepted |
 | INB-005 | BLOCKED | — | PurchaseOrderRevised handling; ADR-015 |
 | INB-006 | BLOCKED | — | PurchaseOrderClosed partial-close; ADR-017 |
-| INB-010 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Delivery registration |
+| INB-010 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs | Delivery registration |
 | INB-011 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Unmatched delivery |
 | INB-020 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR per PO line |
 | INB-021 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR statuses |
