@@ -166,6 +166,66 @@ public sealed class GoodsReceiptIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INB_010_Integration_DeliveryInfo_AcceptedAndPersisted()
+    {
+        Guid warehouseId = Guid.NewGuid();
+        Guid poId = Guid.NewGuid();
+        Guid productId = Guid.NewGuid();
+        Guid locationId = Guid.NewGuid();
+        Guid supplierId = Guid.NewGuid();
+
+        _poLineQuery.AddMatched(poId, productId);
+        _poLineQuery.AddPoLine(poId, productId, 100m, 0m, 0m);
+
+        DateTimeOffset deliveredAt = new DateTimeOffset(2026, 12, 20, 9, 30, 0, TimeSpan.FromHours(2));
+
+        Guid grId = await _service.CreateGoodsReceiptAsync(
+            new CreateGoodsReceiptCommand(
+                null, supplierId, "DN-123", "Carrier X / Truck 42", deliveredAt,
+                warehouseId,
+                new List<GoodsReceiptLineInput>
+                {
+                    new(poId, productId, 10m, "EA", locationId, 100m),
+                }),
+            "key-gr-inb010-delivery-1");
+
+        GoodsReceipt? gr = await _db.GoodsReceipts.Include(g => g.Lines).FirstAsync(g => g.Id == grId);
+        Assert.NotNull(gr);
+        Assert.Equal(supplierId, gr.SupplierId);
+        Assert.Equal("DN-123", gr.DeliveryNote);
+        Assert.Equal("Carrier X / Truck 42", gr.Carrier);
+        Assert.Equal(deliveredAt, gr.DeliveredAt);
+        Assert.Equal(TimeSpan.FromHours(2), gr.DeliveredAt.Offset);
+        Assert.Single(gr.Lines);
+    }
+
+    [Fact]
+    public async Task INB_010_Integration_FutureDeliveryTimestamp_Rejected_NoPersistedGoodsReceipt()
+    {
+        Guid warehouseId = Guid.NewGuid();
+        Guid poId = Guid.NewGuid();
+        Guid productId = Guid.NewGuid();
+        Guid locationId = Guid.NewGuid();
+
+        _poLineQuery.AddMatched(poId, productId);
+        _poLineQuery.AddPoLine(poId, productId, 100m, 0m, 0m);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.CreateGoodsReceiptAsync(
+                new CreateGoodsReceiptCommand(
+                    null, Guid.NewGuid(), "DN", "Carrier", DateTimeOffset.UtcNow.AddHours(1),
+                    warehouseId,
+                    new List<GoodsReceiptLineInput>
+                    {
+                        new(poId, productId, 10m, "EA", locationId, 100m),
+                    }),
+                "key-gr-inb010-future-1"));
+
+        Assert.Contains("Delivery timestamp cannot be in the future (INB-010).", ex.Message);
+        Assert.Equal(0, await _db.GoodsReceipts.CountAsync());
+    }
+
+    [Fact]
     public async Task INB_021_Integration_CancelDraftGoodsReceipt()
     {
         Guid warehouseId = Guid.NewGuid();
