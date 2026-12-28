@@ -185,9 +185,60 @@ public sealed class RequisitionOrchestrationTests : IAsyncLifetime
     private async Task<(IServiceScope Scope, RequisitionCommandService Service, ProcurementDbContext Db, BranchScopeHolder Holder)> CreateBranchScopeAsync(Guid branchId)
     {
         var scope = _services.CreateScope();
-        var provider = scope.ServiceProvider.GetRequiredService<IBranchScopeProvider>();
         var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
-        holder.Scope = await provider.ResolveAsync(branchId);
+        // Branch scopes are built directly from the branch id; IBranchScopeProvider
+        // resolves by user, not branch, so construct the single-branch scope here.
+        holder.Scope = new RequestBranchScope(new[] { branchId }, isCompanyWide: false);
+        var service = scope.ServiceProvider.GetRequiredService<RequisitionCommandService>();
+        var db = scope.ServiceProvider.GetRequiredService<ProcurementDbContext>();
+        return (scope, service, db, holder);
+    }
+
+    /// <summary>
+    /// Creates a fresh scope whose current user is the approver (2222) with the
+    /// approval permission granted and a branch scope for <paramref name="branchId"/>.
+    /// Mirrors the Transfer suite's approver scope so the creator (1111) and the
+    /// approver (2222) are distinct users for the no-self-approval tests.
+    /// </summary>
+    private (IServiceScope Scope, RequisitionCommandService Service, ProcurementDbContext Db, BranchScopeHolder Holder) CreateApproverScopeAsync(Guid branchId)
+    {
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddSingleton(TimeProvider.System);
+        sc.AddScoped<BranchScopeHolder>();
+        sc.AddScoped<ICurrentBranchScope>(sp => sp.GetRequiredService<BranchScopeHolder>().Scope);
+        sc.AddScoped<IBranchScopeProvider, BranchScopeProvider>();
+        sc.AddScoped<PlatformSharedServices>();
+        sc.AddScoped<IAuditWriter>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<IIdempotencyStore>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<IDocumentSequenceService>(sp => sp.GetRequiredService<PlatformSharedServices>());
+        sc.AddScoped<SupplyForge.MasterData.Contracts.Warehouse.IWarehouseBranchResolver, WarehouseBranchResolver>();
+        sc.AddScoped<Outbox>();
+        sc.AddScoped<IOutbox>(sp => sp.GetRequiredService<Outbox>());
+        sc.AddScoped<ICurrentUser>(_ => new TestApproverUser());
+        sc.AddScoped<ICorrelationIdProvider>(_ => new TestCorrelationIdProvider());
+        sc.AddScoped<IBranchGuard>(sp => new BranchGuard(sp.GetRequiredService<ICurrentBranchScope>()));
+        sc.AddScoped<SupplyForge.PlatformCore.Contracts.Security.IPermissionResolver, FakePermissionResolver>();
+        sc.AddScoped<RequisitionCommandService>();
+
+        sc.AddDbContext<PlatformCoreDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", PlatformCoreDbContext.Schema)));
+        sc.AddDbContext<MasterDataDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", MasterDataDbContext.Schema)));
+        sc.AddDbContext<IntegrationsDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", IntegrationsDbContext.Schema)));
+        sc.AddDbContext<ProcurementDbContext>(o => o.UseSqlServer(ThrowawayDatabase.For(_dbName), sql =>
+            sql.MigrationsHistoryTable("__EFMigrationsHistory", ProcurementDbContext.Schema)));
+
+        sc.AddScoped<IDbSessionFactory>(sp => new AmbientDbSessionFactory(
+            sp.GetRequiredService<PlatformCoreDbContext>(),
+            sp.GetRequiredService<IntegrationsDbContext>(),
+            sp.GetRequiredService<MasterDataDbContext>(),
+            sp.GetRequiredService<ProcurementDbContext>()));
+
+        var scope = sc.BuildServiceProvider().CreateScope();
+        var holder = scope.ServiceProvider.GetRequiredService<BranchScopeHolder>();
+        holder.Scope = new RequestBranchScope(new[] { branchId }, isCompanyWide: false);
         var service = scope.ServiceProvider.GetRequiredService<RequisitionCommandService>();
         var db = scope.ServiceProvider.GetRequiredService<ProcurementDbContext>();
         return (scope, service, db, holder);
@@ -262,6 +313,70 @@ public sealed class RequisitionOrchestrationTests : IAsyncLifetime
             Assert.Equal("1", message!.Version.ToString());
             Assert.Equal(_branch1Id.ToString(), message.BranchId);
             Assert.Contains(id.ToString(), message.PayloadJson);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_002_SubmitRequisition_EmitsApprovalRequestedOutbox()
+    {
+        var (scope, service, _, _) = CreateSystemScope();
+        try
+        {
+            Guid id = await service.CreateRequisitionAsync(ValidCommand(_warehouse1Id), "create-approval-req");
+            await service.SubmitRequisitionAsync(id, "submit-approval-req");
+
+            await using var integrations = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+            var message = await integrations.OutboxMessages
+                .Where(m => m.EventType == "ApprovalRequested")
+                .OrderByDescending(m => m.OccurredAt)
+                .FirstOrDefaultAsync();
+
+            Assert.NotNull(message);
+            Assert.Equal("1", message!.Version.ToString());
+            Assert.Equal(_branch1Id.ToString(), message.BranchId);
+            Assert.Contains(id.ToString(), message.PayloadJson);
+            Assert.Contains("Requisition", message.PayloadJson);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_002_SubmitRequisition_TransactionalAtomicity_StateAuditOutbox()
+    {
+        var (scope, service, _, _) = CreateSystemScope();
+        try
+        {
+            Guid id = await service.CreateRequisitionAsync(ValidCommand(_warehouse1Id), "create-txn-atomic");
+            await service.SubmitRequisitionAsync(id, "submit-txn-atomic");
+
+            // State persisted
+            await using var proc = new ProcurementDbContext(ThrowawayDatabase.Procurement(_dbName), SystemBranchScope.Create());
+            var requisition = await proc.PurchaseRequisitions.FindAsync(id);
+            Assert.NotNull(requisition);
+            Assert.Equal(RequisitionStatus.Submitted, requisition.Status);
+            Assert.NotNull(requisition.RequisitionNumber);
+
+            // Audit written
+            await using var plat = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+            bool audited = await plat.AuditLogs.AnyAsync(a => a.Action == "RequisitionSubmitted"
+                && a.EntityId == id.ToString());
+            Assert.True(audited);
+
+            // Both outbox events written in the same transaction
+            await using var ig = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+            bool submitted = await ig.OutboxMessages.AnyAsync(m => m.EventType == "RequisitionSubmitted"
+                && m.PayloadJson.Contains(id.ToString()));
+            bool approvalRequested = await ig.OutboxMessages.AnyAsync(m => m.EventType == "ApprovalRequested"
+                && m.PayloadJson.Contains(id.ToString()));
+            Assert.True(submitted);
+            Assert.True(approvalRequested);
         }
         finally
         {
@@ -507,6 +622,315 @@ public sealed class RequisitionOrchestrationTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Creates and submits a requisition as the creator (1111) under system scope,
+    /// leaving it in Submitted for an approver (2222) to act on.
+    /// </summary>
+    private async Task<Guid> CreateSubmittedRequisitionAsync(string createKey, string submitKey)
+    {
+        var (scope, service, _, _) = CreateSystemScope();
+        try
+        {
+            Guid id = await service.CreateRequisitionAsync(ValidCommand(_warehouse1Id), createKey);
+            await service.SubmitRequisitionAsync(id, submitKey);
+            return id;
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    private async Task<PurchaseRequisition> ReadRequisitionAsync(Guid id)
+    {
+        await using var db = new ProcurementDbContext(ThrowawayDatabase.Procurement(_dbName), SystemBranchScope.Create());
+        return await db.PurchaseRequisitions.Include(r => r.Lines).FirstAsync(r => r.Id == id);
+    }
+
+    [Fact]
+    public async Task PRC_003_ApproveRequisition_Success_OutboxAndAudit()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-approve-ok", "submit-approve-ok");
+
+        var (scope, service, db, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await service.ApproveRequisitionAsync(id, "approve-ok-1", "Looks good");
+
+            PurchaseRequisition? approved = await db.PurchaseRequisitions.FindAsync(id);
+            Assert.NotNull(approved);
+            Assert.Equal(RequisitionStatus.Approved, approved!.Status);
+            Assert.Equal(Guid.Parse("22222222-2222-2222-2222-222222222222"), approved.ApprovedByUserId);
+
+            // Audit entry
+            await using var plat = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+            bool audited = await plat.AuditLogs.AnyAsync(a => a.Action == "RequisitionApproved"
+                && a.EntityId == id.ToString());
+            Assert.True(audited);
+
+            // ADR-007 outbox: ApprovalDecided with decision Approved
+            await using var ig = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+            var message = await ig.OutboxMessages
+                .Where(m => m.EventType == "ApprovalDecided")
+                .OrderByDescending(m => m.OccurredAt)
+                .FirstOrDefaultAsync();
+            Assert.NotNull(message);
+            Assert.Contains("Approved", message!.PayloadJson);
+            Assert.Contains(id.ToString(), message.PayloadJson);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_Approve_NonApprover_Denied()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-nonapprover", "submit-nonapprover");
+
+        // Creator (1111) has no approval permission → UnauthorizedAccessException.
+        var (scope, service, _, _) = CreateSystemScope();
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                service.ApproveRequisitionAsync(id, "approve-nonapprover", "nope"));
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+
+        // Still Submitted, not Approved.
+        PurchaseRequisition? after = await ReadRequisitionAsync(id);
+        Assert.Equal(RequisitionStatus.Submitted, after!.Status);
+    }
+
+    [Fact]
+    public async Task PRC_003_Approve_SelfApproval_Denied()
+    {
+        // Approver (2222) creates, submits AND approves their own requisition.
+        Guid id;
+        var (createScope, createService, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            id = await createService.CreateRequisitionAsync(ValidCommand(_warehouse1Id), "create-self");
+            await createService.SubmitRequisitionAsync(id, "submit-self");
+        }
+        finally
+        {
+            createScope.Dispose();
+        }
+
+        var (approveScope, approveService, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                approveService.ApproveRequisitionAsync(id, "approve-self", "self"));
+        }
+        finally
+        {
+            approveScope.Dispose();
+        }
+
+        PurchaseRequisition? after = await ReadRequisitionAsync(id);
+        Assert.Equal(RequisitionStatus.Submitted, after!.Status);
+    }
+
+    [Fact]
+    public async Task PRC_003_Approve_WrongBranch_Denied()
+    {
+        // Requisition owned by branch 3 (warehouse3).
+        Guid id;
+        var (sysScope, sysService, _, _) = CreateSystemScope();
+        try
+        {
+            id = await sysService.CreateRequisitionAsync(ValidCommand(_warehouse3Id), "create-wrongbranch");
+            await sysService.SubmitRequisitionAsync(id, "submit-wrongbranch");
+        }
+        finally
+        {
+            sysScope.Dispose();
+        }
+
+        // Approver scoped to branch 1 cannot approve a branch-3 requisition.
+        var (scope, service, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+                service.ApproveRequisitionAsync(id, "approve-wrongbranch", "wrong"));
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_Approve_StaleState_Denied()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-stale", "submit-stale");
+
+        // Approve once (2222) → Approved.
+        var (scope1, service1, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await service1.ApproveRequisitionAsync(id, "approve-stale-1", "first");
+        }
+        finally
+        {
+            scope1.Dispose();
+        }
+
+        // Second approve on the now-Approved (stale) requisition → InvalidOperationException.
+        var (scope2, service2, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service2.ApproveRequisitionAsync(id, "approve-stale-2", "second"));
+        }
+        finally
+        {
+            scope2.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_RejectRequisition_Success_OutboxAndAudit()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-reject-ok", "submit-reject-ok");
+
+        var (scope, service, db, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await service.RejectRequisitionAsync(id, "reject-ok-1", "Not needed");
+
+            PurchaseRequisition? rejected = await db.PurchaseRequisitions.FindAsync(id);
+            Assert.NotNull(rejected);
+            Assert.Equal(RequisitionStatus.Rejected, rejected!.Status);
+            Assert.Equal(Guid.Parse("22222222-2222-2222-2222-222222222222"), rejected.ApprovedByUserId);
+
+            await using var plat = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+            bool audited = await plat.AuditLogs.AnyAsync(a => a.Action == "RequisitionRejected"
+                && a.EntityId == id.ToString());
+            Assert.True(audited);
+
+            await using var ig = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+            var message = await ig.OutboxMessages
+                .Where(m => m.EventType == "ApprovalDecided")
+                .OrderByDescending(m => m.OccurredAt)
+                .FirstOrDefaultAsync();
+            Assert.NotNull(message);
+            Assert.Contains("Rejected", message!.PayloadJson);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_ReturnForChangeRequisition_Success()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-return-ok", "submit-return-ok");
+
+        var (scope, service, db, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await service.ReturnForChangeAsync(id, "return-ok-1", "Fix the qty");
+
+            PurchaseRequisition? returned = await db.PurchaseRequisitions.FindAsync(id);
+            Assert.NotNull(returned);
+            Assert.Equal(RequisitionStatus.ReturnedForChange, returned!.Status);
+            Assert.Equal(Guid.Parse("22222222-2222-2222-2222-222222222222"), returned.ApprovedByUserId);
+
+            await using var plat = new PlatformCoreDbContext(ThrowawayDatabase.PlatformCore(_dbName));
+            bool audited = await plat.AuditLogs.AnyAsync(a => a.Action == "RequisitionReturnedForChange"
+                && a.EntityId == id.ToString());
+            Assert.True(audited);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_ConcurrentApprove_OneSucceedsOneConflicts()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-concurrent-approve", "submit-concurrent-approve");
+
+        var (scope1, service1, _, _) = CreateApproverScopeAsync(_branch1Id);
+        var (scope2, service2, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            // Two different idempotency keys, both as approver 2222, on the same
+            // requisition. At most one may win the rowversion; the loser must
+            // surface as a deterministic conflict (never a double approval).
+            Task t1 = service1.ApproveRequisitionAsync(id, "approve-concurrent-a", "first");
+            Task t2 = service2.ApproveRequisitionAsync(id, "approve-concurrent-b", "second");
+
+            var results = await Task.WhenAll(Wrap(t1), Wrap(t2));
+            Assert.True(results.Count(c => c) <= 1);
+
+            PurchaseRequisition? final = await ReadRequisitionAsync(id);
+            Assert.Equal(RequisitionStatus.Approved, final!.Status);
+        }
+        finally
+        {
+            scope1.Dispose();
+            scope2.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task PRC_003_IdempotentReplay_SameKey_NoDoubleDecide()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-idem-replay", "submit-idem-replay");
+
+        var (scope, service, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            // Same key + same comment: the replay is a no-op.
+            await service.ApproveRequisitionAsync(id, "approve-idem-replay", "approve");
+            await service.ApproveRequisitionAsync(id, "approve-idem-replay", "approve");
+
+            PurchaseRequisition? final = await ReadRequisitionAsync(id);
+            Assert.Equal(RequisitionStatus.Approved, final!.Status);
+            Assert.Equal(Guid.Parse("22222222-2222-2222-2222-222222222222"), final.ApprovedByUserId);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+
+        // Exactly one ApprovalDecided outbox for the single decision.
+        await using var ig = new IntegrationsDbContext(ThrowawayDatabase.Integrations(_dbName));
+        int decided = await ig.OutboxMessages.CountAsync(m => m.EventType == "ApprovalDecided"
+            && m.PayloadJson.Contains(id.ToString()));
+        Assert.Equal(1, decided);
+    }
+
+    [Fact]
+    public async Task PRC_003_Idempotency_PayloadMismatch_DifferentComment()
+    {
+        Guid id = await CreateSubmittedRequisitionAsync("create-idem-mismatch", "submit-idem-mismatch");
+
+        var (scope, service, _, _) = CreateApproverScopeAsync(_branch1Id);
+        try
+        {
+            await service.ApproveRequisitionAsync(id, "approve-idem-mismatch", "first comment");
+
+            // Same key, different comment → deterministic IDEM-04 payload mismatch.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveRequisitionAsync(id, "approve-idem-mismatch", "different comment"));
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
     private static async Task<bool> Wrap(Task task)
     {
         try
@@ -528,10 +952,28 @@ public sealed class RequisitionOrchestrationTests : IAsyncLifetime
         public bool IsAuthenticated => true;
     }
 
+    private sealed class TestApproverUser : ICurrentUser
+    {
+        private static readonly Guid ApproverUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        public Guid? UserId => ApproverUserId;
+        public bool IsAuthenticated => true;
+    }
+
     private sealed class FakePermissionResolver : IPermissionResolver
     {
+        private static readonly Guid ApproverUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
         public Task<bool> HasPermissionAsync(Guid userId, string permissionCode, CancellationToken cancellationToken = default)
-            => Task.FromResult(false);
+        {
+            // Only the approver (2222) holds the approval permission; the creator
+            // (1111) is denied so the authorization gate is exercised.
+            if (userId == ApproverUserId && permissionCode == "perm:approval.approve")
+            {
+                return Task.FromResult(true);
+            }
+            return Task.FromResult(false);
+        }
     }
 
     private sealed class TestCorrelationIdProvider : ICorrelationIdProvider

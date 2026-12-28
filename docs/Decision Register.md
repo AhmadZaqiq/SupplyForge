@@ -16,7 +16,7 @@
 | ADR-004 | Identity: KDF, tokens, lockout, scope freshness | **Not named in PRD**; topic inferred from unassigned “(ADR)” pointers (PLT-010, SEC-02, PLT-ROLE-5) | Accepted 2026-11-16 | **Accepted — topic = Identity** |
 | ADR-005 | Document numbering / sequences | **DONE** in NFR-043(9) | Accepted 2026-11-16 | **Accepted** |
 | ADR-006 | API surface (version/routes/paging/errors/concurrency/idempotency/auth HTTP) | **Decided** NFR-044/045 | Accepted 2026-11-16 | **Accepted — `X-Api-Key` frozen** |
-| ADR-007 | Approval engine | Required A1 (`11`) | **Proposed** (ADR/ADR-007.md exists; owner decision required) | In progress |
+| ADR-007 | Approval engine | Required A1 (`11`) | **Accepted** (2026-12-26 — Option B: per-document approval state machines, no self-approval, existing approval permission, hardcoded P1 thresholds; generic configurable policies and delegation PLT-033 deferred to P2) | In progress |
 | ADR-008 | Notifications + email fake | Required A0 (`11`, PLT-050…052) | Accepted 2026-11-16 | **Accepted** |
 | ADR-009 | API keys with scopes | Required A0 (`11`, INT-050) | Accepted 2026-11-16 | **Accepted — `X-Api-Key` frozen** |
 | ADR-010 | (Not specified in PRD reads) | Unknown | — | — |
@@ -159,12 +159,13 @@
 | D6 | Branch scope must **not** use `AmbientDbSession`; `ICurrentBranchScope` on the Platform Core side; EF global filter reads a **DbContext property**; out-of-scope create rejected; company-wide sees all; a user with no branches sees nothing. **Part 2 only.** |
 | — | **Removed** `CK_StorageLocation_IsBlocked_Implies_Inactive`: not PRD-required; a blocked Storage location can stay active. |
 | D7 | NFR-023 pagination (2026-12-22, autopilot): offset paging `page`/`pageSize` 1-based, default page size 20, server-side max 100; `page<1` or `pageSize<1` or `pageSize>100` rejected with 400 `validation_failed` ProblemDetails; deterministic ORDER BY with unique `Id` tie-breaker; envelope `PagedResult<T>` (same shape as `AuditLogPageResult`, PLT-076/INV-013). Pre-existing audit endpoint keeps its PLT-076 clamp (unchanged). Source: ADR-006 §3 + approved recommendation (default 20/max 100) + owner instruction 2026-12-22; repo convention PLT-076/INV-013. |
+| D8 | Step 3 Requisition approval Q-9 fail-closed (2026-12-27, owner directive): no owner-approved approval threshold exists (Q-9 open), so `RequisitionCommandService` does NOT auto-approve on Submit — a submitted requisition always requires an explicit Approve/Reject/ReturnForChange decision. No placeholder threshold (no 1000/5000/0) is used. Reuses the ADR-007 Option B single permission `perm:approval.approve` (PLT-034), branch/company scope, no self-approval (PLT-032, via new `CreatedByUserId`/`ApprovedByUserId`), rowversion concurrency + idempotency, and atomic audit + `ApprovalDecided` outbox. Configure real thresholds later only via an owner decision + ADR-019 (deferred P2). |
 
 ### Open
 
 | ID | Requirement |
 |---|---|
-| Q-E | Null branch scope must **fail closed for normal requests**; **seed and migration operations must retain the required system-level data access**. No resolution chosen. |
+| Q-E | Null branch scope must **fail closed for normal requests**; **seed and migration operations must retain the required system-level data access**. **Accepted** (2026-12-26 — Option A: fail-closed implemented via NoBranchScope + BranchGuard; SystemBranchScope seed/migration/background only, never HTTP). |
 
 ## 9. Workflow authority
 

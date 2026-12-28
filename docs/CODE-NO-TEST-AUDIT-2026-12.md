@@ -1,11 +1,24 @@
 # CODE-NO-TEST Evidence Audit — December 2026
 
+## Reconciliation update (2026-12-26)
+
+Four rows audited here have since been reclassified in `docs/TRACEABILITY.md` after their test PRs merged into main:
+- INV-021 → IMPLEMENTED+TESTED (PR #42 docs reconcile; four INV-021 regression tests present).
+- INB-010 → IMPLEMENTED+TESTED (PR #40).
+- FUL-035 → IMPLEMENTED+TESTED (PR #41).
+- NFR-070 → IMPLEMENTED+TESTED (PR #43).
+
+Eighteen additional rows classified VERIFIED_TESTED below were reclassified to IMPLEMENTED+TESTED in TRACEABILITY on verified test evidence: INV-041, WAC-03, WAC-08, WAC-09, WAC-10, INB-032, INB-034, INB-035, INB-036, INB-038, INB-051, SAL-024, SAL-032, SAL-040, FUL-014, FUL-031, FIN-052, FIN-CALC-15.
+- SAL-033 → IMPLEMENTED+TESTED (test added: SAL_033_Confirm_RechecksAvailability_ShortfallBackorders; seed 2m, draft 8m, confirm -> reserve 2m + backorder 6m).
+Remaining CODE-NO-TEST rows: PRC-051, PRC-053, FIN-012.
+
+
 Scope: all 26 requirements currently classified `CODE-NO-TEST` in `docs/TRACEABILITY.md`.
 Audit type: evidence audit only. No production code, tests, migrations, or TRACEABILITY counts were changed.
 
 ## Summary
 
-- Total audited: 26
+- Total audited: 26 (23 now reclassified to IMPLEMENTED+TESTED — 4 above, 18 below, plus SAL-033; 3 remain CODE-NO-TEST)
 - VERIFIED_TESTED: 18
 - PARTIALLY_TESTED: 4
 - IMPLEMENTED_UNTESTED: 3

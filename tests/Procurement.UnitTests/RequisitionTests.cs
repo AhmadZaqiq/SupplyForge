@@ -35,8 +35,10 @@ public sealed class RequisitionTests
         FakeOutbox outbox,
         FakeDocumentSequence sequences,
         FakeAuditWriter audit,
-        FakeSessionFactory sessionFactory)
+        FakeSessionFactory sessionFactory,
+        IPermissionResolver? permissionResolver = null)
     {
+        permissionResolver ??= new FakePermissionResolver(grant: true);
         return new RequisitionCommandService(
             db,
             new FakeCurrentUser(Guid.NewGuid()),
@@ -46,6 +48,7 @@ public sealed class RequisitionTests
             sequences,
             resolver,
             new FakeBranchGuard(),
+            permissionResolver,
             audit,
             sessionFactory);
     }
@@ -138,8 +141,8 @@ public sealed class RequisitionTests
         Assert.NotNull(requisition);
         Assert.Equal(RequisitionStatus.Submitted, requisition.Status);
         Assert.Equal("REQ000001", requisition.RequisitionNumber);
-        var evt = Assert.Single(outbox.Events);
-        Assert.Equal("RequisitionSubmitted", evt.EventType);
+        Assert.Contains(outbox.Events, e => e.EventType == "RequisitionSubmitted");
+        Assert.Contains(outbox.Events, e => e.EventType == "ApprovalRequested");
     }
 
     [Fact]
@@ -235,6 +238,14 @@ public sealed class RequisitionTests
         public void RequireAccess(Guid branchId) { }
         public bool TryRequireAccess(Guid branchId) => true;
         public bool CanAccessAllBranches => false;
+    }
+
+    private sealed class FakePermissionResolver(bool grant) : IPermissionResolver
+    {
+        public bool Grant { get; } = grant;
+
+        public Task<bool> HasPermissionAsync(Guid userId, string permissionCode, CancellationToken cancellationToken = default)
+            => Task.FromResult(Grant);
     }
 
     private sealed class FakeIdempotencyStore : IIdempotencyStore
