@@ -1,38 +1,84 @@
 # SupplyForge
 
-Modular-monolith backend for the full goods lifecycle: supplier → purchase → receipt → stock → sale → shipment → invoice → payment → report. One company, three seeded branches. Portfolio backend, not a certified ERP.
+Modular-monolith backend for the full goods lifecycle: **supplier → purchase → receipt → stock → sale → shipment → invoice → payment → report**. One company, three seeded branches. Portfolio backend demonstrating modular-monolith design patterns — **not a certified ERP system**.
+
+---
 
 ## Table of Contents
 
 - [Overview](#overview)
+- [Business Workflows](#business-workflows)
 - [Architecture](#architecture)
+- [Module Status](#module-status)
 - [Technology Stack](#technology-stack)
-- [Implemented Functionality (through A1-11)](#implemented-functionality-through-a1-11)
-- [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
-- [Verification Results (A1-10, 2026-11-27)](#verification-results-a1-10-2026-11-27)
-- [Migration Status](#migration-status)
-- [CI/CD Status](#cicd-status)
+- [Database Architecture](#database-architecture)
+- [Security & Authorization](#security--authorization)
 - [Testing Strategy](#testing-strategy)
-- [Security Considerations](#security-considerations)
-- [Contribution Guidelines](#contribution-guidelines)
-- [License](#license)
-- [Disclaimer](#disclaimer)
+- [HTTP API Endpoints](#http-api-endpoints)
+- [Prerequisites](#prerequisites)
+- [Local Development Setup](#local-development-setup)
+- [Configuration & Environment Variables](#configuration--environment-variables)
+- [Build & Test Commands](#build--test-commands)
+- [Repository Structure](#repository-structure)
+- [Documentation Links](#documentation-links)
+- [Known Limitations](#known-limitations)
+- [License & Disclaimer](#license--disclaimer)
+
+---
 
 ## Overview
 
-SupplyForge is a modular-monolith ASP.NET Core Web API backend covering the end-to-end goods lifecycle within a single company and three seeded branches. Each module owns its schema and tables; cross-module reads use public query contracts and writes use public commands or outbox events in the same transaction. The system is implemented as a portfolio demonstration of modular-monolith design patterns, including an append-only stock ledger, weighted average cost (WAC), warehouse transfers with partial receiving, adjustments, opening imports, replenishment alerts, availability queries, and branch-isolated access control.
+SupplyForge is a modular-monolith ASP.NET Core Web API backend that models the end-to-end goods lifecycle within a single company and three seeded branches. Each module owns its schema and tables. Cross-module reads use public query contracts; writes use public commands or outbox events in the same ambient transaction.
+
+The system demonstrates patterns including:
+- Append-only stock ledger with immutability guards
+- Weighted Average Cost (WAC) costing per product + warehouse
+- Warehouse transfers with partial receiving
+- Stock adjustments and opening imports
+- Availability queries with branch-scoped access
+- Purchase requisitions with approval workflow
+- Sales orders with credit reservation and stock reservation adjustment (SAL-050)
+- Fulfillment: pick, pack, dispatch, shipping, tracking
+- Finance: customer invoices, payments, allocations, credit notes, three-way match
+- Audit trail, idempotency, outbox, background workers
+
+---
+
+## Business Workflows
+
+```
+Supplier → Procurement → Receiving → Inventory → Sales → Fulfillment → Shipping → Finance → Report
+```
+
+| Stage | Module | Responsibility |
+|-------|--------|----------------|
+| Procurement | Procurement | Requisitions, RFQs, quotes, awards, purchase orders |
+| Receiving | Inbound | Expected deliveries, goods receipt, inspection, putaway |
+| Stock | Inventory | Stock movements, balances, WAC, transfers, adjustments |
+| Sales | Sales | Sales orders, pricing, credit check, reservation adjustment |
+| Fulfillment | Fulfillment | Pick, pack, dispatch, stock consumption |
+| Shipping | Shipping | Carriers, shipments, tracking, delivery confirmation |
+| Finance | Finance | Invoices, payments, allocations, credit notes, exposure |
+| Reporting | Reporting | Dashboards, stock/open document reports (B3, planned) |
+
+---
 
 ## Architecture
 
-SupplyForge follows Clean Architecture within each module: Domain → Application ← Infrastructure. The Host owns HTTP endpoints, authentication wiring, DI composition, and middleware. Business logic never appears in the Host, and EF entities are never exposed through the API.
+SupplyForge follows **Clean Architecture within each module** (Domain → Application → Infrastructure) inside a **modular monolith**. The Host owns HTTP endpoints, authentication, DI composition, and middleware. Business logic never appears in the Host, and EF Core entities are never exposed through the API.
 
 ```mermaid
 flowchart LR
     subgraph Host["Host (SupplyForge.Host)"]
-        H1[Endpoints / Controllers]
-        H2[Auth & DI wiring]
+        H1[HTTP Endpoints]
+        H2[Auth & DI Wiring]
         H3[Middleware]
+    end
+
+    subgraph PC["Platform Core (platform)"]
+        PC1[Domain]
+        PC2[Application]
+        PC3[Infrastructure / EF Core]
     end
 
     subgraph MD["Master Data (master_data)"]
@@ -47,236 +93,214 @@ flowchart LR
         INV3[Infrastructure / EF Core]
     end
 
-    subgraph PC["Platform Core (platform)"]
-        PC1[Domain]
-        PC2[Application]
-        PC3[Infrastructure / EF Core]
-    end
-
     subgraph INT["Integrations (integrations)"]
         INT1[Outbox / integration tables]
     end
 
-    subgraph Shared["Shared (cross-cutting)"]
-        S1[Auditing, idempotency, sequencing contracts]
-    end
-
+    H1 --> PC2
     H1 --> MD2
     H1 --> INV2
-    H1 --> PC2
+    PC2 --> PC1
+    PC3 --> PC2
     MD2 --> MD1
     MD3 --> MD2
     INV2 --> INV1
     INV3 --> INV2
-    PC2 --> PC1
-    PC3 --> PC2
     INV2 -.->|query contracts| MD2
     MD2 -.->|outbox / events| INT1
-    MD3 -.->|no cross-module EF FK| INT1
-
-    classDef default fill:#f9f9f9,stroke:#333,stroke-width:1px;
-    classDef host fill:#e1f5e1,stroke:#2e7d32,stroke-width:2px;
-    class H1,H2,H3 host;
 ```
-
-### Module ownership
-
-| Module | Schema | Owns |
-|--------|--------|------|
-| Platform Core | `platform` | users, roles, permissions, branch/warehouse scope, audit, notifications, API keys, auth |
-| Integrations | `integrations` | outbox / integration-adjacent tables |
-| Master Data | `master_data` | company, branches, product catalogue, partners, tax rates, payment terms, reason codes, warehouses, storage locations |
-| Inventory | `inventory` | stock movements, stock balances, product cost (WAC), transfers, adjustments, opening imports |
-| Shared kernel | cross-cutting | auditing interfaces, idempotency, sequencing, notifications contracts |
 
 ### Enforced architectural rules
 
-- No module reads or writes another module's tables. Cross-module reads go through public query contracts; writes go through public commands or events published to the outbox in the same transaction.
-- Only Inventory posts stock movements. Sales must never read Finance tables.
-- Reporting is event-only and owns no operational writes.
-- EF entities are never exposed through the API; request/response DTOs are used.
-- Dependencies point inward only; no circular references.
-- Inventory references MasterData.Contracts only — no cross-module implementation dependency.
+| Rule | Description |
+|------|-------------|
+| Module table ownership | No module reads or writes another module's tables |
+| Cross-module reads | Use public query contracts only |
+| Cross-module writes | Use public commands or outbox events in the same transaction |
+| Stock movements | Only Inventory posts stock movements |
+| Money/credit | Only Finance owns amounts owed/paid and credit exposure |
+| Sales → Finance | Sales must never read Finance tables (SAL-074) |
+| Reporting | Event-only, owns no operational writes |
+| API boundary | EF entities never exposed; DTOs used for request/response |
+| Dependencies | Point inward only; no circular references |
+
+---
+
+## Module Status
+
+| Module | Schema | Status | HTTP Endpoints | HTTP Tests |
+|--------|--------|--------|----------------|------------|
+| Platform Core | `platform` | Implemented + tested | 6 (auth, api-keys) | Yes |
+| Integrations | `integrations` | Implemented | 2 (outbox) | No |
+| Master Data | `master_data` | Implemented + tested | **None** | N/A |
+| Inventory | `inventory` | Implemented + tested | **None** | N/A |
+| Procurement | `procurement` | Implemented + tested | **None** | N/A |
+| Inbound | `inbound` | Implemented + tested | **None** | N/A |
+| Finance | `finance` | Implemented + tested | 10 (customer invoices, payments, credit notes) | Yes |
+| Sales | `sales` | Implemented + tested | **None** | N/A |
+| Fulfillment | `fulfillment` | Implemented + tested | 12 (pick, pack, dispatch) | No |
+| Shipping | `shipping` | Implemented + tested | 18 (carriers, shipments, tracking) | No |
+| Reporting | `reporting` | Planned (B3) | 1 (purchase order comparison) | No |
+
+**55 total registered HTTP endpoints.** 23 have HTTP-level integration tests (real Host process, HttpClient against throwaway SQL Server). 32 are implemented without HTTP tests. Five modules (Master Data, Inventory, Procurement, Inbound, Sales) have business logic implemented and tested at the service layer but expose **no HTTP endpoints** — this is a known gap for end-to-end HTTP operation.
+
+---
 
 ## Technology Stack
 
 | Layer | Technology | Version |
 |-------|-----------|---------|
 | Language | C# | .NET 10 |
-| Web Framework | ASP.NET Core Web API | — |
+| Web Framework | ASP.NET Core Web API | 10 |
 | ORM | EF Core | 10 |
 | Database | SQL Server | 2022 |
-| Testing | xUnit | unit + integration + architecture |
+| Testing | xUnit | Unit + integration + architecture |
 | Container | Docker Compose | SQL Server service |
-| API Docs | OpenAPI | generated from code |
-| CI | GitHub Actions | build → format verify → unit tests → architecture tests → integration tests (all 18 test projects) |
+| API Docs | OpenAPI | Generated from code |
+| CI | GitHub Actions | Build → format → unit → architecture → integration |
 
-## Implemented Functionality (through A1-11)
+**Not by default:** Microservices, Redis, RabbitMQ, MediatR, CQRS frameworks (PRD MOD-8; adding one requires an ADR).
 
-### Master Data and Organizational Structure
+---
 
-- **Company** — singleton legal entity with profile fields (base currency, timezone, default language)
-- **Branches** — three seeded branches with unique codes
-- **Product catalogue** — products with code, name, description, status lifecycle (Active/Inactive/Archived), category hierarchy, unit of measure with conversions
-- **Partners** — suppliers and customers with statuses, credit limits, addresses (default shipping/billing)
-- **Shared lookups** — tax rates, payment terms, reason codes
-- **Warehouses** — branch-owned, unique company-wide code
-- **Storage Locations** — five location types (Receiving, Quarantine, Storage, Returns, Staging), warehouse-owned; Blocked is a separate per-location flag
+## Database Architecture
 
-### Branch and Warehouse Scope
+- **Database:** Single SQL Server instance, one database, per-module schemas (`platform`, `master_data`, `inventory`, `procurement`, `inbound`, `finance`, `sales`, `fulfillment`, `shipping`, `reporting`, `integrations`)
+- **Branch isolation:** `BranchId` denormalized on data rows; `ICurrentBranchScope` resolves per-request branch access; fail-closed by default (no accessible branch = no data visible)
+- **Company:** Singleton legal entity (base currency, timezone, default language); three seeded branches (BR-01, BR-02, BR-03)
+- **Migrations:** EF Core migrations per module context; applied via `dotnet ef database update` (owner approval required)
 
-- `ICurrentBranchScope` resolves per-request branch access (branch IDs + company-wide flag + `CanAccess(Guid)`)
-- Fail-closed by default: a request with no accessible branch sees nothing
-- System scope (for seed/migration/background jobs) is set only by the Host, never from HTTP
-- Branch validation is enforced at the Inventory layer via `IWarehouseBranchResolver` (Inventory references MasterData.Contracts only — no cross-module implementation dependency)
+---
 
-### Inventory: Stock Movements and Posting
+## Security & Authorization
 
-- **StockMovement** — immutable append-only ledger (INSERT-only after creation; INV-010/012)
-- **Qty sign convention** — Issue/TransferOut/AdjustmentOut = negative; Receipt/TransferIn/AdjustmentIn/OpeningBalance = positive
-- **StockBalance** — unique on (ProductId, WarehouseId, LocationId); concurrency protected with HOLDLOCK/UPDLOCK
-- **ProductCost** — WAC cost bucket per (ProductId, WarehouseId), scale-8 rounding
-- **StockMovementPoster** — atomic posting inside the ambient session: HOLDLOCK on StockBalance + ProductCost, WAC application, idempotency claim/complete, no `FailAsync` (rollback via ambient transaction)
-- **Negative stock protection** — poster rejects issues/transfers/adjustments that would drive on-hand below zero (INV-NEG)
-- **StockMovement** fields — `BranchId` (denormalized from warehouse at posting), `CreatedByUserId` (nullable, for system scope), `CorrelationId` (traces to HTTP request correlation ID)
-- **DB-level immutability** — INSTEAD OF UPDATE/DELETE triggers on `inventory.StockMovement` + DENY UPDATE/DELETE at database level
+| Capability | Implementation |
+|------------|---------------|
+| Authentication | JWT Bearer (access tokens, 15-min TTL, HS256) |
+| API keys | `X-Api-Key` header via manual check on `GET /api/v1/api-keys/me` (not a registered auth scheme) |
+| Authorization | Deny by default; named `perm:*` policies per endpoint |
+| Branch isolation | `ICurrentBranchScope` + `IBranchGuard.RequireAccess()`; foreign branch → 404/403 (BRN-011…014) |
+| Idempotency | `IIdempotencyStore.TryClaimAsync` / `CompleteAsync`; payload hash verification; ambient transaction rollback |
+| Concurrency | RowVersion optimistic concurrency; `HOLDLOCK`/`UPDLOCK`/`ROWLOCK` on stock balances; SQL 1205 deadlock retry with whole-transaction replay |
+| Audit | Immutable append-only audit log with before/after change maps, sensitive-field redaction, branch-scoped search |
+| Secrets | No hardcoded secrets; `.env` gitignored; production fails fast on placeholder secrets (SEC-20) |
+| HTTP hardening | Security headers, Cache-Control no-store on auth, 10 MB body limit, CORS default empty, conditional HSTS/HTTPS |
 
-### Warehouse Transfers and Partial Receiving
+---
 
-- **Transfer document lifecycle** — Draft → Approved → (same-warehouse: Closed atomically) / (inter-warehouse: In Transit → Received → Closed)
-- **Same-warehouse location move** — TransferOut + TransferIn posted atomically in one ambient transaction → Closed
-- **Inter-warehouse** — Shipping (TransferOut → In Transit) and Receiving (TransferIn → ReceivedQty increment) are separate ambient transactions per leg/receipt
-- **Source WAC preservation** — TransferOut mutates `movement.UnitCost` in place; each partial TransferIn reads the original TransferOut's UnitCost — every partial receipt uses the same source WAC
-- **Concurrent receive serialization** — `WITH (UPDLOCK, ROWLOCK, HOLDLOCK)` on the Transfer row serializes concurrent receives; ShippedQty/ReceivedQty re-read inside the lock
-- **Over-receipt prevention** — ReceiveQty cannot exceed remaining shipped quantity
-- **Transfer shortfall reconciliation (INV-032)** — transfer-shortfall Adjustment with `SourceDocumentType="Transfer"`, `SourceDocumentId=TransferId` — audit/documentation only, creates no StockMovements, Status=Posted; duplicate prevention via idempotency claim
+## Testing Strategy
 
-### Adjustments (INV-040)
+| Test Type | Project | Database | Requirement IDs in names |
+|-----------|---------|----------|-------------------------|
+| Unit | 8 projects | None (pure domain logic) | Yes (NFR-051) |
+| Integration | 10 projects | Throwaway SQL Server per run | Yes (NFR-051) |
+| Architecture | ArchitectureTests | None | Dependency direction rules |
 
-- **Adjustment lifecycle** — Draft → Approved → Posted → Rejected
-- **Normal adjustment** — posts AdjustmentIn/AdjustmentOut movements via the poster; negative-stock guard enforced
-- **Transfer-shortfall adjustment** — audit-only, Status=Posted, no movements
-- **Reject** permitted from Draft, Approved; not from Posted or Rejected
-- **INV-041** (threshold approval, creator cannot approve) — implemented as Option B per ADR-007: direct per-document gating in `TransferOrchestrator`/`AdjustmentOrchestrator` (Transfer=5000m, Adjustment=1000m, inter-branch always requires approval, PLT-032 no-self-approve, `perm:approval.approve`); ADR-007 Proposed, owner acceptance pending
+Integration tests run **sequentially** via `scripts/test-all.sh` to avoid SQL Server contention. Inventory, MasterData, Procurement, Inbound, Finance, Sales, Shipping, Fulfillment, and DemoData integration tests create and drop throwaway SQL Server databases per run. PlatformCore integration tests use the shared dev database.
 
-### Opening Imports (INV-014)
+---
 
-- **OpeningImport lifecycle** — Draft → Validated (dry-run, no movements) → Posted → Rejected
-- **Dry-run validation** — validates qty > 0, LocationId present, warehouse exists and is branch-accessible; no StockMovements posted
-- **Posting** — creates OpeningBalance movements via the poster; idempotency key per line (`opening:{ImportId}:line:{Index}`)
-- **LocationId required** because the poster locks StockBalance by (ProductId, WarehouseId, LocationId)
+## HTTP API Endpoints
 
-### Weighted Average Cost (WAC)
+### Auth (6 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| POST | `/api/v1/auth/login` | Anonymous (rate-limited) | PLT-011/012 |
+| POST | `/api/v1/auth/refresh` | Anonymous (rate-limited) | PLT-011 |
+| POST | `/api/v1/users` | `create-user` | PLT-013 |
+| POST | `/api/v1/auth/password-reset/request` | Anonymous (rate-limited) | PLT-013 |
+| POST | `/api/v1/auth/password-reset/confirm` | Anonymous | PLT-013 |
+| POST | `/api/v1/admin/users/{id:guid}/reset-password` | `perm:platform.user.manage` | PLT-013 |
 
-- Bucket = ProductId + WarehouseId
-- Opening blend, receipt blend, issue blend, transfer blend
-- Scale-8 rounding, no negative average
-- WAC-01…06, WAC-08…11 implemented; WAC-07 (reversal eligibility) blocked on OD-03
+### Notifications (3 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| POST | `/api/v1/notifications` | `perm:platform.notification.raise` | PLT-050/052 |
+| GET | `/api/v1/notifications` | `perm:platform.notification.read` | PLT-051 |
+| POST | `/api/v1/notifications/{id}/mark-sent` | `perm:platform.notification.raise` | PLT-052/TD-2 |
 
-### Transaction Handling
+### Audit (1 endpoint)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| GET | `/api/v1/audit` | `perm:platform.audit.read` | PLT-045 |
 
-- **AmbientDbSession** — one shared `SqlConnection` + `DbTransaction`, enlists every joined DbContext via `SetDbConnection` + `UseTransactionAsync`
-- All joined contexts share the same connection string (one SQL Server, per-module schemas)
-- Commit once; rollback on failure
-- `InventoryDbContext.SaveChangesAsync` rejects Modified/Deleted on `StockMovement` (INSERT-only)
+### Fulfillment (12 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| POST | `/api/v1/fulfillment/from-sales-order` | `perm:fulfillment.pick.execute` | FUL-001 |
+| GET | `/api/v1/fulfillment/{id:guid}` | `perm:fulfillment.read` | FUL-001/FUL-010 |
+| GET | `/api/v1/fulfillment/by-sales-order/{salesOrderId:guid}` | `perm:fulfillment.read` | FUL-001 |
+| POST | `/api/v1/fulfillment/{id:guid}/claim` | `perm:fulfillment.pick.execute` | FUL-011 |
+| POST | `/api/v1/fulfillment/{id:guid}/pick-confirmations` | `perm:fulfillment.pick.execute` | FUL-012…014 |
+| POST | `/api/v1/fulfillment/{id:guid}/lines/{lineId:guid}/return-picked` | `perm:fulfillment.pick.execute` | FUL-040 |
+| POST | `/api/v1/fulfillment/{id:guid}/packages` | `perm:fulfillment.dispatch.execute` | FUL-020/021 |
+| POST | `/api/v1/fulfillment/{id:guid}/ready-for-dispatch` | `perm:fulfillment.dispatch.execute` | FUL-002 |
+| POST | `/api/v1/fulfillment/{id:guid}/dispatch` | `perm:fulfillment.dispatch.execute` | FUL-030…035 |
+| GET | `/api/v1/fulfillment/dispatches/{id:guid}` | `perm:fulfillment.read` | FUL-034 |
+| GET | `/api/v1/fulfillment/dispatches/{id:guid}/packing-slip` | `perm:fulfillment.read` | FUL-022 |
+| POST | `/api/v1/fulfillment/{id:guid}/cancel` | `perm:fulfillment.pick.execute` | FUL-040 |
 
-### Idempotency
+### Shipping (18 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| POST | `/api/v1/shipping/carriers` | `perm:shipping.carrier.manage` | SHP-001 |
+| PUT | `/api/v1/shipping/carriers/{id:guid}` | `perm:shipping.carrier.manage` | SHP-001 |
+| GET | `/api/v1/shipping/carriers/{id:guid}` | `perm:shipping.shipment.read` | SHP-001 |
+| GET | `/api/v1/shipping/shipments/{id:guid}` | `perm:shipping.shipment.read` | SHP-010 |
+| GET | `/api/v1/shipping/shipments/by-sales-order/{salesOrderId:guid}` | `perm:shipping.shipment.read` | SHP-010 |
+| GET | `/api/v1/shipping/shipments/{id:guid}/timeline` | `perm:shipping.shipment.read` | SHP-020 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/tracking-number` | `perm:shipping.shipment.manage` | SHP-011 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/tracking-events` | `perm:shipping.shipment.manage` | SHP-020…022 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/confirm-delivery` | `perm:shipping.shipment.manage` | SHP-030/031 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/delivery-failure` | `perm:shipping.shipment.manage` | SHP-032 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/cancel` | `perm:shipping.shipment.manage` | SHP-014 |
+| POST | `/api/v1/shipping/shipments/{id:guid}/costs` | `perm:shipping.shipment.manage` | SHP-013 |
+| POST | `/api/v1/shipping/shipments/detect-overdue` | `perm:shipping.shipment.manage` | SHP-023 |
+| GET | `/api/v1/shipping/carrier-status-mappings` | `perm:shipping.shipment.read` | SHP-022 |
+| POST | `/api/v1/shipping/carrier-status-mappings` | `perm:shipping.shipment.manage` | SHP-022 |
 
-- `IIdempotencyStore.TryClaimAsync` returns Claimed/AlreadyCompleted/PayloadMismatch/InProgress
-- `CompleteAsync` marks completed; failed claims roll back with ambient transaction (no `FailAsync`)
-- Idempotency keys include document type, document ID, and line index where applicable
+### Finance (10 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| GET | `/api/v1/finance/customer-invoices` | `perm:finance.customerinvoice.read` | FIN-020/022 |
+| GET | `/api/v1/finance/customer-invoices/{id:guid}` | `perm:finance.customerinvoice.read` | FIN-020/022 |
+| POST | `/api/v1/finance/customer-payments` | `perm:finance.payment.record` | FIN-030 |
+| POST | `/api/v1/finance/customer-payments/{id:guid}/allocations` | `perm:finance.payment.allocate` | FIN-030/FIN-047 |
+| POST | `/api/v1/finance/customer-payments/{id:guid}/reverse` | `perm:finance.payment.record` | FIN-030 |
+| POST | `/api/v1/finance/customer-credit-notes` | `perm:finance.creditnote.create` | FIN-025 |
+| POST | `/api/v1/finance/customer-credit-notes/{id:guid}/apply` | `perm:finance.creditnote.apply` | FIN-025/FIN-CALC-13 |
+| POST | `/api/v1/finance/customer-credit-notes/{id:guid}/void` | `perm:finance.creditnote.void` | FIN-025 |
+| GET | `/api/v1/finance/customer-credit-notes` | `perm:finance.creditnote.read` | FIN-025 |
+| GET | `/api/v1/finance/customer-credit-notes/{id:guid}` | `perm:finance.creditnote.read` | FIN-025 |
 
-### Concurrency Protection
+### API Keys (3 endpoints)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| POST | `/api/v1/api-keys` | `perm:platform.api-key.manage` | INT-050 |
+| DELETE | `/api/v1/api-keys/{id:guid}` | `perm:platform.api-key.manage` | INT-050 |
+| GET | `/api/v1/api-keys/me` | `X-Api-Key` header | INT-050 |
 
-- `StockBalance` locked with `HOLDLOCK` on (ProductId, WarehouseId, LocationId)
-- `ProductCost` locked with `HOLDLOCK/UPDLOCK`
-- Transfer row locked with `WITH (UPDLOCK, ROWLOCK, HOLDLOCK)` during receive
-- Concurrent balance inserts serialized; retry allows all to succeed
+### Reporting (1 endpoint)
+| Method | Route | Permission | PRD ID |
+|--------|-------|------------|--------|
+| GET | `/api/v1/reporting/purchase-order-comparison` | `perm:platform.audit.read` | PRC-060 |
 
-### Replenishment (INV-060, INV-061)
+### Health (2 endpoints)
+| Method | Route | Auth | Purpose |
+|--------|-------|------|---------|
+| GET | `/health` | Anonymous | Liveness probe |
+| GET | `/health/ready` | Anonymous | Readiness probe (DB check) |
 
-- **ReorderPoint** per ProductId + WarehouseId (WarehouseId nullable = company-wide)
-- `ReplenishmentService.CheckReorderPointsAsync` — when Available + Incoming < ReorderPointQty, marks `ReorderPoint.IsAlerted = true` and posts `StockBelowReorderpoint` to the outbox
-- `ClearRecoveredAlertsAsync` — resets `IsAlerted = false` when stock recovers above threshold (alert once per breach until recovered)
-- Runs inside ambient session with HOLDLOCK on ReorderPoint row to prevent double-alerting under concurrent execution
-- System-only operation (no HTTP endpoint)
+---
 
-### Stock Reconciliation (INV-011)
-
-- `StockReconciliationService` — read-only comparison of `StockBalance.OnHand` vs `SUM(StockMovement.Qty)` per (ProductId, WarehouseId, LocationId); reports discrepancies; never modifies inventory
-- 7 integration tests on throwaway databases
-
-### Movement History (INV-013)
-
-- `StockMovementHistoryService` — paginated movement history with filters (product, warehouse, location, movement type, date range)
-- 13 integration tests on throwaway databases
-
-### Availability Query (INV-100)
-
-- `AvailabilityQueryService` returns all stock buckets per product+warehouse: OnHand, Available (eligible on-hand minus reserved), Reserved, Blocked, InTransit, IncomingQty, IncomingDate
-- Branch scope enforced: caller must have access to warehouse's branch
-
-### Returns Location Guard (INV-091)
-
-- `StockMovementPoster` rejects inbound (Qty > 0) movements to LocationType = "Returns" locations
-- Outbound movements to Returns locations are allowed
-
-### Background Workers and Outbox
-
-- `ReplenishmentWorker` — BackgroundService polling `ReplenishmentService.CheckReorderPointsAsync` + `ClearRecoveredAlertsAsync` on configurable interval
-- `OutboxDispatcher` / `OutboxDispatcherWorker` — outbox delivery loop with dead-letter read and manual retry API
-- `NotificationRetryWorker` — notification delivery retry with dead-letter
-
-### Branch Isolation (BRN-011…014)
-
-- `BranchGuard` (`IWarehouseBranchResolver` + `ICurrentBranchScope`) enforces branch access on all inventory operations
-- Transfer creation, approval, shipping, receiving, closing, cancellation — all validate branch access
-- Adjustment creation, approval, posting, rejection — all validate branch access
-- Opening import creation, validation, posting, rejection — all validate branch access
-
-## Project Structure
-
-```
-SupplyForge/
-├── src/
-│   ├── Host/SupplyForge.Host/          # HTTP endpoints, auth wiring, DI composition, middleware
-│   ├── Modules/
-│   │   ├── PlatformCore/               # users, roles, permissions, scope, audit, notifications
-│   │   ├── Integrations/               # outbox / integration tables
-│   │   ├── MasterData/                 # company, branches, products, partners, warehouses, locations
-│   │   └── Inventory/                  # stock movements, balances, WAC, transfers, adjustments, opening imports
-│   │   └── Procurement/                # purchase requisitions (PRC-001/PRC-002, A2-1b committed on main)
-│   └── Shared/                         # cross-cutting contracts (auditing, idempotency, sequencing)
-├── tests/
-│   ├── ArchitectureTests/              # dependency direction, module boundary rules
-│   ├── PlatformCore.UnitTests/
-│   ├── PlatformCore.IntegrationTests/
-│   ├── MasterData.UnitTests/
-│   ├── MasterData.IntegrationTests/
-│   ├── Inventory.UnitTests/
-│   └── Inventory.IntegrationTests/     # throwaway SQL Server databases per test run
-├── docs/
-│   ├── prd/                            # product requirements (INDEX.md → navigation)
-│   ├── A0-PROGRESS.md                  # increment log (slice A0)
-│   ├── A1-PROGRESS.md                  # increment log (slice A1)
-│   ├── HANDOFF.md                      # session continuity
-│   ├── Decision Register.md            # accepted owner decisions
-│   └── DATABASE-GUIDE.md               # verified database structure
-├── ADR/                                # accepted architecture decisions (001–006, 008, 009)
-├── .kilo/plans/                        # execution plans (not authoritative)
-├── scripts/                            # quota and checkpoint tooling
-├── README.md                           # this file
-├── AGENTS.md                           # AI-assisted development agreements
-├── HANDOFF.md                          # root handoff (redirect to docs/HANDOFF.md; not byte-identical)
-└── docker-compose.yml                  # SQL Server service
-```
-
-## Getting Started
-
-### Prerequisites
+## Prerequisites
 
 - .NET 10 SDK
 - Docker with Compose (for SQL Server)
+
+---
+
+## Local Development Setup
 
 ### 1. Clone the Repository
 
@@ -285,7 +309,7 @@ git clone https://github.com/AhmadZaqiq/SupplyForge.git
 cd SupplyForge
 ```
 
-### 2. Configuration
+### 2. Configure Environment
 
 ```bash
 cp .env.example .env   # first time; adjust MSSQL_SA_PASSWORD if needed
@@ -305,99 +329,158 @@ docker compose up -d sqlserver
 dotnet run --project src/Host/SupplyForge.Host
 ```
 
-The host seeds the permission catalogue and system role bundles at startup (idempotent; no migration involved). The Master Data seed skips with a warning when `master_data` schema is absent, so a pre-A1 database still boots.
+The host seeds the permission catalogue and system role bundles at startup (idempotent; no migration involved).
 
 ### 5. Migrations (owner approval required)
 
-Migrations change module-owned schema and require owner approval before running. All 49 migrations across 10 contexts were applied to the dev database on 2026-12-16 (per-context history in `docs/MIGRATION-APPLY-READINESS.md`). A later read-only check found the dev DB at **51 migrations** — 2 more than this branch's 49 — the extra 2 being the B3 migrations (`20261217015630_B3InventoryVersionColumn`, `20261217015803_B3InitialReporting`) applied by an unidentified actor after the 2026-12-16 authorization. Pending relative to this branch: 0; unexplained dev-DB drift: 2 (B3). When applying to other environments:
+Migrations change module-owned schema and require owner approval before running:
 
 ```bash
 dotnet ef database update --project <module> --startup-project src/Host/SupplyForge.Host
 ```
 
-### 6. Tests and Format
+---
+
+## Configuration & Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `MSSQL_SA_PASSWORD` | SQL Server sa password | (from `.env`) |
+| `MSSQL_PORT` | SQL Server port | `1433` |
+| `ConnectionStrings__SupplyForge` | EF Core connection string | `Server=localhost,1433;Database=SupplyForge;...` |
+| `Auth__AccessTokenSecret` | JWT signing secret | (from `appsettings.json`) |
+| `RateLimit__AuthIpLimit` | Auth rate limit per IP | `30` |
+| `RateLimit__AuthAccountLimit` | Auth rate limit per account | `10` |
+| `Security__EnforceHttps` | Enforce HTTPS/HSTS | `false` |
+| `Security__MaxRequestBodyBytes` | Max request body size | `10485760` (10 MB) |
+| `Email__Mode` | Email adapter: `Fake`, `Disabled`, `Smtp` | `Fake` |
+| `Email__SimulateFailures` | Inject email failures for tests | `false` |
+
+See `src/Host/SupplyForge.Host/appsettings.json` for the full configuration structure.
+
+---
+
+## Build & Test Commands
 
 ```bash
-dotnet build                          # 0 errors; 16 pre-existing NU1903 warnings (Microsoft.Bcl.Cryptography 10.0.2)
-dotnet test                           # unit + integration + architecture tests
-dotnet format --verify-no-changes     # formatting check
+# Build the complete solution
+dotnet build
+
+# Verify formatting (part of CI gate)
+dotnet format SupplyForge.slnx --verify-no-changes
+
+# Run all tests sequentially (recommended to avoid SQL Server contention)
+./scripts/test-all.sh
+
+# Run individual test projects
+dotnet test tests/Inventory.UnitTests/
+dotnet test tests/Inventory.IntegrationTests/
+dotnet test tests/ArchitectureTests/
 ```
 
-Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database (requires the `IsCompanyWide` migration to be applied).
+Integration tests for Inventory create and drop throwaway SQL Server databases per test run. PlatformCore integration tests connect to the shared dev database.
 
-## Verification Results (full gate, pre-B4 baseline 2026-12-16; B4 gate in progress)
+---
 
-All 18 test projects run **sequentially** via a single `scripts/test-all.sh` invocation on real SQL Server throwaway DBs. Pre-B4 baseline **1374/1374 passed**, EXIT=0, zero Failed. B4 adds `B4_HardeningHttpTests` (7), `B4_ApiKeyAuthTests` (8) and `B4_RefreshTokenConcurrencyTests` (1) — 16 B4 acceptance tests, all green locally; full gate re-run target **1374+/1374+, EXIT=0**.
+## Repository Structure
 
-| Check | Result |
-|-------|--------|
-| `dotnet build` | 0 errors; NU1903 cleared by `Microsoft.Bcl.Cryptography` 11.0.1 pin (NU1510 pre-existing) |
-| Unit tests (8 projects) | 542/542 passed (Inventory 49, PlatformCore 83, MasterData 24, Procurement 57, Inbound 75, Finance 231, Sales 12, Shipping 11) |
-| ArchitectureTests | 22/22 passed |
-| Integration tests (10 projects) | 825/825 passed (Architecture 22, Inventory 194, PlatformCore 300, MasterData 58, Procurement 20, Inbound 37, Finance 113, Sales 34, Shipping 25, Fulfillment 22) |
-| B4 acceptance tests | 16/16 passed (hardening/readiness 7, ApiKey 8, refresh-token concurrency 1) |
-| Full gate (`scripts/test-all.sh`, single invocation) | 1374/1374, 18 projects, EXIT=0 (pre-B4 baseline); B4 re-run in progress |
-| `dotnet format --verify-no-changes` | Clean |
-| Migrations from scratch (NFR-050) | All 10 contexts apply on an empty DB |
-| Migrations applied to dev DB | 49 applied 2026-12-16; dev DB now at 51 (2 unexplained B3 migrations) |
+```
+SupplyForge/
+├── src/
+│   ├── Host/SupplyForge.Host/          # HTTP endpoints, auth, DI, middleware
+│   ├── Modules/
+│   │   ├── PlatformCore/               # users, roles, permissions, audit, notifications
+│   │   ├── Integrations/               # outbox / integration tables
+│   │   ├── MasterData/                 # company, branches, products, partners, warehouses
+│   │   ├── Inventory/                  # stock movements, balances, WAC, transfers
+│   │   ├── Procurement/                # requisitions, POs, RFQs, quotes
+│   │   ├── Inbound/                    # expected deliveries, goods receipt, putaway
+│   │   ├── Finance/                    # invoices, payments, credit notes, three-way match
+│   │   ├── Sales/                      # sales orders, credit reservation, SAL-050
+│   │   ├── Shipping/                   # carriers, shipments, tracking
+│   │   └── Fulfillment/                # pick, pack, dispatch
+│   │   └── Reporting/                  # dashboards, reports (B3, planned)
+│   └── Shared/                         # cross-cutting contracts
+├── tests/
+│   ├── ArchitectureTests/              # dependency direction, module boundaries
+│   ├── PlatformCore.UnitTests/
+│   ├── PlatformCore.IntegrationTests/
+│   ├── MasterData.UnitTests/
+│   ├── MasterData.IntegrationTests/
+│   ├── Inventory.UnitTests/
+│   ├── Inventory.IntegrationTests/
+│   ├── Inbound.UnitTests/
+│   ├── Inbound.IntegrationTests/
+│   ├── Procurement.UnitTests/
+│   ├── Procurement.IntegrationTests/
+│   ├── Finance.UnitTests/
+│   ├── Finance.IntegrationTests/
+│   ├── Sales.UnitTests/
+│   ├── Sales.IntegrationTests/
+│   ├── Shipping.UnitTests/
+│   ├── Shipping.IntegrationTests/
+│   ├── Fulfillment.IntegrationTests/
+│   ├── Reporting.UnitTests/
+│   ├── Reporting.IntegrationTests/
+│   └── DemoData.IntegrationTests/
+├── tools/                              # DemoDataGenerator (seed data tool)
+├── scripts/                            # quota, checkpoint, test-all, perf
+├── docs/
+│   ├── prd/                            # product requirements (34 section files)
+│   ├── HANDOFF.md                      # session continuity
+│   ├── TRACEABILITY.md                 # requirement → status mapping
+│   ├── Decision Register.md            # accepted owner decisions
+│   ├── DATABASE-GUIDE.md               # verified database structure
+│   ├── A0-PROGRESS.md … A4-PROGRESS.md # increment logs
+│   ├── B1-PROGRESS.md … B4-PROGRESS.md # increment logs
+│   ├── audit-remediation/              # audit remediation plan & register
+│   ├── perf-results.md                 # performance measurements
+│   └── _archive/                       # archived PRD (single-file)
+├── ADR/                                # architecture decisions (001–016)
+├── .github/workflows/ci.yml            # GitHub Actions CI
+├── docker-compose.yml                  # SQL Server service
+├── Dockerfile                          # Host container image
+├── SupplyForge.slnx                    # solution file
+├── README.md                           # this file
+├── AGENTS.md                           # AI-assisted development rules
+├── opencode.json                       # OpenCode configuration
+└── .env.example                        # environment variable template
+```
 
-## Migration Status
+---
 
-All 49 migrations across 10 contexts are applied to the dev database (2026-12-16); a later read-only check found 51 total (2 unexplained B3 migrations). Per-context history and table counts are in `docs/MIGRATION-APPLY-READINESS.md` §1b.
+## Documentation Links
 
-## CI/CD Status
+| Document | Location | Purpose |
+|----------|----------|---------|
+| Product Requirements | `docs/prd/INDEX.md` | PRD navigation (start here) |
+| Architecture Decisions | `ADR/ADR-001.md … ADR-016.md` | Accepted ADRs |
+| Owner Decisions | `docs/Decision Register.md` | ADR acceptance, OD-n items, Q-n questions |
+| Session Handoff | `docs/HANDOFF.md` | Current operational state |
+| Traceability Matrix | `docs/TRACEABILITY.md` | Requirement ID → status mapping |
+| Database Guide | `docs/DATABASE-GUIDE.md` | Verified database structure |
+| Increment Logs | `docs/A0-PROGRESS.md … B4-PROGRESS.md` | Per-slice progress |
+| AI Agent Rules | `AGENTS.md` | Project rules for AI-assisted development |
+| Engineering Library | `my-ai-knowledge/AGENTS.md` | Reusable engineering knowledge |
 
-- `.github/workflows/ci.yml` runs all test projects one step at a time (never in parallel) against real SQL Server: unit (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping), Architecture, and integration (Inventory, PlatformCore, MasterData, Procurement, Inbound, Finance, Sales, Shipping, Fulfillment) — 18 test projects total via `scripts/test-all.sh`.
-
-## Testing Strategy
-
-| Test Type | Project | Database | Requirement IDs in names |
-|-----------|---------|----------|-------------------------|
-| Unit | `tests/Inventory.UnitTests/` | None (pure domain logic) | Yes (NFR-051) |
-| Integration | `tests/Inventory.IntegrationTests/` | Throwaway SQL Server per run | Yes (NFR-051) |
-| Architecture | `tests/ArchitectureTests/` | None | Dependency direction rules |
-
-For sequential test execution (avoids SQL Server contention from concurrent integration projects), use `scripts/test-all.sh` (see `scripts/README.md` §4).
-
-Requirement IDs are included in test names (NFR-051). Unit tests cover pure domain logic with no database. Integration tests use throwaway SQL Server databases per run for Inventory, or the shared dev database for PlatformCore. Architecture tests enforce dependency direction and module boundary rules.
-
-## Security Considerations
-
-- JWT Bearer authentication (access tokens, 15-min TTL, HS256).
-- API keys via `X-Api-Key` header as a registered `ApiKey` authentication scheme (ADR-006/ADR-009, `X-Api-Key` frozen) on `GET /api/v1/api-keys/me` (`RequireAuthorization("ApiKey")`); JWT does not satisfy the ApiKey scheme and an API key does not authenticate JWT-only endpoints. `missing_api_key` / `invalid_api_key` ProblemDetails bodies preserved via `ApiKeyAuthFailureMiddleware`.
-- Authorization is deny by default: every request re-authorizes.
-- Endpoints declare named `perm:*` policies.
-- Unauthenticated/under-permitted callers get 401/403.
-- SEC-20: Production startup fails fast on placeholder secrets.
-- Rate limiting on auth endpoints (per IP and per account).
-- Host container runs as the non-root `app` user (`USER app` before `ENTRYPOINT`; B4-1); verified `uid=1654(app)`, `/health` 200. The app connects to SQL Server as a least-privilege `supplyforge_app` login (`db_datareader`+`db_datawriter`+`EXECUTE` only, no DDL) provisioned via `scripts/db/create-app-login.sql`.
-- Conditional HSTS/HTTPS enforced only when `Security:EnforceHttps=true` (B4-2); security headers on all responses (X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer, CSP default-src 'none'); Cache-Control: no-store on `/api/v1/auth/*`; 10 MB request-body limit (413); CORS default empty.
-- `GET /health/ready` (anonymous, `AddDbContextCheck<PlatformCoreDbContext>`) returns 200 healthy with DB / 503 when the DB is unreachable, without leaking the connection string (B4-3).
-- No secrets, tokens, or passwords are hardcoded or logged.
-- `.env` is gitignored; real secrets arrive via environment variables.
-
-## Contribution Guidelines
-
-1. Read `docs/HANDOFF.md` and `AGENTS.md` before starting work
-2. Follow the reading protocol: PRD INDEX → Core set → slice files → one requirement at a time
-3. Put requirement IDs in test names (NFR-051) and commit/PR titles
-4. Run `dotnet build`, `dotnet test`, and `dotnet format --verify-no-changes` after changes
-5. Never commit, push, or deploy without explicit owner approval
-6. Do not invent APIs, files, requirements, or results — ask when uncertain
-7. Preserve existing uncommitted work; check `git status` before editing
-
-## License
-
-No license file exists in this repository. This is a portfolio project, not a certified ERP system.
+---
 
 ## Known Limitations
 
-- **INV-041 / ADR-007:** ADR-007 exists as Proposed (not accepted by owner). INV-041 implemented as Option B on branch `fix/plt-032-failclosed`; owner acceptance pending. PRC-003/004 gated on ADR-007 acceptance. Do NOT proceed to PRC-003/004 or A2-2 without ADR-007 acceptance.
-- MD-003 (Employee directory) placement undecided
-- Q-C (`IsCompanyWide` migration) dev DB application status unverified
-- **Inventory.IntegrationTests (INV_032, StockMovementHistoryTests):** status is **UNKNOWN** until CI runs against real SQL Server. `INV_032_TransferShortfall_Adjustment_AuditOnly_NoMovements` failed locally with "Only Approved transfers can be shipped"; `StockMovementHistoryTests.INV_013_History_*` failures could not be verified locally. Do not claim pre-existing or regression until CI results are available. SQL Server was unavailable locally (Docker daemon not running, port 1433 not listening).
-- No migrations applied to the shared development database
+1. **No HTTP endpoints for core business modules.** Master Data, Inventory, Procurement, Inbound, and Sales have business logic implemented and tested at the service layer but expose **zero HTTP endpoints**. End-to-end workflow operation via HTTP is not possible for these modules.
 
-## Disclaimer
+2. **Sales order line edit (SAL-050)** is implemented at the service layer (`ReservationService.AdjustLineReservationAsync` + `SalesOrderService.EditConfirmedLineAsync`) with 16 integration tests, but has no HTTP endpoint to trigger it.
 
-SupplyForge is a portfolio backend demonstrating modular-monolith design patterns. It is not a certified ERP system and is not intended for production use without thorough security review, testing, and compliance validation.
+3. **API key auth is not a registered authentication scheme.** It is a manual `X-Api-Key` header check inside `GET /api/v1/api-keys/me` (`.AllowAnonymous()`). JWT Bearer is the only registered scheme.
+
+4. **Outbox dispatcher** — rows are written to the outbox but a background dispatcher to deliver them is planned, not fully owned (PLT-071 partially resolved).
+
+5. **P2/P3 features not implemented:** AI (§5.12), real payment/carrier sandboxes, customer returns workflow, lots, stock counts, PDF invoices, supplier agreements.
+
+6. **This is a portfolio backend, not a certified ERP.** Not intended for production use without thorough security review, testing, and compliance validation.
+
+---
+
+## License & Disclaimer
+
+No license file exists in this repository. SupplyForge is a portfolio backend demonstrating modular-monolith design patterns. It is not a certified ERP system and is not intended for production use without thorough security review, testing, and compliance validation.

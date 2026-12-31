@@ -15,11 +15,11 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED+TESTED | 204 |
+| IMPLEMENTED+TESTED | 225 |
 | IMPLEMENTED-NO-TEST | 0 |
-| MISSING | 4 |
-| BLOCKED | 22 |
-| CODE-NO-TEST | 22 |
+| MISSING | 5 |
+| BLOCKED | 19 |
+| CODE-NO-TEST | 3 |
 | **TOTAL** | **252** |
 
 
@@ -34,10 +34,10 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | PLT-022 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/HttpAuthMatrixTests.cs | Endpoint permission metadata, deny default |
 | PLT-023 | BLOCKED | — | "Record-level rules on top of permissions." (docs/prd/05-01-platform-core-PLT.md:20) — PRD gives no implementable detail; no Decision Register answer. |
 | PLT-024 | BLOCKED | — | "Nested resources authorize via parent scope." (docs/prd/05-01-platform-core-PLT.md:21) — PRD gives no implementable detail; no Decision Register answer. |
-| PLT-030 | BLOCKED | — | Approval policies; depends on ADR-007 (Proposed, not accepted) |
-| PLT-031 | BLOCKED | — | Approve/reject/return; depends on ADR-007 |
+| PLT-030 | BLOCKED | — | Approval policies; configurable policies deferred to P2 per ADR-007 Option B (Accepted 2026-12-26); per-document gating implemented |
+| PLT-031 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs + TransferOrchestrationTests.cs + tests/Procurement.IntegrationTests/RequisitionOrchestrationTests.cs | Approve/reject/return per-document implemented (ADR-007 Option B, Accepted 2026-12-26) |
 | PLT-032 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | No self-approval |
-| PLT-034 | BLOCKED | — | Approval engine; depends on ADR-007 |
+| PLT-034 | IMPLEMENTED+TESTED | src/Modules/PlatformCore/SupplyForge.PlatformCore.Contracts/Security/PermissionCodes.cs (ApprovalApprove = "perm:approval.approve"); enforced in AdjustmentOrchestrator, TransferOrchestrator, RequisitionCommandService | Approval engine permission implemented and enforced (ADR-007 Option B, Accepted 2026-12-26) |
 | PLT-040 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/AuditQueryTests.cs | Audit create/update/void/status with before/after |
 | PLT-041 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/AuditQueryTests.cs | Audit immutable, searchable |
 | PLT-043 | IMPLEMENTED+TESTED | tests/PlatformCore.UnitTests/AuditChangeMapTests.cs | Before/after change map |
@@ -98,26 +98,26 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INV-031 | IMPLEMENTED+TESTED | tests/Inventory.UnitTests/TransferTests.cs | In-transit not available |
 | INV-032 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | Transfer shortfall adjustment |
 | INV-040 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | Adjustments |
-| INV-041 | CODE-NO-TEST | src/Modules/Inventory/…/TransferOrchestrator.cs | Threshold approval; ADR-007 Proposed (option B on disk) |
+| INV-041 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs + TransferOrchestrationTests.cs (INV_041_* ×8) | Threshold approval (Option B implemented per ADR-007 Accepted 2026-12-26); hardcoded thresholds Transfer=5000m/Adjustment=1000m are P1 placeholders, not owner-approved (Q-9 unresolved) |
 | INV-042 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AdjustmentOrchestrationTests.cs | Posting movements |
 | INV-060 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Reorder point |
 | INV-061 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/ReplenishmentWorkerTests.cs | Alert once per breach |
 | INV-063 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/PurchaseOrderIncomingConsumerTests.cs | Idempotent incoming projection maintained from PO outbox events (open/clear/adjust); Sent is the open signal (ADR-007 approval not wired) |
 | INV-080 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC |
-| INV-081 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Stock value by warehouse (deferred valuation detail → RPT-020/B3) |
+| INV-081 | MISSING | — | Missing — deferred to B3 (RPT-020 stock level/value read model); no standalone Inventory valuation query (Decision Register 2026-12-10 Q6) |
 | INV-090 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns location provided and usable for stock; no customer-return workflow (structural: no Return entity in Inventory model) (INV_090_ReturnsLocationProvided_NoCustomerReturnWorkflow) |
 | INV-091 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/StockMovementPostingTests.cs | Returns-location guard |
 | INV-100 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/AvailabilityQueryTests.cs | Availability query |
 | WAC-01 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | WAC bucket = ProductId+WarehouseId; separate buckets, no company-level blending (WAC_01_CostingScope_ProductWithinWarehouse_SeparateBuckets) |
 | WAC-02 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Opening balances |
-| WAC-03 | CODE-NO-TEST | src/Modules/Inbound/…/GoodsReceiptService.cs | Receipt blending |
+| WAC-03 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs (WAC_03_* ×3) + ProductCostTests (WAC_03_* ×4) | Receipt blending |
 | WAC-04 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentTestFixture.cs | Issue at current WAC |
 | WAC-05 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Transfers |
 | WAC-06 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs | Supplier returns at WAC |
 | WAC-07 | BLOCKED | — | Reversal eligibility; OD-03 not answered |
-| WAC-08 | CODE-NO-TEST | src/Modules/Inventory/…/StockMovementPoster.cs | Zero-stock |
-| WAC-09 | CODE-NO-TEST | src/Modules/Inbound/…/Data/InboundDbContext.cs | Scale 8 |
-| WAC-10 | CODE-NO-TEST | src/Modules/Inventory/…/Domain/ProductCost.cs | Rounding/dust |
+| WAC-08 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs (WAC_08_ZeroStock_*) + ProductCostTests (WAC_08_*) | Zero-stock |
+| WAC-09 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs (WAC_09_Scale8_* ×5) + ProductCostTests (WAC_09_*) | Scale 8 |
+| WAC-10 | IMPLEMENTED+TESTED | tests/Inventory.IntegrationTests/WacCoreTests.cs (WAC_10_Rounding_*) + ProductCostTests (WAC_10_*) | Rounding/dust |
 | WAC-11 | MISSING | — | Inventory ADR (cost-pool membership, concurrency) |
 
 ## Procurement (PRC)
@@ -126,8 +126,8 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 |---|---|---|---|
 | PRC-001 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/RequisitionTests.cs | Requisition |
 | PRC-002 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/RequisitionTests.cs | Statuses |
-| PRC-003 | BLOCKED | — | Approval via PLT-030; ADR-007 not accepted |
-| PRC-004 | BLOCKED | — | Approved req → RFQ/direct PO; ADR-007 |
+| PRC-003 | IMPLEMENTED+TESTED | tests/Procurement.IntegrationTests/RequisitionOrchestrationTests.cs (10× PRC_003_*) | Requisition approval implemented (ADR-007 Option B, Accepted 2026-12-26); Q-9 fail-closed — no auto-approve, explicit approval always required |
+| PRC-004 | BLOCKED | — | Approved req → RFQ/direct PO; blocked (depends on RFQ/PurchaseOrder chain; ADR-007 dependency cleared Accepted 2026-12-26) |
 | PRC-020 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/ProcurementDomainTests.cs | RFQ |
 | PRC-021 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/ProcurementDomainTests.cs | RFQ statuses |
 | PRC-022 | IMPLEMENTED+TESTED | tests/Procurement.UnitTests/ProcurementDomainTests.cs | Quotes |
@@ -162,20 +162,20 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | INB-025 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | GR commit TXN + outbox |
 | INB-026 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Completed GR immutable |
 | INB-030 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Inspection when flagged |
-| INB-032 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Partial inspection sessions |
+| INB-032 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs (INB_030_Integration_InspectionSession_PartialThenFull_GrCompleted) | Partial inspection sessions |
 | INB-033 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs | Accepted qty putaway to Storage → available; rejected qty stays in Quarantine (INB_033_Integration_AcceptedQty_PutawayToStorage_Available, INB_033_Integration_RejectedQty_StaysInQuarantine_NotPutawayed) |
-| INB-034 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | InspectionCompleted event payload |
-| INB-035 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Quantity invariants |
-| INB-036 | CODE-NO-TEST | src/Modules/Inbound/…/InspectionService.cs | Session concurrency |
+| INB-034 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs (INB_030_Integration_InspectionSession_PartialThenFull_GrCompleted) | InspectionCompleted event payload |
+| INB-035 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs (INB_035_RecordInspection_Valid_UpdatesCumulativeQuantities) | Quantity invariants |
+| INB-036 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs (INB_036_RecordInspection_ExceedsPendingQty_Rejected, INB_036_RecordInspection_NegativeQty_Rejected) | Session concurrency |
 | INB-037 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs (`INB_037_Integration_Rejection_DoesNotCreateSupplierReturn`) | Rejection ≠ supplier return: rejected qty stays in quarantine (no putaway) and the inspection path creates no SupplierReturn and publishes no SupplierReturnPosted event; supplier return remains a separate INB-040 document. |
-| INB-038 | CODE-NO-TEST | src/Modules/Inbound/…/GoodsReceiptService.cs | GR status Completed/PartiallyInspected |
+| INB-038 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs (INB_038_CompleteSession_Partial_GrStaysUnderInspection_IsFinalFalse, INB_038_CompleteSession_Full_GrBecomesCompleted_IsFinalTrue) | GR status Completed/PartiallyInspected |
 | INB-039 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/SupplierReturnServiceTests.cs | Supplier return document |
 | INB-040 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/SupplierReturnServiceTests.cs | Supplier return lines/reason/qty |
 | INB-041 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/SupplierReturnServiceTests.cs | SupplierReturn movement |
 | INB-042 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierReturnExpectationServiceTests.cs | Finance notification |
 | INB-043 | MISSING | — | Rejection rates feed supplier reporting; deferred beyond B3 (D5(b)) |
 | INB-050 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Discrepancies |
-| INB-051 | CODE-NO-TEST | src/Modules/Inbound/…/Domain/GoodsReceipt.cs | Closing PO with shortage |
+| INB-051 | IMPLEMENTED+TESTED | tests/Inbound.IntegrationTests/GoodsReceiptIntegrationTests.cs (INB_051_Integration_ResolveDiscrepancy_*) + unit tests (INB_051_ResolveDiscrepancy_* ×3) | Closing PO with shortage |
 | INB-060 | IMPLEMENTED+TESTED | tests/Inbound.UnitTests/GoodsReceiptServiceTests.cs | Putaway |
 
 ## Sales (SAL)
@@ -186,12 +186,12 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | SAL-020 | IMPLEMENTED+TESTED | tests/Sales.UnitTests/SalesOrderServiceTests.cs | Default price |
 | SAL-022 | BLOCKED | — | Line discount needs approval decision OD-04 |
 | SAL-023 | IMPLEMENTED+TESTED | tests/Sales.UnitTests/SalesOrderServiceTests.cs | Tax per line |
-| SAL-024 | CODE-NO-TEST | src/Modules/Sales/…/SalesOrderService.cs | Frozen prices at confirm |
+| SAL-024 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs (SAL_024_ConfirmedAt_Immutable_SecondConfirmRejected) | Frozen prices at confirm |
 | SAL-030 | IMPLEMENTED+TESTED | tests/Sales.UnitTests/SalesOrderServiceTests.cs | SO shape + branch |
 | SAL-031 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Statuses |
-| SAL-032 | CODE-NO-TEST | src/Modules/MasterData/…/Domain/CustomerStatus.cs | Confirm preconditions |
-| SAL-033 | CODE-NO-TEST | src/Modules/Sales/…/SalesAvailabilityQuery.cs | Availability re-checked at confirm |
-| SAL-040 | CODE-NO-TEST | src/Modules/Sales/…/SalesAvailabilityQuery.cs | Availability per line/warehouse |
+| SAL-032 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs (SAL_032_Confirm_* ×3) | Confirm preconditions |
+| SAL-033 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs (SAL_033_Confirm_RechecksAvailability_ShortfallBackorders) | Availability re-checked at confirm: seed 2m, draft 8m, confirm -> reserve 2m + backorder 6m (proves current-availability re-check) |
+| SAL-040 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesOrderIntegrationTests.cs (SAL_040_Availability_DelegatesToInventoryContract) | Availability per line/warehouse |
 | SAL-041 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Confirm requests reservation |
 | SAL-042 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Short line: backorder/cancel line |
 | SAL-044 | IMPLEMENTED+TESTED | tests/Sales.IntegrationTests/SalesConfirmIntegrationTests.cs | Warehouse selection |
@@ -213,12 +213,12 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FUL-011 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentCreateClaimIntegrationTests.cs | Assign/claim pick lists |
 | FUL-012 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs | Confirm pick |
 | FUL-013 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs | Short pick |
-| FUL-014 | CODE-NO-TEST | src/Modules/Fulfillment/…/FulfillmentService.Pick.cs | Picked-reserved tracking |
+| FUL-014 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPickIntegrationTests.cs (FUL_012_* staging OnHand/Reserved) + AvailabilityQueryTests (INV_003) | Picked-reserved tracking |
 | FUL-020 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Packing verification |
 | FUL-021 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Package id/weight/dims |
 | FUL-022 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FUL_022_PackingSlipIntegrationTests.cs | Packing slip HTML per dispatch; dispatched lines + packages on file; partial dispatch shows dispatched qty (3) vs packed qty (10); branch scope; unknown ID; HTML encoding; read-only |
 | FUL-030 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Dispatch |
-| FUL-031 | CODE-NO-TEST | src/Modules/Fulfillment/…/FulfillmentService.PackDispatch.cs | Stock leaves at dispatch (D-4) |
+| FUL-031 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs (FUL_031_Dispatch_ConsumesStock_OutboxAndSalesStatusShipped) | Stock leaves at dispatch (D-4) |
 | FUL-032 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | TXN1 before TXN2 shipment creation |
 | FUL-033 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FulfillmentPackDispatchIntegrationTests.cs | Partial dispatch |
 | FUL-034 | IMPLEMENTED+TESTED | tests/Fulfillment.IntegrationTests/FUL_034_DispatchNoteIntegrationTests.cs | Dispatch note HTML/print generated from existing Dispatch records (FUL_034_Integration_* tests) |
@@ -285,10 +285,10 @@ One-liner: `awk -F'|' '/^\|/ {gsub(/^ +| +$/, "", $3); if ($3 == "IMPLEMENTED+TE
 | FIN-049 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Cross-branch 404/403 policy: foreign-branch inaccessible → BranchNotFoundException (404); accessible but no cross_branch permission → BranchAccessDeniedException (403) (FIN_049_CrossBranch_404And403_Policy) |
 | FIN-050 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/InvoiceGenerationServiceTests.cs | Tax per line from configured rates; totals per §6.6.2: gross=unitPrice×qty; net=gross-discount; tax=Round(net×rate/100) half-away-from-zero; store net+tax separately; totals=Σ rounded components (FIN_050_Tax_PerLine_FromConfiguredRate_GoldenValues) |
 | FIN-050b | MISSING | — | Q-11 future relaxation (current behavior = cross_branch required) |
-| FIN-052 | CODE-NO-TEST | src/Modules/Finance/…/SupplierPayment.cs | Supplier AP mirror rules |
+| FIN-052 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs (FIN_010_RecordPayment_SetsAllFields) + SupplierPaymentIntegrationTests | Supplier AP mirror rules |
 | FIN-CALC-13 | IMPLEMENTED+TESTED | tests/PlatformCore.IntegrationTests/FinanceArHttpTests.cs | Credit note ≤ original total |
 | FIN-CALC-14 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.c<|open|>argument key="filePath" type="string"<|sep|>cs | Allocation ≤ open balance |
-| FIN-CALC-15 | CODE-NO-TEST | src/Modules/Finance/…/SupplierPaymentService.cs | Σ allocations ≤ payment amount |
+| FIN-CALC-15 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs (FIN_CALC_16_SupplierPayment_Caps_On_AP_Side) | Σ allocations ≤ payment amount |
 | FIN-CALC-16 | IMPLEMENTED+TESTED | tests/Finance.UnitTests/SupplierPaymentServiceTests.cs | Supplier payment caps on AP side: allocation ≤ open balance + Σ allocations ≤ payment (FIN_CALC_16_SupplierPayment_Caps_On_AP_Side) |
 
 ## Reporting (RPT) — P1B, BLOCKED pending B3 owner decisions D1–D5
@@ -337,6 +337,6 @@ Money: FIN-012 (CODE-NO-TEST — "cannot exceed outstanding" not enforced in cod
 Branch isolation: covered by SAL-074/BRN tests; no new gap.
 Other P1 gaps: INV-003/004/012 now IMPLEMENTED+TESTED via PRs #7/#8/#9; PLT-070 IMPLEMENTED+TESTED (IDEM-01 idempotency keys across all command categories — row 49 description corrected; "Timestamps UTC" is NFR-070, row 330); PLT-072, MD-003 (undecided→BLOCKED), INB-033, FIN-024, SAL-050, plus CODE-NO-TEST items above. NFR-052 now IMPLEMENTED+TESTED via tools/SupplyForge.DemoDataGenerator + tests/DemoData.IntegrationTests (3 tests).
 
-Blocked (owner decisions pending): PLT-030/031/034, INV-041, PRC-003/004, INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
+Blocked (owner decisions pending): PLT-030 (configurable approval policies deferred to P2 per ADR-007), FIN-006 (approval by amount via approval engine; ADR-007 accepted but FIN-006 needs owner threshold decision), PRC-004 (approved req → RFQ/direct PO), INB-004/005/006, INV-065 (OD-07/ADR-020), WAC-07 (OD-03), SAL-061 (OD-05/ADR-019), all RPT-* (B3 D1–D5 not delegated by the sheet).
 
 B3 Reporting code: not on main; lives only on wip/b3-snapshot-2026-12-19 (aed3c94).

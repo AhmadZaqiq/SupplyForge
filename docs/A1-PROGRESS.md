@@ -26,7 +26,7 @@ implemented**, and all unrelated A1 work continues.
 
 | # | Requirement | Blocker | Evidence | Options | Consequence of each option |
 |---|---|---|---|---|---|
-| B1 | **PLT-030…034 approval engine**, **INV-041** (adjustment above threshold → approval; creator cannot approve) — gate item *"INV-041 via approval engine"* | **ADR-007 exists as Proposed** (`ADR/ADR-007.md`, untracked; Decision Register: "Proposed"); **INV-041 implemented as Option B** in uncommitted work (direct per-document gating in `TransferOrchestrator`/`AdjustmentOrchestrator`, thresholds Transfer=5000m/Adjustment=1000m, PLT-032 no-self-approve, BRN-021 inter-branch, `perm:approval.approve`); owner acceptance of ADR-007 pending | PRD `05-01` PLT-030…034; `05-03` INV-041; `11` A1 row; `ADR/ADR-007.md` (Option B recommended) | (a) Owner accepts ADR-007 → INV-041 evidenced, unblocks PRC-003/004. (b) Owner rejects ADR-007 → revert INV-041 changes. | (a) unblocks the full gate + PRC-003/004. (b) A1 gate stays partially unevidenced. |
+| B1 | **PLT-030…034 approval engine**, **INV-041** (adjustment above threshold → approval; creator cannot approve) — gate item *"INV-041 via approval engine"* | **ADR-007 Accepted 2026-12-26 (Option B)** (`ADR/ADR-007.md`; Decision Register line 19); **INV-041 implemented as Option B** in uncommitted work (direct per-document gating in `TransferOrchestrator`/`AdjustmentOrchestrator`, thresholds Transfer=5000m/Adjustment=1000m, PLT-032 no-self-approve, BRN-021 inter-branch, `perm:approval.approve`); **Step 3 PRC-003 requisition approval complete and verified** (32/32 integration, 57/57 unit, 23/23 architecture, build 0 errors, format clean) | PRD `05-01` PLT-030…034; `05-03` INV-041; `11` A1 row; `ADR/ADR-007.md` (Option B accepted) | (a) ADR-007 already accepted → INV-041 evidenced, PRC-003/004 unblocked. (b) No revert needed — acceptance is in force. | (a) unblocks the full gate + PRC-003/004. (b) N/A. |
 | B2 | **SEC-40** logo upload (authenticated, non-public retrieval, type+size limits) — gate item *"logo upload tests"* | **ADR-011 not drafted** (Decision Register: "Not drafted"; `11` says "logo upload (SEC-40 narrowed scope — ADR-011)") | PRD `06d` §6.7.5 SEC-40; `11` A1 row | (a) Owner drafts/accepts ADR-011 (narrowed scope). (b) Owner approves me drafting it as a proposal. (c) Defer logo to a later slice. | (a)/(b) unblock; (c) gate item unevidenced. |
 | B3 | **WAC-07** late-reversal eligibility for stock-movement reversals | **OD-03** open (`05-03` WAC-07 marked *NEEDS OWNER APPROVAL*; `03` TD-5: "reversal eligibility and correction path pending OD-03") | PRD `05-03` WAC-07 + design note (proposed ADR-018 **not accepted**); `10` §10.1 WAC row | (a) Owner decides OD-03 (accept/reject ADR-018). (b) A1 ships WAC without reversal-eligibility rules. | (a) unblocks reversal tests. (b) **WAC-01…06, 08…11 still fully implementable** — only late-reversal *eligibility* is deferred. |
 
@@ -72,7 +72,7 @@ WAC → documents that post movements.
 
 **MD-003 / MD-004 placement (Q7):** MD-004 is delivered in **A1-9** (row above). The PRD does not assign MD-003 (Employee directory) to any increment — **proposal awaiting the owner: deliver MD-003 in A1-9 too** (see §1b "Q7"). Not implemented and not scheduled until the owner approves.
 
-**Deferred by owner decision:** B2 (logo / SEC-40), B3 (WAC-07 / OD-03). **B1 partially resolved:** INV-041 implemented as Option B (ADR-007 Proposed, owner acceptance pending).
+**Deferred by owner decision:** B2 (logo / SEC-40), B3 (WAC-07 / OD-03). **B1 resolved:** INV-041 implemented as Option B (ADR-007 Accepted 2026-12-26); Step 3 PRC-003 requisition approval complete and verified (Procurement.I 32/32, Procurement.U 57/57, Architecture 23/23, build 0 errors, format clean). All changes uncommitted — owner approval required before commit/push.
 
 ## 1a. A1-2 design decisions (written before any A1-2 code)
 
@@ -217,7 +217,7 @@ No commit/push in Part 1 (owner: review first). Part 2 (branch scope) is
 | Reconciliation | A1-5 (INV-011 job: balances ≡ movement sums) | Planned |
 | INV-004 tests | A1-5 (`on_hand ≥ 0`, `available ≥ 0`, no double-reserve) | Planned |
 | WAC-02/03/08 tests | A1-6 | Planned |
-| INV-041 via approval engine | **B1 — implemented as Option B** (ADR-007 Proposed, owner acceptance pending) | Evidenced |
+| INV-041 via approval engine | **B1 — implemented as Option B** (ADR-007 Accepted 2026-12-26); **Step 3 PRC-003 requisition approval complete and verified** | Evidenced |
 | Logo upload tests | **B2 — blocked on ADR-011** | Blocked |
 
 ## 3. Constraints that shape every increment
@@ -718,3 +718,31 @@ path unchanged when OFF. No migration created/applied; existing D14 migrations u
   `scripts/test-all.sh` exit 0 — **1092/1092** across 17 projects (1085 + 7 new);
   Inventory Integration **187/187 ×3 consecutive**; leaked throwaway DBs **0 before → 0 after**.
   Logs `/tmp/test-run-100…115-*.txt`.
+
+---
+
+## Step 3 — Requisition approval workflow (2026-12-27, cross-slice verification evidence)
+
+Slice note: this is Procurement (A2) work logged here per the cross-slice refresh rule;
+authoritative operational state is `docs/HANDOFF.md` §2 and `docs/Decision Register.md` D8.
+
+- Implemented `Approve/Reject/ReturnForChange` on `RequisitionCommandService`
+  (Submitted|PendingApproval → Approved|Rejected|Returned for Change): `perm:approval.approve`
+  (PLT-034), branch/company scope (`IBranchGuard.RequireAccess`), no self-approval via new
+  `PurchaseRequisition.CreatedByUserId`/`ApprovedByUserId` (PLT-032), stale-state rejection,
+  rowversion `DbUpdateConcurrencyException` → deterministic `InvalidOperationException`,
+  idempotency (IDEM-03/04/05), atomic audit + ADR-007 `ApprovalDecided` outbox in the ambient
+  transaction. Submit does NOT auto-approve (Q-9 threshold undefined — fail-closed, no placeholder).
+- File-only migration `20261227000000_A2B8RequisitionApprovalColumns` (+ Designer) for the two
+  nullable Guid columns; updated `ProcurementDbContextModelSnapshot`. (A2B8 needs its `.Designer.cs`
+  or `dotnet ef` will not discover it — snapshot lives in `...Migrations`, A2B7/A2B8 in `...Data.Migrations`.)
+- New integration tests (10× `PRC_003_*` in `tests/Procurement.IntegrationTests/RequisitionOrchestrationTests.cs`):
+  success+outbox+audit, non-approver 401, self-approval denied, wrong-branch 404, stale-state denied,
+  concurrent 1-wins-1-conflicts, idempotent replay no double-decide, payload-mismatch IDEM-04.
+  Fixed test fakes: `FakePermissionResolver` (grant 2222 only), `CreateBranchScopeAsync`
+  (set `holder.Scope` directly), added `TestApproverUser`/`CreateApproverScopeAsync`. Unit `BuildService`
+  updated for the new `IPermissionResolver` ctor param.
+- Verification (2026-12-27): Procurement.I **32/32** (incl. 12 PRC_003 + 2 PRC_002 outbox), Procurement.U **57/57**, Architecture **23/23**,
+  full `dotnet build` **0 errors/0 warnings**, `dotnet format SupplyForge.slnx --verify-no-changes` exit 0,
+  `scripts/test-all.sh` **ALL GREEN 1539/1539, EXIT=0** across 21 projects (~1391 unit + integration tests).
+  All Step 2+3 changes UNCOMMITTED (no commit/push per owner). ADR-007 body reconciled to **Accepted 2026-12-26 (Option B)**.

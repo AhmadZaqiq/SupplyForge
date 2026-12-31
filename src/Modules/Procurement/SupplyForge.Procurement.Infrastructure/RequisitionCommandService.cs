@@ -14,11 +14,16 @@ using SupplyForge.Shared.Sequencing;
 namespace SupplyForge.Procurement.Infrastructure;
 
 /// <summary>
-/// Command service for the Purchase Requisition lifecycle (PRC-001, PRC-002).
+/// Command service for the Purchase Requisition lifecycle (PRC-001, PRC-002, PRC-003).
 /// A2-1b implements Create (Draft), Submit (Draft → Submitted, allocates the
-/// document number and enqueues a <c>RequisitionSubmitted</c> outbox event)
-/// and Cancel (Draft → Cancelled, audit-only). Approval/conversion transitions
-/// are blocked on the approval engine (ADR-007, not accepted).
+/// document number and enqueues a <c>RequisitionSubmitted</c> outbox event),
+/// Cancel (Draft → Cancelled, audit-only) and the approval transitions
+/// Approve / Reject / ReturnForChange (Submitted or PendingApproval →
+/// Approved / Rejected / Returned for Change) per ADR-007 Option B: permission
+/// <c>perm:approval.approve</c>, branch/company scope, no self-approval
+/// (PLT-032), stale-state rejection, rowversion concurrency, idempotency and
+/// atomic audit + ADR-007 outbox writes. Submission never auto-approves — with
+/// the Q-9 threshold undefined, approval is always an explicit decision.
 /// <para>
 /// Every command runs inside one ambient transaction (ADR-003, MOD-TXN-01):
 /// the procurement mutation, the idempotency claim, the document sequence
@@ -46,6 +51,7 @@ public sealed class RequisitionCommandService
     private readonly IDocumentSequenceService _sequences;
     private readonly IWarehouseBranchResolver _warehouseBranchResolver;
     private readonly IBranchGuard _branchGuard;
+    private readonly IPermissionResolver _permissionResolver;
     private readonly IAuditWriter _audit;
     private readonly IDbSessionFactory _sessionFactory;
 
@@ -58,6 +64,7 @@ public sealed class RequisitionCommandService
         IDocumentSequenceService sequences,
         IWarehouseBranchResolver warehouseBranchResolver,
         IBranchGuard branchGuard,
+        IPermissionResolver permissionResolver,
         IAuditWriter audit,
         IDbSessionFactory sessionFactory)
     {
@@ -69,6 +76,7 @@ public sealed class RequisitionCommandService
         _sequences = sequences;
         _warehouseBranchResolver = warehouseBranchResolver;
         _branchGuard = branchGuard;
+        _permissionResolver = permissionResolver;
         _audit = audit;
         _sessionFactory = sessionFactory;
     }
@@ -134,6 +142,7 @@ public sealed class RequisitionCommandService
             Justification = command.Justification,
             DestinationWarehouseId = command.DestinationWarehouseId,
             CreatedAt = DateTimeOffset.UtcNow,
+            CreatedByUserId = _currentUser.UserId,
         };
 
         foreach (RequisitionLineInput line in command.Lines)
@@ -244,6 +253,28 @@ public sealed class RequisitionCommandService
             branchId: requisition.BranchId.ToString(),
             ct);
 
+        // ADR-007 §6: emit ApprovalRequested on submission so approvers can route
+        // to this requisition. RequisitionSubmitted is retained for existing
+        // consumers; both events are emitted in the same ambient transaction.
+        string approvalRequestedPayload = JsonSerializer.Serialize(new
+        {
+            requisitionId = requisition.Id,
+            documentType = "Requisition",
+            branchId = requisition.BranchId,
+            requisitionNumber = number,
+            submittedAt,
+            submittedBy,
+        });
+
+        await _outbox.EnqueueAsync(
+            eventType: "ApprovalRequested",
+            payloadJson: approvalRequestedPayload,
+            version: 1,
+            correlationId: _correlationIdProvider.GetCorrelationId(),
+            causationId: null,
+            branchId: requisition.BranchId.ToString(),
+            ct);
+
         await _audit.WriteAsync(
             actorType: "User",
             actorId: _currentUser.UserId?.ToString(),
@@ -330,6 +361,393 @@ public sealed class RequisitionCommandService
         await session.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// Approves a Submitted (or PendingApproval) requisition (Submitted →
+    /// Approved, PRC-002). Requires permission <c>perm:approval.approve</c>
+    /// (Option B single permission, PLT-034), branch access to the requisition's
+    /// branch (BRN-011/012; company-wide or system scope pass), and no
+    /// self-approval — the creator cannot approve their own requisition (PLT-032).
+    /// Writes an audit entry and enqueues an <c>ApprovalDecided</c> outbox event
+    /// (ADR-007, OUT-01) atomically with the state change. Idempotent by
+    /// <paramref name="idempotencyKey"/>; a concurrent loser fails on the
+    /// rowversion (INV-041/PLT-032) and is converted to a deterministic
+    /// <see cref="InvalidOperationException"/>.
+    /// <para>
+    /// Fail-closed on the Q-9 threshold: requisitions carry no monetary value at
+    /// the requisition stage and no owner-approved threshold exists, so Submit
+    /// never auto-approves — approval is always an explicit decision here.
+    /// </para>
+    /// </summary>
+    public async Task ApproveRequisitionAsync(
+        Guid requisitionId,
+        string idempotencyKey,
+        string comment,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            throw new ArgumentException("Idempotency key is required.", nameof(idempotencyKey));
+        }
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new ArgumentException("Comment is required for approval.", nameof(comment));
+        }
+
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey("approve", idempotencyKey);
+        string hash = ComputeDecisionHash("approve", requisitionId, comment);
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on requisition approve (IDEM-04).");
+
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this idempotency key (IDEM-05).");
+        }
+
+        // Load by id ignoring the read filter so a foreign-branch requisition is
+        // found and then rejected by RequireAccess (BRN-011/012 → 404).
+        PurchaseRequisition? requisition = await _db.PurchaseRequisitions
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(r => r.Id == requisitionId, ct);
+        if (requisition is null)
+        {
+            throw new InvalidOperationException("Purchase requisition not found.");
+        }
+
+        Guid currentUserId = _currentUser.UserId ?? Guid.Empty;
+
+        // Permission: perm:approval.approve (Option B single permission)
+        bool hasPermission = await _permissionResolver.HasPermissionAsync(
+            currentUserId, PermissionCodes.ApprovalApprove, ct);
+        if (!hasPermission)
+        {
+            throw new UnauthorizedAccessException(
+                $"Missing required permission: {PermissionCodes.ApprovalApprove} (PLT-034).");
+        }
+
+        // Branch access: the requisition's owning branch (or system/company-wide).
+        _branchGuard.RequireAccess(requisition.BranchId);
+
+        if (requisition.Status is RequisitionStatus.Submitted or RequisitionStatus.PendingApproval)
+        {
+            // PLT-032: No self-approval — creator cannot approve their own document.
+            if (requisition.CreatedByUserId.HasValue && requisition.CreatedByUserId.Value == currentUserId)
+            {
+                throw new UnauthorizedAccessException(
+                    "Creator cannot approve their own requisition (PLT-032).");
+            }
+
+            requisition.Status = RequisitionStatus.Approved;
+            requisition.ApprovedByUserId = currentUserId;
+            requisition.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await _audit.WriteAsync(
+                actorType: "User",
+                actorId: currentUserId.ToString(),
+                action: "RequisitionApproved",
+                entityType: "PurchaseRequisition",
+                entityId: requisition.Id.ToString(),
+                branchId: requisition.BranchId.ToString(),
+                detailsJson: JsonSerializer.Serialize(new
+                {
+                    requisitionNumber = requisition.RequisitionNumber,
+                    finalStatus = requisition.Status,
+                    approverId = currentUserId,
+                    comment,
+                }),
+                ct);
+
+            await _outbox.EnqueueAsync(
+                eventType: "ApprovalDecided",
+                payloadJson: JsonSerializer.Serialize(new
+                {
+                    requisitionId = requisition.Id,
+                    documentType = "Requisition",
+                    decision = "Approved",
+                    approverId = currentUserId,
+                    branchId = requisition.BranchId,
+                }),
+                version: 1,
+                correlationId: _correlationIdProvider.GetCorrelationId(),
+                causationId: null,
+                branchId: requisition.BranchId.ToString(),
+                ct);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                "Only Submitted or Pending Approval requisitions can be approved (PRC-002).");
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new InvalidOperationException(
+                "Concurrent approval conflict: the requisition was modified by another request (PLT-032).");
+        }
+
+        await _idempotency.CompleteAsync(key, null, ct);
+
+        await session.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Rejects a Submitted (or PendingApproval) requisition (Submitted →
+    /// Rejected, PRC-002). Same guards as approval: permission
+    /// <c>perm:approval.approve</c> (PLT-034), branch access (BRN-011/012),
+    /// and no self-approval (PLT-032). Writes an audit entry and enqueues an
+    /// <c>ApprovalDecided</c> outbox event (ADR-007) atomically. Idempotent by
+    /// <paramref name="idempotencyKey"/>; concurrent loser fails on rowversion.
+    /// </summary>
+    public async Task RejectRequisitionAsync(
+        Guid requisitionId,
+        string idempotencyKey,
+        string comment,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            throw new ArgumentException("Idempotency key is required.", nameof(idempotencyKey));
+        }
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new ArgumentException("Comment is required for rejection.", nameof(comment));
+        }
+
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey("reject", idempotencyKey);
+        string hash = ComputeDecisionHash("reject", requisitionId, comment);
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on requisition reject (IDEM-04).");
+
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this idempotency key (IDEM-05).");
+        }
+
+        PurchaseRequisition? requisition = await _db.PurchaseRequisitions
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(r => r.Id == requisitionId, ct);
+        if (requisition is null)
+        {
+            throw new InvalidOperationException("Purchase requisition not found.");
+        }
+
+        Guid currentUserId = _currentUser.UserId ?? Guid.Empty;
+
+        bool hasPermission = await _permissionResolver.HasPermissionAsync(
+            currentUserId, PermissionCodes.ApprovalApprove, ct);
+        if (!hasPermission)
+        {
+            throw new UnauthorizedAccessException(
+                $"Missing required permission: {PermissionCodes.ApprovalApprove} (PLT-034).");
+        }
+
+        _branchGuard.RequireAccess(requisition.BranchId);
+
+        if (requisition.Status is RequisitionStatus.Submitted or RequisitionStatus.PendingApproval)
+        {
+            // PLT-032: No self-approval — creator cannot reject their own document.
+            if (requisition.CreatedByUserId.HasValue && requisition.CreatedByUserId.Value == currentUserId)
+            {
+                throw new UnauthorizedAccessException(
+                    "Creator cannot reject their own requisition (PLT-032).");
+            }
+
+            requisition.Status = RequisitionStatus.Rejected;
+            requisition.ApprovedByUserId = currentUserId;
+            requisition.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await _audit.WriteAsync(
+                actorType: "User",
+                actorId: currentUserId.ToString(),
+                action: "RequisitionRejected",
+                entityType: "PurchaseRequisition",
+                entityId: requisition.Id.ToString(),
+                branchId: requisition.BranchId.ToString(),
+                detailsJson: JsonSerializer.Serialize(new
+                {
+                    requisitionNumber = requisition.RequisitionNumber,
+                    finalStatus = requisition.Status,
+                    approverId = currentUserId,
+                    comment,
+                }),
+                ct);
+
+            await _outbox.EnqueueAsync(
+                eventType: "ApprovalDecided",
+                payloadJson: JsonSerializer.Serialize(new
+                {
+                    requisitionId = requisition.Id,
+                    documentType = "Requisition",
+                    decision = "Rejected",
+                    approverId = currentUserId,
+                    branchId = requisition.BranchId,
+                }),
+                version: 1,
+                correlationId: _correlationIdProvider.GetCorrelationId(),
+                causationId: null,
+                branchId: requisition.BranchId.ToString(),
+                ct);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                "Only Submitted or Pending Approval requisitions can be rejected (PRC-002).");
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new InvalidOperationException(
+                "Concurrent rejection conflict: the requisition was modified by another request (PLT-032).");
+        }
+
+        await _idempotency.CompleteAsync(key, null, ct);
+
+        await session.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Returns a Submitted (or PendingApproval) requisition for changes
+    /// (Submitted → Returned for Change, PRC-002). Same guards as approval:
+    /// permission <c>perm:approval.approve</c> (PLT-034), branch access
+    /// (BRN-011/012), and no self-approval (PLT-032). Writes an audit entry
+    /// (audit-only, mirroring the established ReturnForChange pattern). Idempotent
+    /// by <paramref name="idempotencyKey"/>; concurrent loser fails on rowversion.
+    /// </summary>
+    public async Task ReturnForChangeAsync(
+        Guid requisitionId,
+        string idempotencyKey,
+        string comment,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            throw new ArgumentException("Idempotency key is required.", nameof(idempotencyKey));
+        }
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new ArgumentException("Comment is required for return-for-change.", nameof(comment));
+        }
+
+        await using IDbSession session = await _sessionFactory.BeginAsync(ct);
+
+        string key = BuildKey("return-for-change", idempotencyKey);
+        string hash = ComputeDecisionHash("return-for-change", requisitionId, comment);
+
+        IdempotencyClaimResult claim = await _idempotency.TryClaimAsync(key, hash, ct);
+        switch (claim.Status)
+        {
+            case IdempotencyClaimStatus.AlreadyCompleted:
+                await session.CommitAsync(ct);
+                return;
+
+            case IdempotencyClaimStatus.PayloadMismatch:
+                throw new InvalidOperationException(
+                    "Idempotency payload mismatch on requisition return-for-change (IDEM-04).");
+
+            case IdempotencyClaimStatus.InProgress:
+                throw new InvalidOperationException(
+                    "A concurrent request is already processing this idempotency key (IDEM-05).");
+        }
+
+        PurchaseRequisition? requisition = await _db.PurchaseRequisitions
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(r => r.Id == requisitionId, ct);
+        if (requisition is null)
+        {
+            throw new InvalidOperationException("Purchase requisition not found.");
+        }
+
+        Guid currentUserId = _currentUser.UserId ?? Guid.Empty;
+
+        bool hasPermission = await _permissionResolver.HasPermissionAsync(
+            currentUserId, PermissionCodes.ApprovalApprove, ct);
+        if (!hasPermission)
+        {
+            throw new UnauthorizedAccessException(
+                $"Missing required permission: {PermissionCodes.ApprovalApprove} (PLT-034).");
+        }
+
+        _branchGuard.RequireAccess(requisition.BranchId);
+
+        if (requisition.Status is RequisitionStatus.Submitted or RequisitionStatus.PendingApproval)
+        {
+            // PLT-032: No self-approval — creator cannot return their own document.
+            if (requisition.CreatedByUserId.HasValue && requisition.CreatedByUserId.Value == currentUserId)
+            {
+                throw new UnauthorizedAccessException(
+                    "Creator cannot return their own requisition for change (PLT-032).");
+            }
+
+            requisition.Status = RequisitionStatus.ReturnedForChange;
+            requisition.ApprovedByUserId = currentUserId;
+            requisition.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await _audit.WriteAsync(
+                actorType: "User",
+                actorId: currentUserId.ToString(),
+                action: "RequisitionReturnedForChange",
+                entityType: "PurchaseRequisition",
+                entityId: requisition.Id.ToString(),
+                branchId: requisition.BranchId.ToString(),
+                detailsJson: JsonSerializer.Serialize(new
+                {
+                    requisitionNumber = requisition.RequisitionNumber,
+                    finalStatus = requisition.Status,
+                    approverId = currentUserId,
+                    comment,
+                }),
+                ct);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                "Only Submitted or Pending Approval requisitions can be returned for change (PRC-002).");
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new InvalidOperationException(
+                "Concurrent return-for-change conflict: the requisition was modified by another request (PLT-032).");
+        }
+
+        await _idempotency.CompleteAsync(key, null, ct);
+
+        await session.CommitAsync(ct);
+    }
+
     private static void ValidateCommand(CreateRequisitionCommand command)
     {
         if (command.Lines is null || command.Lines.Count == 0)
@@ -392,6 +810,17 @@ public sealed class RequisitionCommandService
     }
 
     private static string ComputeIdHash(Guid requisitionId) => Hash(requisitionId.ToString());
+
+    /// <summary>
+    /// Deterministic idempotency hash for a decision command, covering the
+    /// command type, requisition id and comment so a replay with the same key
+    /// and comment is a no-op while a different comment under the same key is a
+    /// deterministic IDEM-04 payload mismatch.
+    /// </summary>
+    private static string ComputeDecisionHash(string commandType, Guid requisitionId, string comment)
+    {
+        return Hash($"{commandType}:{requisitionId}:{comment}");
+    }
 
     private static string Hash(string input)
     {

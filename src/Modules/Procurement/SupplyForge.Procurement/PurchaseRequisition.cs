@@ -34,5 +34,11 @@ public class PurchaseRequisition
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 
+    /// <summary>User who created the requisition (PLT-032 no-self-approval). Nullable for system-scope creations.</summary>
+    public Guid? CreatedByUserId { get; set; }
+
+    /// <summary>User who last approved, rejected, or returned the requisition (PLT-032 no-self-approval).</summary>
+    public Guid? ApprovedByUserId { get; set; }
+
     public ICollection<RequisitionLine> Lines { get; set; } = new List<RequisitionLine>();
 }
